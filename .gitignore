@@ -1,25 +1,7 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
 # dependencies
 /node_modules
 /data
-/python-backend/hf_cache
-/python-backend/chroma_db
-/python-backend/.venv
-/python-backend/cache
-/python-backend/__pycache__
-/python-backend/utils/__pycache__
-/python-backend/providers/__pycache__
-/python-backend/services/__pycache__
-/python-backend/services/banks/__pycache__
-/python-backend/services/chat/__pycache__
-/python-backend/services/file_upload/__pycache__
-/python-backend/services/web_search/__pycache__
-/python-backend/services/document_banks/__pycache__
-/python-backend/routes/__pycache__
-/python-backend/data
-
-
+/server/web/.venv
 
 # next.js
 /.next/
@@ -27,6 +9,9 @@
 
 # production
 /build
+/dist-electron
+/dist-standalone
+/release
 
 # debug
 npm-debug.log*
@@ -45,3 +30,15 @@ app_config.json*
 *.tsbuildinfo
 next-env.d.ts
 app.bat
+
+# electron & packaging
+/electron/
+electron-builder.yml
+types/electron.d.ts
+scripts/build-electron.mjs
+scripts/generate-icons.mjs
+scripts/prepare-standalone.mjs
+scripts/run-electron-prod.mjs
+
+# internal docs
+/docs/
