@@ -1,39 +1,43 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from "next/server"
+import { getOllamaBaseUrl } from "@/server/llm/pi-adapter"
 
-import ollama from 'ollama';
+export const runtime = "nodejs"
+export const dynamic = "force-dynamic"
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
-    const { model } = await req.json();
-    
-    const stream = await ollama.pull({ model, stream: true });
-    const encoder = new TextEncoder();
-    
-    const readable = new ReadableStream({
-      async start(controller) {
-        try {
-          for await (const part of stream) {
-            const data = JSON.stringify(part) + '\n';
-            controller.enqueue(encoder.encode(data));
-          }
-          controller.close();
-        } catch (error) {
-          controller.error(error);
-        }
-      },
-    });
+    const body = await req.json().catch(() => ({}))
+    const model = typeof body.model === "string" ? body.model.trim() : ""
+    if (!model) {
+      return NextResponse.json({ error: "Model name is required" }, { status: 400 })
+    }
 
-    return new Response(readable, {
+    const baseUrl = getOllamaBaseUrl()
+    const upstream = await fetch(`${baseUrl}/api/pull`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, stream: true }),
+      signal: req.signal,
+    })
+
+    if (!upstream.ok || !upstream.body) {
+      const msg = await upstream.text().catch(() => "Failed to reach Ollama")
+      return NextResponse.json(
+        { error: msg || `Ollama returned HTTP ${upstream.status}` },
+        { status: upstream.status || 502 }
+      )
+    }
+
+    return new Response(upstream.body, {
       headers: {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
+        "Content-Type": "application/x-ndjson",
+        "Cache-Control": "no-cache",
       },
-    });
-  } catch (error: any) {
+    })
+  } catch (err) {
     return NextResponse.json(
-      { error: error?.message || 'Failed to pull model' },
+      { error: err instanceof Error ? err.message : "Failed to connect to Ollama" },
       { status: 500 }
-    );
+    )
   }
-} 
+}

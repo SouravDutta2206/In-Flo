@@ -1,42 +1,60 @@
-import { LogoProvider } from "@/types/models"
+import type { LogoProvider } from "@/types/models"
 
-/**
- * Resolve a logo asset path for a given model and/or provider.
- * Prefers dynamic entries from logos.json, falls back to known providers.
- */
-export function resolveModelLogoPath(name: string, provider?: string, logoMap: LogoProvider[] = []): string | null {
-  const lowerName = name?.toLowerCase() || ""
-  const lowerProvider = provider?.toLowerCase() || ""
+const BUILTIN_MODEL_LOGOS: ReadonlyArray<{ match: RegExp; path: string }> = [
+  { match: /claude|anthropic/i, path: "/anthropic.svg" },
+  { match: /gemini/i, path: "/gemini.svg" },
+  { match: /gemma/i, path: "/gemma.svg" },
+  { match: /deepseek/i, path: "/deepseek.svg" },
+  { match: /qwen|qwq/i, path: "/qwen.svg" },
+  { match: /llama|meta/i, path: "/meta.svg" },
+  { match: /mistral|mixtral|codestral|pixtral|ministral/i, path: "/mistral.svg" },
+  { match: /grok|x-ai|xai/i, path: "/grok.svg" },
+  { match: /kimi|moonshot/i, path: "/moonshot.svg" },
+  { match: /\bphi[-_\s]?\d|microsoft/i, path: "/microsoft.svg" },
+  { match: /google/i, path: "/google.svg" },
+  { match: /\bgpt|o[134]-|chatgpt|openai/i, path: "/openai.svg" },
+]
 
-  // Try dynamic mapping from logos.json first
-  for (const lp of logoMap) {
-    if (lowerName.includes(lp.name.toLowerCase())) {
-      const raw = lp.path.startsWith("public/") ? lp.path.substring("public/".length) : lp.path
-      return raw.startsWith("/") ? raw : `/${raw}`
+export function resolveModelLogoPath(
+  name?: string | null,
+  provider?: string | null,
+  logoMap: LogoProvider[] = []
+): string | null {
+  const lowerName = (name ?? "").toLowerCase()
+  const lowerProvider = (provider ?? "").toLowerCase()
+
+  if (lowerName) {
+    for (const lp of logoMap) {
+      if (lowerName.includes(lp.name.toLowerCase())) {
+        const raw = lp.path.startsWith("public/") ? lp.path.substring("public/".length) : lp.path
+        return raw.startsWith("/") ? raw : `/${raw}`
+      }
+    }
+
+    for (const entry of BUILTIN_MODEL_LOGOS) {
+      if (entry.match.test(lowerName)) {
+        return entry.path
+      }
     }
   }
 
-  // Fallbacks based on provider
-  if (lowerProvider.includes("google") || lowerProvider.includes("gemini")) return "/google.svg"
-  if (lowerProvider.includes("ollama")) return "/ollama.svg"
-  if (lowerProvider.includes("huggingface")) return "/huggingface.svg"
-  if (lowerProvider.includes("openrouter")) return "/openrouter.svg"
-  if (lowerProvider.includes("groq")) return "/groq.svg"
-
-  return null
+  return resolveProviderLogoPath(lowerProvider)
 }
 
-/**
- * Resolve a logo asset path for a provider name.
- */
-export function resolveProviderLogoPath(provider: string): string | null {
-  const lower = provider.toLowerCase()
-  if (lower.includes("google") || lower.includes("gemini")) return "/google.svg"
+export function resolveProviderLogoPath(provider?: string | null): string | null {
+  const lower = (provider ?? "").toLowerCase()
+  if (!lower) return null
+  if (lower.includes("antigravity")) return "/gemini.svg"
+  if (lower.includes("codex")) return "/openai.svg"
+  if (lower.includes("claude")) return "/anthropic.svg"
+  if (lower.includes("gemini")) return "/gemini.svg"
+  if (lower.includes("google")) return "/google.svg"
   if (lower.includes("ollama")) return "/ollama.svg"
   if (lower.includes("huggingface")) return "/huggingface.svg"
   if (lower.includes("openrouter")) return "/openrouter.svg"
   if (lower.includes("groq")) return "/groq.svg"
+  if (lower.includes("nvidia")) return "/nvidia.svg"
+  if (lower.includes("anthropic")) return "/anthropic.svg"
+  if (lower.includes("openai")) return "/openai.svg"
   return null
 }
-
-

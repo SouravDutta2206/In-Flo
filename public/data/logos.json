@@ -67,6 +67,14 @@
 		{
 			"name" : "groq",
 			"path" : "public/groq.svg"
+		},
+		{
+			"name" : "nvidia",
+			"path" : "public/nvidia.svg"
+		},
+		{
+			"name" : "nemotron",
+			"path" : "public/nvidia.svg"
 		}
 
 	]
