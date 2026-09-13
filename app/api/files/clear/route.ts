@@ -1,30 +1,17 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from "next/server"
+import { clearChatAttachments, deleteChatAttachment } from "@/server/rag/documents"
 
-/**
- * Proxies file clear requests to the Python backend.
- * Clears the entire file upload database.
- */
-export async function DELETE() {
-  try {
-    const response = await fetch('http://localhost:8000/api/files/clear', {
-      method: 'DELETE',
-    })
+export const runtime = "nodejs"
 
-    if (!response.ok) {
-      const error = await response.json()
-      return NextResponse.json(
-        { error: error.detail || 'Failed to clear files' },
-        { status: response.status }
-      )
-    }
+export async function DELETE(req: NextRequest) {
+  const { searchParams } = new URL(req.url)
+  const threadId = searchParams.get("threadId")
+  const fileId = searchParams.get("fileId")
 
-    const result = await response.json()
-    return NextResponse.json(result)
-  } catch (error) {
-    console.error('Error in file clear API:', error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    )
+  if (fileId) {
+    deleteChatAttachment(fileId)
+  } else {
+    clearChatAttachments(threadId)
   }
+  return NextResponse.json({ status: "cleared" })
 }

@@ -1,33 +1,34 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from "next/server"
+import { indexChatAttachment, isSupportedDocumentFilename } from "@/server/rag/documents"
 
-/**
- * Proxies file upload requests to the Python backend.
- * Handles multipart form data for PDF uploads.
- */
+export const runtime = "nodejs"
+
 export async function POST(req: NextRequest) {
   try {
     const formData = await req.formData()
-    
-    // Forward the request to the Python backend
-    const response = await fetch('http://localhost:8000/api/files/process', {
-      method: 'POST',
-      body: formData,
-    })
+    const file = formData.get("file")
+    const threadId = formData.get("threadId")
 
-    if (!response.ok) {
-      const error = await response.json()
+    if (!(file instanceof File)) {
+      return NextResponse.json({ error: "File is required" }, { status: 400 })
+    }
+    if (!isSupportedDocumentFilename(file.name)) {
       return NextResponse.json(
-        { error: error.detail || 'Failed to process file' },
-        { status: response.status }
+        { error: "Unsupported file type. Supported: PDF, Markdown, TXT, JSON, CSV, and code files." },
+        { status: 400 }
       )
     }
 
-    const result = await response.json()
-    return NextResponse.json(result)
-  } catch (error) {
-    console.error('Error in file process API:', error)
+    const buffer = Buffer.from(await file.arrayBuffer())
+    const indexed = await indexChatAttachment(
+      file.name,
+      buffer,
+      typeof threadId === "string" && threadId ? threadId : null
+    )
+    return NextResponse.json(indexed)
+  } catch (err) {
     return NextResponse.json(
-      { error: 'Internal server error' },
+      { error: err instanceof Error ? err.message : "Failed to process file" },
       { status: 500 }
     )
   }
