@@ -1,13 +1,9 @@
 "use client"
 
 import { useState } from "react"
-import { ChevronDown, Lightbulb } from "lucide-react"
+import { ChevronRight, Lightbulb } from "lucide-react"
 import { cn } from "@/lib/utils"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
+import { WorkLogDetails, WorkLogRow } from "@/components/messages/work-log"
 
 interface ThinkingBlockProps {
   thinking: string
@@ -15,67 +11,76 @@ interface ThinkingBlockProps {
   thinkingDuration?: number
 }
 
-export function ThinkingBlock({ thinking, isStreaming = false, thinkingDuration }: ThinkingBlockProps) {
-  const [isOpen, setIsOpen] = useState(false)
+export function ThinkingBlock({
+  thinking,
+  isStreaming = false,
+  thinkingDuration,
+}: ThinkingBlockProps) {
+  const [expanded, setExpanded] = useState(false)
 
-  if (!thinking) return null
+  if (!thinking || !thinking.trim()) return null
 
-  const formatDuration = (ms: number) => {
-    return `${(ms / 1000).toFixed(1)}s`
-  }
+  const durationSec =
+    thinkingDuration && thinkingDuration > 0
+      ? `${(thinkingDuration / 1000).toFixed(1)}s`
+      : null
+
+  const firstLine =
+    thinking
+      .split("\n")
+      .map((l) => l.trim())
+      .find(Boolean) || ""
 
   return (
-    <Collapsible open={isOpen} onOpenChange={setIsOpen} className="mb-4">
-      <CollapsibleTrigger 
-        className={cn(
-          "relative flex items-center gap-2 text-base text-muted-foreground hover:text-foreground transition-colors group py-1.5 rounded-lg overflow-hidden",
-          isStreaming && "text-foreground"
-        )}
+    <div className="my-1.5">
+      <WorkLogRow
+        expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        icon={<Lightbulb className="h-3.5 w-3.5" />}
+        label={
+          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate",
+                isStreaming ? "live-tool-shine" : "text-secondary-label"
+              )}
+            >
+              {expanded
+                ? isStreaming
+                  ? "Thinking"
+                  : "Thought"
+                : firstLine
+                  ? `${isStreaming ? "Thinking" : "Thought"}: ${firstLine}`
+                  : isStreaming
+                    ? "Thinking..."
+                    : "Thought"}
+            </span>
+          </p>
+        }
+        trailing={
+          <>
+            {durationSec ? (
+              <span className="text-2xs tabular-nums text-muted-foreground/75">{durationSec}</span>
+            ) : null}
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
+              <ChevronRight
+                className={cn(
+                  "h-3 w-3 text-icon-muted opacity-70 transition-transform duration-200",
+                  expanded && "rotate-90"
+                )}
+              />
+            </span>
+          </>
+        }
       >
-        {/* Moving gradient background during streaming */}
-        {isStreaming && (
-          <div 
-            className="absolute inset-0 -z-10 animate-gradient-x rounded-lg"
-            style={{
-              background: "linear-gradient(90deg, rgba(99,102,241,0.2) 0%, rgba(168,85,247,0.3) 25%, rgba(236,72,153,0.2) 50%, rgba(168,85,247,0.3) 75%, rgba(99,102,241,0.2) 100%)",
-              backgroundSize: "200% 100%",
-            }}
-          />
+        {expanded && (
+          <WorkLogDetails kind="prose" followLive={isStreaming}>
+            <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/80">
+              {thinking}
+            </div>
+          </WorkLogDetails>
         )}
-        <Lightbulb className={cn("h-5 w-5", isStreaming && "animate-pulse text-purple-400")} />
-        <span className="font-medium">Thoughts{isStreaming ? "..." : ""}</span>
-        {thinkingDuration && !isStreaming && (
-          <span className="text-muted-foreground">
-            {formatDuration(thinkingDuration)}
-          </span>
-        )}
-        <ChevronDown 
-          className={cn(
-            "h-5 w-5 transition-transform duration-200",
-            isOpen && "rotate-180"
-          )} 
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="mt-3">
-        <div 
-          className={cn(
-            "relative px-4 py-3 rounded-xl border border-zinc-800 text-muted-foreground whitespace-pre-wrap text-sm overflow-hidden",
-            isStreaming ? "bg-transparent" : "bg-zinc-900/50"
-          )}
-        >
-          {/* Animated gradient background during streaming */}
-          {isStreaming && (
-            <div 
-              className="absolute inset-0 -z-10 animate-gradient-x"
-              style={{
-                background: "linear-gradient(90deg, rgba(39,39,42,0.5) 0%, rgba(63,63,70,0.5) 25%, rgba(39,39,42,0.5) 50%, rgba(63,63,70,0.5) 75%, rgba(39,39,42,0.5) 100%)",
-                backgroundSize: "200% 100%",
-              }}
-            />
-          )}
-          {thinking}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+      </WorkLogRow>
+    </div>
   )
 }

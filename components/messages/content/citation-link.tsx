@@ -31,7 +31,8 @@ export function CitationLink({ id, url, snippet }: CitationLinkProps) {
           <span
             role="link"
             tabIndex={0}
-            className="text-muted-foreground hover:text-primary cursor-pointer transition-colors"
+            data-citation-link=""
+            className="inline-flex items-center rounded px-1 py-0 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-primary cursor-pointer transition-colors"
             onClick={handleClick}
             onKeyDown={(e) => e.key === 'Enter' && handleClick(e as any)}
           >

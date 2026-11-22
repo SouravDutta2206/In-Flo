@@ -1,19 +1,34 @@
 "use client"
 
-import { cn } from "@/lib/utils"
+import React, { useCallback, useMemo } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import rehypePrismPlus from "rehype-prism-plus"
-import remarkMath from 'remark-math'
-import rehypeKatex from 'rehype-katex'
-import 'katex/dist/katex.min.css'
-import "prismjs/themes/prism-tomorrow.css"
-import "@/app/globals.css"
+import remarkMath from "remark-math"
+import rehypeKatex from "rehype-katex"
+import "katex/dist/katex.min.css"
+import {
+  AlertTriangle,
+  ExternalLink,
+  Info,
+  Lightbulb,
+  MessageSquareWarning,
+  OctagonAlert,
+} from "lucide-react"
+import { cn } from "@/lib/utils"
 import { MarkdownPre } from "@/components/messages/content/code-block"
+import { MarkdownTable } from "@/components/messages/content/markdown-table"
+import { MarkdownFileLink } from "@/components/messages/content/markdown-file-link"
 import { CitationLink } from "@/components/messages/content/citation-link"
 import { SourcesFooter } from "@/components/messages/content/sources-footer"
 import { ThinkingBlock } from "@/components/messages/content/thinking-block"
-import React, { useMemo } from "react"
+import { useChat } from "@/context/chat-context"
+import { getThreadPanelKey } from "@/lib/right-panel-store"
+import {
+  extractContextualWorkspacePaths,
+  matchContextualPath,
+  openWorkspaceFileResolved,
+  stripWorkspacePrefix,
+} from "@/lib/workspace-file-open"
 
 interface MessageContentProps {
   content: string
@@ -22,15 +37,51 @@ interface MessageContentProps {
   isStreaming?: boolean
   thinkingDuration?: number
   sources?: Record<string, { url: string; score?: number; snippet?: string }>
+  hideSourcesFooter?: boolean
+  compact?: boolean
+  className?: string
+}
+
+const KNOWN_FILE_EXT =
+  /\.(ts|tsx|js|jsx|mjs|cjs|json|md|mdx|css|scss|html|htm|xml|py|rs|go|java|kt|c|cpp|h|hpp|cs|sh|zsh|ps1|yml|yaml|toml|sql|csv|tsv|txt|svg|png|jpg|jpeg|webp|gif|pdf|env|gitignore|lock|prisma|graphql|rb|php|swift|dart|lua)$/i
+
+export function parseWorkspaceFileTarget(raw: string): { path: string; line: number | null } | null {
+  const trimmed = raw.trim().replace(/^@+/, "").replace(/^file:\/\/\/?/i, "")
+  if (!trimmed || /^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed) || trimmed.includes(" ")) {
+    return null
+  }
+
+  let clean = trimmed
+  let line: number | null = null
+
+  const hashMatch = clean.match(/#L(\d+)(?:-L?\d+)?$/i)
+  if (hashMatch) {
+    line = Number.parseInt(hashMatch[1], 10)
+    clean = clean.slice(0, hashMatch.index)
+  } else {
+    const colonMatch = clean.match(/:(\d+)(?::\d+)?$/)
+    if (colonMatch) {
+      line = Number.parseInt(colonMatch[1], 10)
+      clean = clean.slice(0, colonMatch.index)
+    }
+  }
+
+  if (!KNOWN_FILE_EXT.test(clean)) return null
+  return { path: clean.replace(/\\/g, "/"), line }
 }
 
 /**
  * Normalize Markdown content while preserving code blocks and math delimiters.
  * Converts citation markers [N] to markdown links [N](citation:N) when sources exist.
+ * For user messages, preserves single line breaks just like T3 Code's lineBreaks mode.
  */
-function normalizeMarkdownContent(text: string, sources?: MessageContentProps['sources']): string {
+function normalizeMarkdownContent(
+  text: string,
+  sources?: MessageContentProps["sources"],
+  preserveSingleLineBreaks?: boolean
+): string {
   const codeBlocks: string[] = []
-  let processedText = text.replace(/```[\s\S]*?```|`[^`]+`/g, (match) => {
+  let processedText = text.replace(/```[\s\S]*?```|`[^`\n]+`/g, (match) => {
     codeBlocks.push(match)
     return `___CODE${codeBlocks.length - 1}___`
   })
@@ -42,25 +93,81 @@ function normalizeMarkdownContent(text: string, sources?: MessageContentProps['s
   })
 
   const inlineMath: string[] = []
-  processedText = processedText.replace(/\$([^$\n]+?)\$|\(\(([^$\n]+?)\)\)/g, (match, formula1, formula2) => {
-    const formula = (formula1 || formula2 || "").toString()
-    const usesDollar = match.startsWith('$')
-    inlineMath.push(usesDollar ? `$${formula.trim()}$` : `\\(${formula.trim()}\\)`)
-    return `___INLINE_MATH${inlineMath.length - 1}___`
-  })
+  processedText = processedText.replace(
+    /\$([^$\n]+?)\$|\(\(([^$\n]+?)\)\)/g,
+    (match, formula1, formula2) => {
+      const formula = (formula1 || formula2 || "").toString()
+      const usesDollar = match.startsWith("$")
+      inlineMath.push(usesDollar ? `$${formula.trim()}$` : `\\(${formula.trim()}\\)`)
+      return `___INLINE_MATH${inlineMath.length - 1}___`
+    }
+  )
 
-  // Convert citation markers [N] to links when sources exist
   if (sources && Object.keys(sources).length > 0) {
     processedText = processedText.replace(/\[(\d+)\]/g, (match, id) => {
       return sources[id] ? `[${id}](citation:${id})` : match
     })
   }
 
+  if (preserveSingleLineBreaks) {
+    // Convert single newlines inside paragraphs into Markdown hard breaks (`  \n`)
+    // without disturbing blank lines, list items, headings, blockquotes, or tables.
+    processedText = processedText.replace(
+      /([^\n])\n(?![\n#>*\-+`]|\d+\.\s|\|)/g,
+      "$1  \n"
+    )
+  }
+
   return processedText
-    .replace(/___DISPLAY_MATH(\d+)___/g, (_m, index) => `\n\n${displayMath[parseInt(index)]}\n\n`)
-    .replace(/___INLINE_MATH(\d+)___/g, (_m, index) => inlineMath[parseInt(index)])
-    .replace(/___CODE(\d+)___/g, (_m, index) => codeBlocks[parseInt(index)])
+    .replace(/___DISPLAY_MATH(\d+)___/g, (_m, index) => `\n\n${displayMath[parseInt(index, 10)]}\n\n`)
+    .replace(/___INLINE_MATH(\d+)___/g, (_m, index) => inlineMath[parseInt(index, 10)])
+    .replace(/___CODE(\d+)___/g, (_m, index) => codeBlocks[parseInt(index, 10)])
     .trim()
+}
+
+type GitHubAlertKind = "note" | "tip" | "important" | "warning" | "caution"
+
+const ALERT_META: Record<
+  GitHubAlertKind,
+  { label: string; icon: React.ComponentType<{ className?: string }>; colorClass: string }
+> = {
+  note: { label: "Note", icon: Info, colorClass: "text-info-foreground" },
+  tip: { label: "Tip", icon: Lightbulb, colorClass: "text-success-foreground" },
+  important: { label: "Important", icon: MessageSquareWarning, colorClass: "text-purple-500 dark:text-purple-400" },
+  warning: { label: "Warning", icon: AlertTriangle, colorClass: "text-warning-foreground" },
+  caution: { label: "Caution", icon: OctagonAlert, colorClass: "text-error-foreground" },
+}
+
+function parseGitHubAlertFromBlockquote(children: React.ReactNode): {
+  kind: GitHubAlertKind
+  body: React.ReactNode
+} | null {
+  const childArray = React.Children.toArray(children)
+  for (let i = 0; i < childArray.length; i++) {
+    const child = childArray[i]
+    if (!React.isValidElement<{ children?: React.ReactNode }>(child)) continue
+    const innerArray = React.Children.toArray(child.props.children)
+    const firstInner = innerArray[0]
+    if (typeof firstInner !== "string") return null
+    const match = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(?:\r?\n)?/i.exec(firstInner)
+    if (!match) return null
+
+    const kind = match[1].toLowerCase() as GitHubAlertKind
+    const remainingFirstText = firstInner.slice(match[0].length)
+    const restInner = [
+      ...(remainingFirstText ? [remainingFirstText] : []),
+      ...innerArray.slice(1),
+    ]
+    const updatedParagraph =
+      restInner.length > 0 ? React.cloneElement(child, {}, ...restInner) : null
+    const body = [
+      ...childArray.slice(0, i),
+      ...(updatedParagraph ? [updatedParagraph] : []),
+      ...childArray.slice(i + 1),
+    ]
+    return { kind, body }
+  }
+  return null
 }
 
 interface CodeProps extends React.HTMLAttributes<HTMLElement> {
@@ -68,80 +175,205 @@ interface CodeProps extends React.HTMLAttributes<HTMLElement> {
   children?: React.ReactNode
 }
 
-const markdownComponents = {
-  pre: MarkdownPre,
-  code: ({ className, children, ...props }: CodeProps) => {
-    const match = /language-(\w+)/.exec(className || '')
-    const isInline = !match
-    if (isInline) {
-      return (
-        <code {...props} className="bg-zinc-800 rounded px-1.5 py-0.5">
-          {children}
-        </code>
-      )
-    }
-    return (
-      <code {...props} className={cn(className, "bg-transparent")}>
-        {children}
-      </code>
-    )
-  }
-}
-
 const remarkPlugins = [remarkGfm, remarkMath] as const
 const rehypePlugins: any[] = [
-  [rehypePrismPlus, { ignoreMissing: true, showLineNumbers: true }],
-  [rehypeKatex, {
-    strict: true,
-    throwOnError: false,
-    trust: true,
-    macros: { "\\eqref": "\\href{#1}{}" }
-  }]
+  [
+    rehypeKatex,
+    {
+      strict: false,
+      throwOnError: false,
+      trust: true,
+      macros: { "\\eqref": "\\href{#1}{}" },
+    },
+  ],
 ]
 
-/**
- * MessageContent renders a message with markdown, citations, math, and code blocks.
- * Inline citations [N] show tooltips with source info and link to the source URL.
- */
-export function MessageContent({ content, isUser, thinking, isStreaming, thinkingDuration, sources }: MessageContentProps) {
-  if (isUser) {
-    return <p className="whitespace-pre-wrap break-words">{content}</p>
-  }
+export function MessageContent({
+  content,
+  isUser,
+  thinking,
+  isStreaming,
+  thinkingDuration,
+  sources,
+  hideSourcesFooter = false,
+  compact = false,
+  className,
+}: MessageContentProps) {
+  const { activeSpace, currentThread, projects, settings } = useChat()
+  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
 
-  const components = useMemo(() => ({
-    ...markdownComponents,
-    p: ({ children }: { children?: React.ReactNode }) => <span className="block mb-4 last:mb-0">{children}</span>,
-    a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
-      // Handle citation links with CitationLink component
-      if (href?.startsWith('citation:')) {
-        const id = href.replace('citation:', '')
-        const source = sources?.[id]
-        if (source) {
-          return <CitationLink id={id} url={source.url} snippet={source.snippet} />
-        }
-      }
-      return <a href={href} {...props}>{children}</a>
+  const workspaceRoot = useMemo(() => {
+    if (activeSpace !== "code") return null
+    if (currentThread?.workspacePath) return currentThread.workspacePath
+    if (currentThread?.projectId) {
+      const found = projects.find((p) => p.id === currentThread.projectId)
+      if (found) return found.rootPath
     }
-  }), [sources])
+    return projects[0]?.rootPath || settings.defaultWorkspace || null
+  }, [activeSpace, currentThread?.workspacePath, currentThread?.projectId, projects, settings.defaultWorkspace])
+
+  const contextPaths = useMemo(
+    () =>
+      activeSpace === "code"
+        ? extractContextualWorkspacePaths(content, currentThread?.messages, workspaceRoot)
+        : [],
+    [activeSpace, content, currentThread?.messages, workspaceRoot]
+  )
+
+  const resolveDisplayPath = useCallback(
+    (rawPath: string) => {
+      const stripped = stripWorkspacePrefix(rawPath, workspaceRoot)
+      if (!stripped.includes("/")) {
+        const contextual = matchContextualPath(stripped, contextPaths)
+        if (contextual) return contextual
+      }
+      return stripped
+    },
+    [contextPaths, workspaceRoot]
+  )
+
+  const openWorkspaceFile = useCallback(
+    (target: { path: string; line: number | null }) => {
+      void openWorkspaceFileResolved({
+        threadKey,
+        workspaceRoot,
+        rawPath: target.path,
+        line: target.line,
+        contextPaths,
+      })
+    },
+    [contextPaths, threadKey, workspaceRoot]
+  )
+
+  const components = useMemo(
+    () => ({
+      pre: MarkdownPre,
+      table: MarkdownTable,
+      blockquote: ({ children, ...props }: React.BlockquoteHTMLAttributes<HTMLQuoteElement>) => {
+        const alert = parseGitHubAlertFromBlockquote(children)
+        if (alert) {
+          const meta = ALERT_META[alert.kind]
+          const Icon = meta.icon
+          return (
+            <div className="chat-markdown-alert" data-alert={alert.kind}>
+              <div className={cn("mb-1 flex items-center gap-1.5 text-xs font-semibold", meta.colorClass)}>
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{meta.label}</span>
+              </div>
+              <div className="text-sm leading-relaxed [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
+                {alert.body}
+              </div>
+            </div>
+          )
+        }
+        return <blockquote {...props}>{children}</blockquote>
+      },
+      code: ({ className: codeClassName, children, ...props }: CodeProps) => {
+        const isFenced = Boolean(/language-/.test(codeClassName || ""))
+        if (!isFenced) {
+          const rawText = typeof children === "string" ? children : ""
+          const fileTarget =
+            activeSpace === "code" && rawText ? parseWorkspaceFileTarget(rawText) : null
+
+          if (fileTarget) {
+            return (
+              <MarkdownFileLink
+                path={resolveDisplayPath(fileTarget.path)}
+                line={fileTarget.line}
+                label={rawText}
+                onOpen={openWorkspaceFile}
+              />
+            )
+          }
+
+          return (
+            <code {...props} className={codeClassName}>
+              {children}
+            </code>
+          )
+        }
+        return (
+          <code {...props} className={cn(codeClassName, "bg-transparent")}>
+            {children}
+          </code>
+        )
+      },
+      a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+        if (href?.startsWith("citation:")) {
+          const id = href.replace("citation:", "")
+          const source = sources?.[id]
+          if (source) {
+            return <CitationLink id={id} url={source.url} snippet={source.snippet} />
+          }
+        }
+        if (activeSpace === "code" && href) {
+          const fileTarget = parseWorkspaceFileTarget(href)
+          if (fileTarget) {
+            return (
+              <MarkdownFileLink
+                path={resolveDisplayPath(fileTarget.path)}
+                line={fileTarget.line}
+                label={children}
+                onOpen={openWorkspaceFile}
+              />
+            )
+          }
+        }
+        const isExternal = Boolean(href && /^https?:\/\//i.test(href))
+        return (
+          <a
+            href={href}
+            target={isExternal ? "_blank" : undefined}
+            rel={isExternal ? "noopener noreferrer" : undefined}
+            {...props}
+          >
+            {children}
+            {isExternal && (
+              <ExternalLink
+                aria-hidden="true"
+                className="ml-0.5 inline h-[0.75em] w-[0.75em] align-[-0.05em] opacity-65"
+              />
+            )}
+          </a>
+        )
+      },
+    }),
+    [sources, activeSpace, resolveDisplayPath, openWorkspaceFile]
+  )
+
+  const normalizedContent = useMemo(
+    () => normalizeMarkdownContent(content, sources, isUser),
+    [content, sources, isUser]
+  )
 
   return (
-    <div className="prose prose-invert max-w-none">
-      {/* Collapsible thinking block for chain-of-thought models */}
-      {thinking && (
-        <ThinkingBlock thinking={thinking} isStreaming={isStreaming && !content} thinkingDuration={thinkingDuration} />
+    <div
+      data-streaming={isStreaming ? "true" : undefined}
+      className={cn(
+        "chat-markdown",
+        compact && "chat-markdown-sm",
+        isUser && "user-message-markdown text-message-foreground text-[0.9375rem]",
+        className
       )}
-      
+    >
+      {!isUser && thinking && (
+        <ThinkingBlock
+          thinking={thinking}
+          isStreaming={Boolean(isStreaming && !content)}
+          thinkingDuration={thinkingDuration}
+        />
+      )}
+
       <ReactMarkdown
         remarkPlugins={remarkPlugins as any}
         rehypePlugins={rehypePlugins}
         components={components as any}
         urlTransform={(url) => url}
       >
-        {normalizeMarkdownContent(content, sources)}
+        {normalizedContent}
       </ReactMarkdown>
-      
-      {/* Collapsible sources footer */}
-      {sources && Object.keys(sources).length > 0 && (
+
+      {!isUser && !hideSourcesFooter && sources && Object.keys(sources).length > 0 && (
         <SourcesFooter sources={sources} />
       )}
     </div>
