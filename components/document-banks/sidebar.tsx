@@ -11,9 +11,9 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet"
 import { useChat } from "@/context/chat-context"
-import type { DocumentBank } from "@/types/chat"
+import type { DocumentBank } from "@/types/agent"
 import { X, Plus, Loader2, Library, Info } from "lucide-react"
-import { cn, isPdfFile } from "@/lib/utils"
+import { cn, isSupportedDocFile } from "@/lib/utils"
 import { toast } from "sonner"
 import { DocumentBankRow } from "./row"
 
@@ -142,7 +142,10 @@ export function DocumentBankSidebar({ isOpen, onClose }: DocumentBankSidebarProp
   const handleFileUpload = async (bankId: string, files: FileList) => {
     setUploadingBankId(bankId)
     for (const file of Array.from(files)) {
-      if (!isPdfFile(file)) continue
+      if (!isSupportedDocFile(file)) {
+        toast.error(`Unsupported file type: ${file.name}`)
+        continue
+      }
       const formData = new FormData()
       formData.append("file", file)
       await apiFetch(

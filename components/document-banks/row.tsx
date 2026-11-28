@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import type { DocumentBank } from "@/types/chat"
+import type { DocumentBank } from "@/types/agent"
 import {
   X, Trash2, ChevronDown, Pencil, Check,
 } from "lucide-react"

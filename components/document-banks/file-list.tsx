@@ -1,6 +1,6 @@
 import { useRef } from "react"
 import { Button } from "@/components/ui/button"
-import type { DocumentBank } from "@/types/chat"
+import type { DocumentBank } from "@/types/agent"
 import { FileText, Loader2, Upload, X } from "lucide-react"
 import { formatTokens } from "@/lib/utils"
 
@@ -55,11 +55,12 @@ export function DocumentBankFileList({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf"
+        accept=".pdf,.md,.markdown,.txt,.json,.csv,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h,.css,.html,.yaml,.yml,.toml,.sql"
         multiple
         className="hidden"
         onChange={(e) => {
           if (e.target.files) onUpload(e.target.files)
+          e.target.value = ""
         }}
       />
       <Button
@@ -69,9 +70,9 @@ export function DocumentBankFileList({
         disabled={isUploading}
       >
         {isUploading ? (
-          <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" /> Uploading...</>
+          <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" /> Indexing...</>
         ) : (
-          <><Upload className="h-3.5 w-3.5 mr-1.5 text-purple-400" /> Add PDF to Bank</>
+          <><Upload className="h-3.5 w-3.5 mr-1.5 text-purple-400" /> Add Document to Bank</>
         )}
       </Button>
     </div>
