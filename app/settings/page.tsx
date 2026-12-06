@@ -1,9 +1,9 @@
-import SettingsPage from "@/components/settings/settings-page";
+import SettingsPage from "@/components/settings/settings-page"
 
-export default function Home() {
+export default function SettingsRoute() {
   return (
-    <div className="flex h-screen bg-background">
-        <SettingsPage />
+    <div className="h-screen w-screen overflow-hidden bg-background">
+      <SettingsPage />
     </div>
   )
 }

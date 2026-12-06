@@ -1,649 +1,668 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
+import {
+  Download,
+  FolderOpen,
+  HardDrive,
+  KeyRound,
+  Save,
+  SlidersHorizontal,
+  X,
+} from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Progress } from "@/components/ui/progress"
-import { toast } from "sonner"
-import type { Settings, ProviderConfig } from "@/types/chat"
-import { ArrowLeft, Save, Download, Plus, Trash2, ChevronDown } from "lucide-react"
-import { useRouter } from "next/navigation"
-import { updateSettings, getSettings } from "@/app/actions/chat-actions"
+import { Badge } from "@/components/ui/badge"
+import { Switch } from "@/components/ui/switch"
 import { useChat } from "@/context/chat-context"
+import { ProvidersTab } from "@/components/settings/providers-tab"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  useSettingsModalStore,
+  type SettingsTabId,
+} from "@/lib/settings-modal-store"
+import type { ApprovalPolicy, CacheRetention } from "@/types/agent"
+import { cn } from "@/lib/utils"
 
-// Local storage key
-const SETTINGS_CACHE_KEY = "chat_app_settings"
+const NAV_ITEMS: Array<{
+  id: SettingsTabId
+  label: string
+  title: string
+  description: string
+  icon: typeof KeyRound
+}> = [
+  {
+    id: "providers",
+    label: "Providers",
+    title: "Providers & Coding Agents",
+    description:
+      "Configure shared API keys, subscription sign-ins, and external ACP coding agents.",
+    icon: KeyRound,
+  },
+  {
+    id: "ollama",
+    label: "Local Models",
+    title: "Ollama Local Models",
+    description: "Manage your local Ollama endpoint, context window, and downloaded models.",
+    icon: HardDrive,
+  },
+  {
+    id: "workspace",
+    label: "Workspace & Cache",
+    title: "Workspace & Performance",
+    description: "Default project sandbox, tool permissions, and prompt cache retention.",
+    icon: SlidersHorizontal,
+  },
+]
 
-// Add this right after the SETTINGS_CACHE_KEY constant
-const getModelList = (models: string): string[] => {
-  return models ? models.split(',').filter(model => model.trim()) : [];
+interface SettingsSurfaceProps {
+  mode?: "modal" | "page"
+  initialTab?: SettingsTabId
+  focusAgentId?: string | null
+  onTabChange?: (tab: SettingsTabId) => void
+  onClose?: () => void
 }
 
-export default function SettingsPage() {
-  const { updateChatSettings } = useChat()
-  const [settings, setSettings] = useState<Settings>({
-    providers: [],
-  })
-  const [isSaving, setIsSaving] = useState(false)
-  const [saveMessage, setSaveMessage] = useState("")
+function SettingsSurface({
+  mode = "page",
+  initialTab,
+  focusAgentId,
+  onTabChange,
+  onClose,
+}: SettingsSurfaceProps) {
+  const { settings, externalAgents, updatePreferences } = useChat()
   const router = useRouter()
+
+  const [localTab, setLocalTab] = useState<SettingsTabId>(initialTab || "providers")
+  const activeTab: SettingsTabId = mode === "modal" && initialTab ? initialTab : localTab
+  const setActiveTab = (tab: SettingsTabId) => {
+    setLocalTab(tab)
+    onTabChange?.(tab)
+  }
+  const [ollamaUrl, setOllamaUrl] = useState(settings.ollamaBaseUrl || "http://127.0.0.1:11434")
+  const [defaultWorkspace, setDefaultWorkspace] = useState(settings.defaultWorkspace || "")
+  const [savingId, setSavingId] = useState<string | null>(null)
+  const [hasNativePicker, setHasNativePicker] = useState(false)
+
+  // Ollama pull state
   const [pullModelName, setPullModelName] = useState("")
   const [isPulling, setIsPulling] = useState(false)
   const [pullProgress, setPullProgress] = useState(0)
-  const [activeTab, setActiveTab] = useState("api-keys")
-  
-  // New state for model inputs
-  const [huggingfaceModelInput, setHuggingfaceModelInput] = useState("")
-  const [geminiModelInput, setGeminiModelInput] = useState("")
+  const [pullStatus, setPullStatus] = useState("")
 
-  // Load settings from cache or file on mount
   useEffect(() => {
-    const loadSettings = async () => {
-      // Try to load from localStorage first
-      const cachedSettings = localStorage.getItem(SETTINGS_CACHE_KEY)
+    if (initialTab) setLocalTab(initialTab)
+  }, [initialTab])
 
-      if (cachedSettings) {
-        try {
-          setSettings(JSON.parse(cachedSettings))
-          return
-        } catch (error) {
-          console.error("Error parsing cached settings:", error)
-        }
-      }
-
-      // If no cache or error parsing, load from file
+  useEffect(() => {
+    setHasNativePicker(Boolean(window.infloDesktop?.pickDirectory))
+    if (mode === "page" && !initialTab) {
       try {
-        const fileSettings = await getSettings()
-        setSettings(fileSettings)
-      } catch (error) {
-        console.error("Error loading settings from file:", error)
+        const raw = new URLSearchParams(window.location.search).get("tab")
+        if (raw === "agents" || raw === "api-keys" || raw === "providers") setActiveTab("providers")
+        else if (raw === "ollama") setActiveTab("ollama")
+        else if (raw === "agent" || raw === "workspace") setActiveTab("workspace")
+      } catch {
+        // ignore
       }
     }
+  }, [initialTab, mode])
 
-    loadSettings()
-  }, [])
+  useEffect(() => {
+    setOllamaUrl(settings.ollamaBaseUrl || "http://127.0.0.1:11434")
+    setDefaultWorkspace(settings.defaultWorkspace || "")
+  }, [settings.ollamaBaseUrl, settings.defaultWorkspace])
 
-  const handleSave = async () => {
-    setIsSaving(true)
-    setSaveMessage("")
+  const handleClose = () => {
+    if (onClose) onClose()
+    else router.push("/")
+  }
 
+  // Close on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        // Don't close outer modal if an inner Radix Dialog is open
+        if (document.querySelector('[role="dialog"][data-state="open"]')) return
+        e.preventDefault()
+        handleClose()
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  })
+
+  const configuredProvidersCount = settings.providers.filter((p) => p.hasKey).length
+  const enabledAgentsCount = externalAgents.filter((a) => a.enabled).length
+  const totalActiveProvidersCount = configuredProvidersCount + enabledAgentsCount
+
+  const handleSaveOllamaUrl = async () => {
+    setSavingId("ollama")
     try {
-      // Save to file
-      await updateSettings(settings)
-
-      // Save to localStorage
-      localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(settings))
-
-      // Update the chat context with the new settings
-      // This will trigger the model selector to update
-      updateChatSettings(settings)
-
-      setSaveMessage("Settings saved successfully!")
-    } catch (error) {
-      console.error("Error saving settings:", error)
-      setSaveMessage("Error saving settings")
+      await updatePreferences({ ollamaBaseUrl: ollamaUrl.trim() || "http://127.0.0.1:11434" })
+      toast.success("Ollama URL saved")
     } finally {
-      setIsSaving(false)
-
-      // Clear message after 3 seconds
-      setTimeout(() => {
-        setSaveMessage("")
-      }, 3000)
+      setSavingId(null)
     }
   }
 
-  const updateProviderConfig = (provider: string, field: keyof ProviderConfig, value: string) => {
-    setSettings((prev) => {
-      const providers = [...prev.providers]
-      const index = providers.findIndex((p) => p.Provider === provider)
-
-      if (index >= 0) {
-        providers[index] = { ...providers[index], [field]: value }
-      } else {
-        providers.push({
-          Provider: provider,
-          Key: field === "Key" ? value : "",
-          Models: field === "Models" ? value : "",
-        })
-      }
-
-      return { ...prev, providers }
+  const handleSaveWorkspace = async () => {
+    const trimmed = defaultWorkspace.trim()
+    if (!trimmed) return
+    const check = await fetch("/api/workspace", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: trimmed }),
     })
-  }
-
-  const getProviderConfig = (provider: string): ProviderConfig => {
-    const config = settings.providers.find((p) => p.Provider === provider)
-    return config || { Provider: provider, Key: "", Models: "" }
+    if (!check.ok) {
+      const err = await check.json().catch(() => ({}))
+      toast.error(err.error || "Invalid workspace path")
+      return
+    }
+    const { path: validPath } = (await check.json()) as { path: string }
+    await updatePreferences({ defaultWorkspace: validPath })
+    toast.success("Default workspace updated")
   }
 
   const handlePullModel = async () => {
-    if (!pullModelName.trim()) return;
-    
-    setIsPulling(true);
-    setPullProgress(0);
-    
+    if (!pullModelName.trim()) return
+    setIsPulling(true)
+    setPullProgress(0)
+    setPullStatus("Starting download...")
+
     try {
-      const response = await fetch('/api/ollama/pull', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: pullModelName.trim()
-        })
-      });
+      const response = await fetch("/api/ollama/pull", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: pullModelName.trim() }),
+      })
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || 'Failed to pull model');
+        const err = await response.json().catch(() => ({}))
+        throw new Error(err.error || "Failed to pull model")
       }
 
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No response body');
-
-      let currentDigestDone = false;
+      const reader = response.body?.getReader()
+      if (!reader) throw new Error("No response stream")
+      const decoder = new TextDecoder()
+      let buffer = ""
 
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const text = new TextDecoder().decode(value);
-        const lines = text.split('\n').filter(line => line.trim());
-        
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split("\n")
+        buffer = lines.pop() || ""
         for (const line of lines) {
+          if (!line.trim()) continue
           try {
-            const part = JSON.parse(line);
-            if (part.digest) {
-              if (part.completed && part.total) {
-                const percent = Math.round((part.completed / part.total) * 100);
-                setPullProgress(percent);
-                if (percent === 100 && !currentDigestDone) {
-                  currentDigestDone = true;
-                } else {
-                  currentDigestDone = false;
-                }
-              }
-            } else {
-              console.log(part.status);
+            const parsed = JSON.parse(line) as {
+              status?: string
+              completed?: number
+              total?: number
+              error?: string
+            }
+            if (parsed.error) throw new Error(parsed.error)
+            if (parsed.status) setPullStatus(parsed.status)
+            if (parsed.completed && parsed.total && parsed.total > 0) {
+              setPullProgress(Math.round((parsed.completed / parsed.total) * 100))
             }
           } catch (e) {
-            console.error('Error parsing JSON:', e);
+            if (e instanceof Error && e.message !== "Unexpected end of JSON input") {
+              throw e
+            }
           }
         }
       }
 
-      toast.success(`Model ${pullModelName} has been pulled successfully`);
-    } catch (error: any) {
-      console.error('Error pulling model:', error);
-      toast.error(`Failed to pull model: ${error?.message || 'Unknown error'}`);
-    } finally {
-      setIsPulling(false);
-      setPullProgress(0);
-      setPullModelName("");
-    }
-  };
-
-  const saveSettingsToSystem = async (newSettings: Settings) => {
-    try {
-      await updateSettings(newSettings)
-      localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(newSettings))
-      updateChatSettings(newSettings)
+      toast.success(`Successfully pulled ${pullModelName.trim()}`)
+      setPullModelName("")
     } catch (error) {
-      console.error("Error saving settings:", error)
-      toast.error("Failed to save settings")
+      toast.error(`Failed to pull model: ${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setIsPulling(false)
+      setPullProgress(0)
+      setPullStatus("")
     }
   }
 
-  const handleAddModel = async (provider: string, modelName: string) => {
-    if (!modelName.trim()) return;
-    
-    const currentConfig = getProviderConfig(provider);
-    const currentModels = getModelList(currentConfig.Models);
-    
-    if (currentModels.includes(modelName.trim())) {
-      toast.error(`Model ${modelName} already exists`);
-      return;
-    }
-    
-    const newModels = [...currentModels, modelName.trim()].join(',');
-    const newSettings = {
-      ...settings,
-      providers: settings.providers.map(p => 
-        p.Provider === provider ? { ...p, Models: newModels } : p
-      )
-    };
-    
-    await saveSettingsToSystem(newSettings);
-    setSettings(newSettings);
-    
-    // Clear input
-    if (provider === "HuggingFace") {
-      setHuggingfaceModelInput("");
-    } else if (provider === "Gemini") {
-      setGeminiModelInput("");
-    }
-    
-    toast.success(`Added model ${modelName}`);
-  }
-
-  const handleRemoveModel = async (provider: string, modelName: string) => {
-    const currentConfig = getProviderConfig(provider);
-    const currentModels = getModelList(currentConfig.Models);
-    const newModels = currentModels.filter(model => model !== modelName).join(',');
-    
-    const newSettings = {
-      ...settings,
-      providers: settings.providers.map(p => 
-        p.Provider === provider ? { ...p, Models: newModels } : p
-      )
-    };
-    
-    await saveSettingsToSystem(newSettings);
-    setSettings(newSettings);
-
-    if (provider === "HuggingFace") {
-      setHuggingfaceModelInput("");
-    } else if (provider === "Gemini") {
-      setGeminiModelInput("");
-    }
-
-    toast.success(`Removed model ${modelName}`);
-  }
+  const currentNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0]
 
   return (
-    <div className="container max-w-4xl py-8">
-      <div className="flex items-center mb-6">
-        <Button variant="ghost" onClick={() => router.push("/")} className="mr-4">
-          <ArrowLeft className="h-4 w-4 mr-2" />
-          Back
-        </Button>
-        <h1 className="text-2xl font-bold">Settings</h1>
-      </div>
-
-      <Tabs defaultValue="api-keys" onValueChange={setActiveTab} className="h-full">
-        <TabsList className="mb-4" >
-          <TabsTrigger value="api-keys">API Keys</TabsTrigger>
-          <TabsTrigger value="Pull Models">Pull Models</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="api-keys" className="h-full">
-
-          <Card>
-            <CardHeader>
-              <CardTitle>API Keys</CardTitle>
-              <CardDescription>Configure API Keys for different AI providers and add models to use</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-8">
-              {/* Ollama Section */}
-              <div className="space-y-2">
-                <h3 className="text-lg font-medium">Ollama</h3>
-                <p className="text-sm text-muted-foreground">
-                  Ollama should be installed on the system. The app will automatically detect installed models.
-                </p>
+    <div
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) handleClose()
+      }}
+      className={cn(
+        "fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6",
+        "bg-black/45 dark:bg-black/65 backdrop-blur-md",
+        "animate-in fade-in-0 duration-150"
+      )}
+    >
+      {/* T3 Code-inspired Floating Glass Settings Shell */}
+      <div
+        role="region"
+        aria-label="Settings"
+        className={cn(
+          "relative flex h-[min(86vh,760px)] w-full max-w-[960px] flex-col md:flex-row",
+          "overflow-hidden rounded-2xl border border-border/80 bg-card/95 backdrop-blur-xl",
+          "shadow-[0_24px_80px_-24px_rgba(0,0,0,0.65)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]",
+          "animate-in zoom-in-[0.98] duration-150"
+        )}
+      >
+        {/* Left Navigation Rail (Desktop) */}
+        <aside className="hidden md:flex w-56 shrink-0 flex-col border-r border-border/70 bg-sidebar/90 p-3 select-none">
+          <div className="mb-3 flex items-center gap-2 px-2 pt-0.5">
+            <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-foreground text-[10px] font-bold tracking-tight text-background">
+              IF
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
+                Settings
               </div>
+            </div>
+          </div>
 
-              {/* HuggingFace Section */}
-              <div className="space-y-4 border-t pt-4">
-                <h3 className="text-lg font-medium">HuggingFace Inference API Key</h3>
-
-                <div className="flex flex-col space-y-4">
-                  <Label htmlFor="huggingface-key">Key</Label>
-                  <div className="flex space-x-2">
-                    <Input
-                      id="huggingface-key"
-                      type="password"
-                      value={getProviderConfig("HuggingFace").Key}
-                      onChange={(e) => updateProviderConfig("HuggingFace", "Key", e.target.value)}
-                      placeholder="hf_abc...."
-                      className="rounded-xl flex-1 max-w-[80%]"
-                    />
-                    <Button 
-                      onClick={handleSave} disabled={isSaving}
-                      className="w-[20%] min-w-[100px] rounded-xl hover:bg-gray-300"
-                    >
-                      {isSaving ? (
-                        <span className="flex items-center">
-                          Saving
-                        </span>
-                      ) : (
-                        <span className="flex items-center">
-                          <Save className="mr-2 h-4 w-4" />
-                          Save
-                        </span>
-                      )}
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="huggingface-models">Models</Label>
-                  <div className="flex space-x-2">
-                    <div className="flex-1 flex space-x-2">
-                      <Input
-                        id="huggingface-models"
-                        type="text"
-                        value={huggingfaceModelInput}
-                        onChange={(e) => setHuggingfaceModelInput(e.target.value)}
-                        placeholder="author/model-name"
-                        className="rounded-xl"
-                      />
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button className='rounded-xl hover:bg-gray-300 w-12'
-                                  size="icon"
-                                  disabled={getModelList(getProviderConfig("HuggingFace").Models).length === 0}
-                          >
-                            <ChevronDown className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="flex flex-1 flex-col bottom-full left-0 right-0 w-fit max-h-[400px] bg-[#35373c] rounded-xl shadow-lg border-gray-600 justify-center overflow-hidden">
-                        {getModelList(getProviderConfig("HuggingFace").Models).map((model) => (
-                            <DropdownMenuItem
-                              className="flex flex-1 cursor-pointer bg-[#35373c] hover:bg-[#3f4146] overflow-y-auto truncate rounded-xl group w-full px-4 py-2"
-                              key={model}
-                              onClick={() => setHuggingfaceModelInput(model)}
-                            >
-                              {model}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                    <Button
-                      onClick={() => handleAddModel("HuggingFace", huggingfaceModelInput)}
-                      size="icon"
-                      className="rounded-xl hover:bg-gray-300 w-12"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      onClick={() => handleRemoveModel("HuggingFace", huggingfaceModelInput)}
-                      size="icon"
-                      disabled={!huggingfaceModelInput}
-                      className="rounded-xl hover:bg-gray-300 w-12"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Input model names in the format 'author name/model name' (e.g. microsoft/phi-4)
-                  </p>
-                </div>
-              </div>
-
-              {/* OpenRouter Section */}
-              <div className="space-y-4 border-t pt-4">
-                <h3 className="text-lg font-medium">OpenRouter API Key</h3>
-
-                <div className="space-y-2">
-                  <Label htmlFor="openrouter-key">Key</Label>
-                  <div className="flex space-x-2">
-                    <Input
-                      id="openrouter-key"
-                      type="password"
-                      value={getProviderConfig("OpenRouter").Key}
-                      onChange={(e) => updateProviderConfig("OpenRouter", "Key", e.target.value)}
-                      placeholder="sk-or-v1-...."
-                      className="rounded-xl flex-1 max-w-[80%]"
-                    />
-                    <Button 
-                      onClick={handleSave} disabled={isSaving}
-                      className="w-[20%] min-w-[100px] rounded-xl hover:bg-gray-300"
-                    >
-                      {isSaving ? (
-                        <span className="flex items-center">
-                          Saving
-                        </span>
-                      ) : (
-                        <span className="flex items-center">
-                          <Save className="mr-2 h-4 w-4" />
-                          Save
-                        </span>
-                      )}
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Models are automatically loaded from OpenRouter's API
-                  </p>
-                </div>
-              </div>
-
-              {/* Google Gemini Section */}
-              <div className="space-y-4 border-t pt-4">
-                <h3 className="text-lg font-medium">Google Gemini API Key</h3>
-
-                <div className="space-y-2">
-                  <Label htmlFor="gemini-key">Key</Label>
-                  <div className="flex space-x-2">
-                    <Input
-                      id="gemini-key"
-                      type="password"
-                      value={getProviderConfig("Gemini").Key}
-                      onChange={(e) => updateProviderConfig("Gemini", "Key", e.target.value)}
-                      placeholder="AIabc...."
-                      className="rounded-xl flex-1 max-w-[80%]"
-                    />
-                    <Button 
-                      onClick={handleSave} disabled={isSaving}
-                      className="w-[20%] min-w-[100px] rounded-xl hover:bg-gray-300"
-                    >
-                      {isSaving ? (
-                        <span className="flex items-center">
-                          Saving
-                        </span>
-                      ) : (
-                        <span className="flex items-center">
-                          <Save className="mr-2 h-4 w-4" />
-                          Save
-                        </span>
-                      )}
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="gemini-models">Models</Label>
-                  <div className="flex space-x-2">
-                    <div className="flex-1 flex space-x-2">
-                      <Input
-                        id="gemini-models"
-                        type="text"
-                        value={geminiModelInput}
-                        onChange={(e) => setGeminiModelInput(e.target.value)}
-                        placeholder="model-name"
-                        className="rounded-xl"
-                      />
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button className='rounded-xl hover:bg-gray-300 w-12'
-                                  size="icon"
-                                  disabled={getModelList(getProviderConfig("Gemini").Models).length === 0}
-                          >
-                            <ChevronDown className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="flex flex-1 flex-col bottom-full left-0 right-0 w-fit max-h-[400px] bg-[#35373c] rounded-xl shadow-lg border-gray-600 justify-center overflow-hidden">
-                          {getModelList(getProviderConfig("Gemini").Models).map((model) => (
-                            <DropdownMenuItem
-                              key={model}
-                              onClick={() => setGeminiModelInput(model)}
-                              className="flex flex-1 cursor-pointer bg-[#35373c] hover:bg-[#3f4146] overflow-y-auto truncate rounded-xl group w-full px-4 py-2"
-                            >
-                              {model}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                    <Button
-                      onClick={() => handleAddModel("Gemini", geminiModelInput)}
-                      size="icon"
-                      className="rounded-xl hover:bg-gray-300 w-12"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      onClick={() => handleRemoveModel("Gemini", geminiModelInput)}
-                      size="icon"
-                      className="rounded-xl hover:bg-gray-300 w-12"
-                      disabled={!geminiModelInput}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Input model names (e.g. gemini-2.0-flash)
-                  </p>
-                </div>
-              </div>
-
-              {/* Groq Section */}
-              <div className="space-y-4 border-t pt-4">
-                <h3 className="text-lg font-medium">Groq API Key</h3>
-
-                <div className="space-y-2">
-                  <Label htmlFor="groq-key">Key</Label>
-                  <div className="flex space-x-2">
-                    <Input
-                      id="groq-key"
-                      type="password"
-                      value={getProviderConfig("Groq").Key}
-                      onChange={(e) => updateProviderConfig("Groq", "Key", e.target.value)}
-                      placeholder="gsk_...."
-                      className="rounded-xl flex-1 max-w-[80%]"
-                    />
-                    <Button 
-                      onClick={handleSave} disabled={isSaving}
-                      className="w-[20%] min-w-[100px] rounded-xl hover:bg-gray-300"
-                    >
-                      {isSaving ? (
-                        <span className="flex items-center">
-                          Saving
-                        </span>
-                      ) : (
-                        <span className="flex items-center">
-                          <Save className="mr-2 h-4 w-4" />
-                          Save
-                        </span>
-                      )}
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Models are automatically loaded from Groq's API
-                  </p>
-                </div>
-              </div>
-              {/* Tavily Section */}
-              <div className="space-y-4 border-t pt-4">
-                <h3 className="text-lg font-medium">Tavily API Key</h3>
-
-                <div className="space-y-2">
-                  <Label htmlFor="tavily-key">Key</Label>
-                  <div className="flex space-x-2">
-                    <Input
-                      id="tavily-key"
-                      type="password"
-                      value={getProviderConfig("Tavily").Key}
-                      onChange={(e) => updateProviderConfig("Tavily", "Key", e.target.value)}
-                      placeholder="tvly-...."
-                      className="rounded-xl flex-1 max-w-[80%]"
-                    />
-                    <Button 
-                      onClick={handleSave} disabled={isSaving}
-                      className="w-[20%] min-w-[100px] rounded-xl hover:bg-gray-300"
-                    >
-                      {isSaving ? (
-                        <span className="flex items-center">
-                          Saving
-                        </span>
-                      ) : (
-                        <span className="flex items-center">
-                          <Save className="mr-2 h-4 w-4" />
-                          Save
-                        </span>
-                      )}
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Tavily for web search results.
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-        <TabsContent value="Pull Models" className="h-full">
-          <Card>
-            <CardHeader>
-              <CardTitle>Pull Models</CardTitle>
-              <CardDescription>Pull Models from their respective providers</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex flex-col space-y-4">
-                <Label htmlFor="pull-model">Ollama</Label>
-                <div className="flex space-x-2">
-                  <Input
-                    id="pull-model"
-                    type="text"
-                    value={pullModelName}
-                    onChange={(e) => setPullModelName(e.target.value)}
-                    placeholder="Enter model name (e.g. llama2)"
-                    className="flex-1"
-                    disabled={isPulling}
-                  />
-                  <Button 
-                    onClick={handlePullModel} 
-                    disabled={isPulling || !pullModelName.trim()}
-                    className="w-[20%] min-w-[100px]"
-                  >
-                    {isPulling ? (
-                      <span className="flex items-center">
-                        Pulling...
-                      </span>
-                    ) : (
-                      <span className="flex items-center">
-                        <Download className="mr-2 h-4 w-4" />
-                        Pull
-                      </span>
+          <nav className="flex-1 space-y-0.5" aria-label="Settings categories">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon
+              const active = activeTab === item.id
+              const count = item.id === "providers" ? totalActiveProvidersCount : null
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={cn(
+                    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                    active
+                      ? "bg-sidebar-row-active font-medium text-sidebar-foreground shadow-[0_0_0_1px_hsl(var(--sidebar-border)/0.85)]"
+                      : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                  )}
+                >
+                  <Icon
+                    className={cn(
+                      "h-4 w-4 shrink-0",
+                      active ? "text-foreground" : "text-icon-muted"
                     )}
-                  </Button>
+                  />
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {count !== null && count > 0 && (
+                    <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="mt-auto border-t border-sidebar-border/70 px-2 pt-2.5 text-[11px] text-sidebar-muted-foreground flex items-center justify-between">
+            <span>In-Flo Desktop</span>
+            <kbd className="rounded border border-border/80 bg-background/70 px-1.5 py-0.5 font-mono text-[10px]">
+              Esc
+            </kbd>
+          </div>
+        </aside>
+
+        {/* Right Main Pane (Header + Independently Scrollable Body) */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* Mobile Tab Bar */}
+          <div className="flex md:hidden items-center gap-1 overflow-x-auto border-b border-border/70 bg-sidebar/80 px-3 py-2 shrink-0">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon
+              const active = activeTab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors",
+                    active
+                      ? "bg-sidebar-row-active font-medium text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Sticky Section Header */}
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-card/80 px-5 py-3.5 backdrop-blur-md">
+            <div className="min-w-0">
+              <h2 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+                {currentNav.title}
+              </h2>
+              <p className="truncate text-xs text-muted-foreground">{currentNav.description}</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label="Close settings"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </header>
+
+          {/* Scrollable Content Viewport — min-h-0 flex-1 guarantees scrolling! */}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+            {activeTab === "providers" && <ProvidersTab focusAgentId={focusAgentId} />}
+
+            {activeTab === "ollama" && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold">Ollama Server Endpoint</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Local Ollama models auto-detect streaming, reasoning, and native tool
+                        calling.
+                      </p>
+                    </div>
+                    <Badge variant="secondary" className="text-[11px] font-normal">
+                      Auto-detected
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={ollamaUrl}
+                      onChange={(e) => setOllamaUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:11434"
+                      className="h-8 flex-1 rounded-lg font-mono text-xs"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() => void handleSaveOllamaUrl()}
+                      disabled={savingId === "ollama"}
+                      className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save
+                    </Button>
+                  </div>
                 </div>
-                {isPulling && (
-                  <div className="space-y-2">
-                    <Progress value={pullProgress} />
-                    <p className="text-sm text-muted-foreground text-center">
-                      Pulling model: {pullProgress}%
+
+                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">Context Window (num_ctx)</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Explicitly sets native Ollama context length (capped to each model&apos;s max
+                      context) and keeps KV cache warm across turns.
                     </p>
                   </div>
-                )}
-                <p className="text-xs text-muted-foreground">
-                  Enter the full name of the model, refer to the ollama models list on ollama site for the available models. (eg. gemma3:12b)
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[8192, 16384, 32768, 65536, 131072].map((ctx) => {
+                      const active = (settings.ollamaNumCtx || 32768) === ctx
+                      return (
+                        <Button
+                          key={ctx}
+                          type="button"
+                          size="sm"
+                          variant={active ? "default" : "outline"}
+                          className="h-7 rounded-lg px-2.5 font-mono text-xs"
+                          onClick={() => {
+                            void updatePreferences({ ollamaNumCtx: ctx })
+                            toast.success(`Ollama context window set to ${ctx / 1024}K tokens`)
+                          }}
+                        >
+                          {ctx / 1024}K
+                        </Button>
+                      )
+                    })}
+                  </div>
+                </div>
 
-      {activeTab === "api-keys" && (
-        <div className="mt-6 flex items-center justify-between">
-          {saveMessage && (
-            <p className={`text-sm ${saveMessage.includes("Error") ? "text-destructive" : "text-green-600"}`}>
-              {saveMessage}
-            </p>
-          )}
+                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">Pull Ollama Model</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Download models directly into {ollamaUrl}.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      type="text"
+                      value={pullModelName}
+                      onChange={(e) => setPullModelName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handlePullModel()
+                      }}
+                      placeholder="e.g. qwen3:8b, qwen2.5-coder, llama3.2"
+                      className="h-8 flex-1 rounded-lg text-xs"
+                      disabled={isPulling}
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() => void handlePullModel()}
+                      disabled={isPulling || !pullModelName.trim()}
+                      className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {isPulling ? "Pulling..." : "Pull"}
+                    </Button>
+                  </div>
+                  {isPulling && (
+                    <div className="space-y-1.5 pt-1">
+                      <Progress value={pullProgress} />
+                      <p className="text-center text-xs text-muted-foreground">
+                        {pullStatus} {pullProgress > 0 ? `(${pullProgress}%)` : ""}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeTab === "workspace" && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-2.5">
+                  <div>
+                    <h3 className="text-sm font-semibold">Default Workspace Directory</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Filesystem and terminal tools are strictly sandboxed to the active workspace.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={defaultWorkspace}
+                      onChange={(e) => setDefaultWorkspace(e.target.value)}
+                      placeholder="D:\Projects\..."
+                      className="h-8 flex-1 rounded-lg font-mono text-xs"
+                    />
+                    {hasNativePicker && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          const picked = await window.infloDesktop?.pickDirectory(
+                            defaultWorkspace || undefined
+                          )
+                          if (picked) setDefaultWorkspace(picked)
+                        }}
+                        className="h-8 shrink-0 gap-1.5 rounded-lg text-xs"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        Browse
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      onClick={() => void handleSaveWorkspace()}
+                      className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">Tool Approval Policy</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Controls confirmation prompts for file writes, edits, and terminal commands.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {(
+                      [
+                        {
+                          id: "ask",
+                          title: "Ask Before Changes",
+                          desc: "Reads auto-run; writes, edits, and shell commands ask first.",
+                        },
+                        {
+                          id: "auto-edits",
+                          title: "Auto-Approve Edits",
+                          desc: "File edits run automatically; shell commands still ask.",
+                        },
+                        {
+                          id: "auto-all",
+                          title: "Full Auto (Sandboxed)",
+                          desc: "All workspace tools execute without confirmation prompts.",
+                        },
+                      ] as Array<{ id: ApprovalPolicy; title: string; desc: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => void updatePreferences({ approvalPolicy: opt.id })}
+                        className={cn(
+                          "rounded-xl border p-3 text-left transition-all space-y-1",
+                          settings.approvalPolicy === opt.id
+                            ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                            : "border-border/80 hover:bg-muted/35"
+                        )}
+                      >
+                        <div className="text-xs font-semibold">{opt.title}</div>
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          {opt.desc}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-semibold">
+                      Prompt Cache Retention (Built-in Agent)
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Keeps multi-turn Code prefixes hot in Anthropic/OpenAI caches. Long (1h)
+                      avoids cold re-prefills across pauses.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {(
+                      [
+                        {
+                          id: "short",
+                          title: "Short (Default · 5m)",
+                          desc: "Standard Anthropic 5-minute & OpenAI cache TTL.",
+                        },
+                        {
+                          id: "long",
+                          title: "Long (1h Extended)",
+                          desc: "Extended 1h Anthropic / 24h OpenAI cache retention.",
+                        },
+                        {
+                          id: "none",
+                          title: "Disabled",
+                          desc: "Do not request extended provider cache retention.",
+                        },
+                      ] as Array<{ id: CacheRetention; title: string; desc: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          void updatePreferences({ cacheRetention: opt.id })
+                          toast.success(`Prompt cache retention set to ${opt.id}`)
+                        }}
+                        className={cn(
+                          "rounded-xl border p-3 text-left transition-all space-y-1",
+                          (settings.cacheRetention || "short") === opt.id
+                            ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                            : "border-border/80 hover:bg-muted/35"
+                        )}
+                      >
+                        <div className="text-xs font-semibold">{opt.title}</div>
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          {opt.desc}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 bg-muted/25 px-3 py-2.5">
+                    <div className="space-y-0.5">
+                      <Label
+                        htmlFor="idle-compaction"
+                        className="cursor-pointer text-xs font-medium"
+                      >
+                        Idle Pre-Expiry Compaction
+                      </Label>
+                      <p className="text-[11px] text-muted-foreground">
+                        Automatically compacts built-in Code threads above 70% context just before
+                        cache TTL expires while input tokens are still cached.
+                      </p>
+                    </div>
+                    <Switch
+                      id="idle-compaction"
+                      checked={Boolean(settings.idleCompactionEnabled)}
+                      onCheckedChange={(checked) => {
+                        void updatePreferences({ idleCompactionEnabled: checked })
+                        toast.success(
+                          checked
+                            ? "Idle pre-expiry compaction enabled"
+                            : "Idle pre-expiry compaction disabled"
+                        )
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </div>
     </div>
   )
 }
 
+/** Floating Settings Modal mounted over the live blurred workspace. */
+export function SettingsModal() {
+  const open = useSettingsModalStore((s) => s.open)
+  const activeTab = useSettingsModalStore((s) => s.activeTab)
+  const focusAgentId = useSettingsModalStore((s) => s.focusAgentId)
+  const setActiveTab = useSettingsModalStore((s) => s.setActiveTab)
+  const closeSettings = useSettingsModalStore((s) => s.closeSettings)
+
+  if (!open) return null
+
+  return (
+    <SettingsSurface
+      mode="modal"
+      initialTab={activeTab}
+      focusAgentId={focusAgentId}
+      onTabChange={setActiveTab}
+      onClose={closeSettings}
+    />
+  )
+}
+
+/** Standalone /settings page rendering the exact same floating modal surface. */
+export default function SettingsPage() {
+  return <SettingsSurface mode="page" />
+}
