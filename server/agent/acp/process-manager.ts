@@ -14,6 +14,7 @@ import {
   buildAgentProcessEnv,
   resolveExecutablePath,
 } from "@/server/agent/auth/env-hygiene"
+import { buildCodexDeveloperInstructionArgs } from "@/server/agent/instructions"
 import type { ExternalAgentConfig } from "@/types/agent"
 
 const MAX_STDERR_LINES = 200
@@ -26,12 +27,16 @@ export interface ManagedAcpProcess {
   close: (graceMs?: number) => Promise<void>
 }
 
-export function buildDriverLaunchSpec(agent: ExternalAgentConfig): {
+export function buildDriverLaunchSpec(
+  agent: ExternalAgentConfig,
+  opts?: { workspacePath?: string | null; injectInstructions?: boolean }
+): {
   command: string
   resolved: string | null
   args: string[]
   env: NodeJS.ProcessEnv
   initTimeoutMs: number
+  nativeInstructionsInjected: boolean
 } {
   if (agent.authDriver === "antigravity") {
     const profile = prepareAntigravityProfile(agent)
@@ -42,6 +47,7 @@ export function buildDriverLaunchSpec(agent: ExternalAgentConfig): {
       args: [...agent.args, ...profile.argsPrefix],
       env: profile.env,
       initTimeoutMs: 90_000,
+      nativeInstructionsInjected: false,
     }
   }
 
@@ -54,6 +60,7 @@ export function buildDriverLaunchSpec(agent: ExternalAgentConfig): {
       args: [...agent.args],
       env,
       initTimeoutMs: 45_000,
+      nativeInstructionsInjected: false,
     }
   }
 
@@ -61,13 +68,18 @@ export function buildDriverLaunchSpec(agent: ExternalAgentConfig): {
     const { codexHome, extraArgs } = resolveCodexHomeDir(agent)
     const env = buildCodexEnv(agent, codexHome)
     const resolved = resolveExecutablePath(agent.command, env)
+    const instructionArgs =
+      opts?.injectInstructions === true
+        ? buildCodexDeveloperInstructionArgs({ workspacePath: opts.workspacePath })
+        : []
     return {
       command: resolved || agent.command,
       resolved,
       // Append extraArgs AFTER agent.args so `npx -y @agentclientprotocol/codex-acp` never sees `-c` before the package
-      args: [...agent.args, ...extraArgs],
+      args: [...agent.args, ...extraArgs, ...instructionArgs],
       env,
       initTimeoutMs: 45_000,
+      nativeInstructionsInjected: instructionArgs.length > 0,
     }
   }
 
@@ -80,6 +92,7 @@ export function buildDriverLaunchSpec(agent: ExternalAgentConfig): {
       args: [...agent.args],
       env,
       initTimeoutMs: 30_000,
+      nativeInstructionsInjected: false,
     }
   }
 
@@ -91,6 +104,7 @@ export function buildDriverLaunchSpec(agent: ExternalAgentConfig): {
     args: [...agent.args],
     env,
     initTimeoutMs: 30_000,
+    nativeInstructionsInjected: false,
   }
 }
 
@@ -104,7 +118,7 @@ export function spawnManagedAcpProcess(
     )
   }
 
-  const spec = buildDriverLaunchSpec(agent)
+  const spec = buildDriverLaunchSpec(agent, { workspacePath, injectInstructions: true })
   if (!spec.resolved) {
     throw new Error(
       `Command "${agent.command}" for ${agent.name} was not found on PATH. Install it first or update the command path in Settings.`

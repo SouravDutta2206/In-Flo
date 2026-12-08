@@ -6,6 +6,7 @@ import esbuild from "esbuild"
 
 const repoRoot = process.cwd()
 const testFiles = [
+  "server/agent/__tests__/instructions.test.ts",
   "server/agent/engine/__tests__/agent-engine.test.ts",
   "server/llm/__tests__/cache-hardening.test.ts",
 ]

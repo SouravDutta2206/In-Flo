@@ -24,6 +24,7 @@ import {
   type TurnStartInput,
 } from "@/server/agent/backend"
 import { getRunManager } from "@/server/agent/run-manager"
+import { buildBuiltinSystemPrompt } from "@/server/agent/instructions"
 import { runGitCommand } from "@/server/git"
 import {
   buildPiModel,
@@ -152,48 +153,6 @@ function summarizeToolArgs(name: string, args: Record<string, unknown>): string 
     default:
       return ""
   }
-}
-
-/**
- * Token-0 static system prompt (frozen systemDate, zero volatile per-turn file/bank lists)
- * to maximize provider prompt cache hit rates (80-95%).
- */
-function buildSystemPrompt(opts: {
-  space: WorkspaceSpace
-  workspacePath: string | null
-  systemDate: string
-  enabledToolGroups: ToolGroup[]
-}): string {
-  const parts: string[] = [
-    `You are In-Flo, a capable local AI coding and research assistant.`,
-    `Session date: ${opts.systemDate}.`,
-    `Format responses cleanly using GitHub-flavored Markdown. Use LaTeX ($...$ or $$...$$) for mathematical formulas.`,
-  ]
-
-  if (opts.space === "code") {
-    parts.push(
-      `You have direct access to workspace, web search, document, git, and visualization tools. Decide autonomously when to call tools to inspect code, edit files, run commands, search the web, or query indexed documents. Prefer reading files before editing them, and verify code changes when appropriate.`
-    )
-    if (opts.workspacePath) {
-      parts.push(`Active workspace directory: ${opts.workspacePath}`)
-    }
-  } else {
-    parts.push(
-      `You are in Chat space (conversational, writing, research, and Document Bank Q&A). Answer clearly and concisely; use web search or document tools when available and helpful.`
-    )
-  }
-
-  if (
-    opts.space === "code" ||
-    opts.enabledToolGroups.includes("documents") ||
-    opts.enabledToolGroups.includes("web")
-  ) {
-    parts.push(
-      `Citation rules: Whenever you use facts from numbered sources [1], [2], etc. (from Document Banks, uploaded files, or web search results), cite them inline immediately after the claim using bracketed numbers like [1] or [2]. Never invent citation numbers.`
-    )
-  }
-
-  return parts.join("\n\n")
 }
 
 function summarizeAssistantFallbackText(parts: MessagePart[] | undefined): string {
@@ -1110,11 +1069,13 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       (!ephemeral ? getAgentSession(threadId, BUILTIN_AGENT_ID)?.builtinSystemDate : null) ||
       frozenSystemDate
 
-    const systemPrompt = buildSystemPrompt({
+    const systemPrompt = buildBuiltinSystemPrompt({
       space,
       workspacePath: space === "code" ? workspacePath : null,
       systemDate: activeSystemDate,
       enabledToolGroups,
+      model: modelId,
+      reasoningEffort: effectiveThinkingLevel,
     })
 
     // Inject volatile per-turn context at the tail of the current user message (never in systemPrompt!)

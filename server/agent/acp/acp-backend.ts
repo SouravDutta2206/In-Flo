@@ -42,6 +42,12 @@ import {
   type PooledAcpSession,
 } from "@/server/agent/acp/session-pool"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
+import {
+  buildAcpAgentInstructions,
+  buildAcpSessionNewInstructionFields,
+  getAcpHarnessLabel,
+  wrapAcpPromptWithInstructions,
+} from "@/server/agent/instructions"
 import type {
   AgentBackend,
   TurnExecutionResult,
@@ -318,7 +324,7 @@ export class AcpBackend implements AgentBackend {
 
     onColdLaunch?.()
 
-    const launchSpec = buildDriverLaunchSpec(agent)
+    const launchSpec = buildDriverLaunchSpec(agent, { workspacePath, injectInstructions: true })
     const managedProc = spawnManagedAcpProcess(agent, workspacePath)
     const callbacks = new AcpClientCallbackManager(workspacePath)
 
@@ -419,6 +425,9 @@ export class AcpBackend implements AgentBackend {
       callbacks,
       nativeSessionId: null,
       capabilities,
+      initResponse: initRes,
+      nativeInstructionsDelivered: launchSpec.nativeInstructionsInjected,
+      lastDeliveredInstructions: null,
       advertisedAuthMethods,
       configOptions: [],
       usesLegacyModeMethod: false,
@@ -462,6 +471,13 @@ export class AcpBackend implements AgentBackend {
     agent: ExternalAgentConfig,
     workspacePath: string
   ): Promise<Record<string, unknown>> {
+    const sessionInstructions = buildAcpSessionNewInstructionFields({
+      driver: agent.authDriver,
+      agentName: agent.name,
+      initRes: pooled.initResponse,
+      workspacePath,
+    })
+
     const requestNew = async () =>
       (await raceWithChildError(
         pooled.process.child,
@@ -469,6 +485,7 @@ export class AcpBackend implements AgentBackend {
           pooled.connection.agent.request("session/new", {
             cwd: workspacePath,
             mcpServers: [],
+            ...sessionInstructions.extraParams,
           }),
           SESSION_OP_TIMEOUT_MS,
           "session/new timed out"
@@ -476,8 +493,16 @@ export class AcpBackend implements AgentBackend {
         agent.name
       )) as unknown as Record<string, unknown>
 
+    const finish = (res: Record<string, unknown>) => {
+      if (sessionInstructions.deliveredNatively) {
+        pooled.nativeInstructionsDelivered = true
+      }
+      pooled.lastDeliveredInstructions = null
+      return res
+    }
+
     try {
-      return await requestNew()
+      return finish(await requestNew())
     } catch (err) {
       if (
         agent.authDriver !== "antigravity" &&
@@ -492,7 +517,7 @@ export class AcpBackend implements AgentBackend {
           methodId: agent.authMethodId,
           timeoutMs: SESSION_OP_TIMEOUT_MS,
         })
-        return await requestNew()
+        return finish(await requestNew())
       }
       throw err
     }
@@ -1357,6 +1382,27 @@ export class AcpBackend implements AgentBackend {
 
       // Send session/prompt loop (supports mid-turn steering via cooperative session/cancel + follow-up prompt)
       await input.onPromptAccepted?.(pooled.nativeSessionId, fallbackHandoffId)
+
+      // For ACP CLIs without a native CLI/session system-prompt channel (e.g. Claude Code ACP,
+      // OpenCode ACP, or older Antigravity binaries), prepend concise In-Flo instructions on the
+      // first turn or when workspace/model/policy changes (never wrapping leading `/` commands).
+      if (!pooled.nativeInstructionsDelivered) {
+        const acpInstructions = buildAcpAgentInstructions({
+          harness: getAcpHarnessLabel(agent.authDriver, agent.name),
+          workspacePath,
+          model: resolvedModelName,
+          approvalPolicy: input.approvalPolicy,
+        })
+        const wrapped = wrapAcpPromptWithInstructions({
+          prompt: promptTextToSend,
+          instructions: acpInstructions,
+          previousInstructions: pooled.lastDeliveredInstructions,
+        })
+        promptTextToSend = wrapped.text
+        if (wrapped.delivered !== null) {
+          pooled.lastDeliveredInstructions = wrapped.delivered
+        }
+      }
 
       // If steering messages arrived while the session was launching/resuming, deliver them now
       // and combine them with the initial prompt so we don't waste a round-trip.

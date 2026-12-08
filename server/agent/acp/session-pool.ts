@@ -26,6 +26,11 @@ export interface PooledAcpSession {
   callbacks: AcpClientCallbackManager
   nativeSessionId: string | null
   capabilities: AgentCapabilities
+  initResponse: Record<string, unknown>
+  /** True when CLI launch args or `session/new` natively attached In-Flo system instructions. */
+  nativeInstructionsDelivered: boolean
+  /** Last prompt-wrapped instruction payload delivered for this live session (null if none yet). */
+  lastDeliveredInstructions: string | null
   advertisedAuthMethods: Set<string>
   configOptions: AcpConfigOption[]
   /** True when the `mode` configOption was synthesized from a legacy ACP `modes` payload. */
