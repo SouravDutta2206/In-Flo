@@ -21,8 +21,12 @@ import * as openaiCompletionsApi from "@earendil-works/pi-ai/api/openai-completi
 import * as openaiResponsesApi from "@earendil-works/pi-ai/api/openai-responses"
 import * as googleGenAiApi from "@earendil-works/pi-ai/api/google-generative-ai"
 import * as anthropicMessagesApi from "@earendil-works/pi-ai/api/anthropic-messages"
-import type { StreamFn } from "@earendil-works/pi-agent-core"
+import type { StreamFn } from "@/server/agent/engine"
 import { getProviderApiKey, getSettingValue } from "@/server/db"
+import {
+  getPrefixStabilityTracker,
+  hardenProviderPayload,
+} from "@/server/llm/cache-hardening"
 import { lookupModelsDevEntrySync, toPiThinkingLevelMap } from "@/server/llm/models-dev"
 import {
   fetchOllamaModelMetadata,
@@ -611,9 +615,22 @@ export const piStreamFn: StreamFn = async (
       ? "short"
       : requestedRetention
 
+  const callerOnPayload = options?.onPayload
   const effectiveOptions: SimpleStreamOptions = {
     ...options,
     cacheRetention: effectiveCacheRetention,
+    onPayload: async (params, payloadModel) => {
+      const hardened = hardenProviderPayload(params, payloadModel, {
+        sessionId: options?.sessionId,
+        cacheRetention: effectiveCacheRetention,
+      })
+      getPrefixStabilityTracker().check(options?.sessionId, payloadModel, hardened)
+      if (callerOnPayload) {
+        const next = await callerOnPayload(hardened, payloadModel)
+        return next === undefined ? hardened : next
+      }
+      return hardened
+    },
   }
 
   try {

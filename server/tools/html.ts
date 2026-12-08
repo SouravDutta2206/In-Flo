@@ -1,6 +1,6 @@
 import { Type } from "typebox"
 import { v4 as uuidv4 } from "uuid"
-import type { AgentTool } from "@earendil-works/pi-agent-core"
+import type { AgentTool } from "@/server/agent/engine"
 
 export function createHtmlRenderTool(opts: {
   onHtmlRender: (payload: { id: string; title: string; html: string; height?: number }) => void

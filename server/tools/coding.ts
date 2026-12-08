@@ -5,7 +5,7 @@ import { spawn } from "node:child_process"
 import fg from "fast-glob"
 import { createTwoFilesPatch } from "diff"
 import { Type } from "typebox"
-import type { AgentTool } from "@earendil-works/pi-agent-core"
+import type { AgentTool } from "@/server/agent/engine"
 import { killChildProcessTree } from "@/server/agent/acp/process-utils"
 import {
   IGNORED_DIRS,

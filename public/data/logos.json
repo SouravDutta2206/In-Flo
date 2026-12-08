@@ -75,6 +75,10 @@
 		{
 			"name" : "nemotron",
 			"path" : "public/nvidia.svg"
+		},
+		{
+			"name" : "minimax",
+			"path" : "public/minimax.svg"
 		}
 
 	]

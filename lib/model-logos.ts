@@ -6,13 +6,14 @@ const BUILTIN_MODEL_LOGOS: ReadonlyArray<{ match: RegExp; path: string }> = [
   { match: /gemma/i, path: "/gemma.svg" },
   { match: /deepseek/i, path: "/deepseek.svg" },
   { match: /qwen|qwq/i, path: "/qwen.svg" },
-  { match: /llama|meta/i, path: "/meta.svg" },
+  { match: /llama|\bmeta\b/i, path: "/meta.svg" },
   { match: /mistral|mixtral|codestral|pixtral|ministral/i, path: "/mistral.svg" },
-  { match: /grok|x-ai|xai/i, path: "/grok.svg" },
+  { match: /\bminimax/i, path: "/minimax.svg" },
+  { match: /\bgrok|\bx-ai\b|\bxai\b/i, path: "/grok.svg" },
   { match: /kimi|moonshot/i, path: "/moonshot.svg" },
   { match: /\bphi[-_\s]?\d|microsoft/i, path: "/microsoft.svg" },
   { match: /google/i, path: "/google.svg" },
-  { match: /\bgpt|o[134]-|chatgpt|openai/i, path: "/openai.svg" },
+  { match: /\bgpt|\bo[134]-|\bchatgpt|\bopenai\b/i, path: "/openai.svg" },
 ]
 
 export function resolveModelLogoPath(
@@ -53,7 +54,9 @@ export function resolveProviderLogoPath(provider?: string | null): string | null
   if (lower.includes("huggingface")) return "/huggingface.svg"
   if (lower.includes("openrouter")) return "/openrouter.svg"
   if (lower.includes("groq")) return "/groq.svg"
+  if (lower.includes("minimax")) return "/minimax.svg"
   if (lower.includes("nvidia")) return "/nvidia.svg"
+  if (lower === "xai" || lower === "x-ai" || /\bgrok/.test(lower)) return "/grok.svg"
   if (lower.includes("anthropic")) return "/anthropic.svg"
   if (lower.includes("openai")) return "/openai.svg"
   return null

@@ -1,6 +1,6 @@
 import { Type } from "typebox"
 import { v4 as uuidv4 } from "uuid"
-import type { AgentTool } from "@earendil-works/pi-agent-core"
+import type { AgentTool } from "@/server/agent/engine"
 import type { ClarificationQuestion, PlanStep } from "@/types/agent"
 import { normalizeClarificationQuestions } from "@/lib/clarification"
 import { waitForUserAnswers } from "@/server/agent/runtime-store"
@@ -30,6 +30,14 @@ const ClarificationQuestionSchema = Type.Union([
   }),
 ])
 
+function normalizePlanStepStatus(raw: unknown): PlanStep["status"] {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+  if (s === "done" || s === "completed" || s === "complete" || s === "finished") return "done"
+  if (s === "in_progress" || s === "running" || s === "active" || s === "working") return "in_progress"
+  if (s === "failed" || s === "error" || s === "cancelled" || s === "canceled") return "failed"
+  return "pending"
+}
+
 export function createMetaTools(opts: {
   runId: string
   includePlan?: boolean
@@ -50,17 +58,23 @@ export function createMetaTools(opts: {
           Type.Object({
             id: Type.String(),
             title: Type.String(),
-            status: Type.Union([
-              Type.Literal("pending"),
-              Type.Literal("in_progress"),
-              Type.Literal("done"),
-              Type.Literal("failed"),
-            ]),
+            status: Type.String({
+              description: 'Step status: "pending", "in_progress", "done", or "failed".',
+            }),
           })
         ),
       }),
       async execute(_toolCallId, params) {
-        const steps: PlanStep[] = params.steps || []
+        const rawSteps: Array<{ id?: unknown; title?: unknown; status?: unknown }> = Array.isArray(
+          params.steps
+        )
+          ? params.steps
+          : []
+        const steps: PlanStep[] = rawSteps.map((s, idx) => ({
+          id: typeof s.id === "string" && s.id.trim() ? s.id : String(idx + 1),
+          title: typeof s.title === "string" ? s.title : "",
+          status: normalizePlanStepStatus(s.status),
+        }))
         opts.onPlanUpdate(steps)
         return {
           content: [{ type: "text", text: `Plan updated (${steps.length} steps).` }],

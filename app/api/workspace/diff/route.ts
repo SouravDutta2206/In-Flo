@@ -4,6 +4,7 @@ import path from "node:path"
 import { promisify } from "node:util"
 import { NextRequest, NextResponse } from "next/server"
 import { ensureValidWorkspace, resolveWorkspacePath } from "@/server/tools/workspace-guard"
+import { quickCountFileLines } from "@/server/git"
 
 const execFileAsync = promisify(execFile)
 
@@ -19,7 +20,6 @@ export interface DiffFileSummary {
 
 const MAX_PATCH_BYTES = 512 * 1024 // 512KB cap per file unless ?full=1
 const MAX_FULL_PATCH_BYTES = 4 * 1024 * 1024 // 4MB hard safety cap
-const MAX_UNTRACKED_STAT_BYTES = 256 * 1024
 
 async function runGit(
   cwd: string,
@@ -48,39 +48,6 @@ function unquoteGitPath(raw: string): string {
     p = p.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\")
   }
   return p
-}
-
-function quickCountLines(absPath: string): { lines: number; binary: boolean } {
-  try {
-    const stat = fs.statSync(absPath)
-    if (!stat.isFile()) return { lines: 0, binary: false }
-    if (stat.size === 0) return { lines: 0, binary: false }
-    if (stat.size > MAX_UNTRACKED_STAT_BYTES) {
-      // Fast approximate estimate without reading huge files into memory
-      const fd = fs.openSync(absPath, "r")
-      try {
-        const sample = Buffer.alloc(4096)
-        const bytesRead = fs.readSync(fd, sample, 0, 4096, 0)
-        if (sample.subarray(0, bytesRead).includes(0)) {
-          return { lines: 0, binary: true }
-        }
-        return { lines: Math.max(1, Math.round(stat.size / 42)), binary: false }
-      } finally {
-        fs.closeSync(fd)
-      }
-    }
-    const buf = fs.readFileSync(absPath)
-    if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) {
-      return { lines: 0, binary: true }
-    }
-    let lines = 1
-    for (let i = 0; i < buf.length; i++) {
-      if (buf[i] === 10) lines++
-    }
-    return { lines, binary: false }
-  } catch {
-    return { lines: 0, binary: false }
-  }
 }
 
 function synthesizeUntrackedPatch(
@@ -116,7 +83,11 @@ function synthesizeUntrackedPatch(
       }
     }
 
-    const lines = buf.toString("utf-8").split(/\r?\n/)
+    const text = buf.toString("utf-8")
+    const lines = text.length === 0 ? [] : text.split(/\r?\n/)
+    if (lines.length > 0 && text.endsWith("\n")) {
+      lines.pop()
+    }
     const body = lines.map((l) => `+${l}`).join("\n")
     return {
       patch: `diff --git a/${relPath} b/${relPath}\nnew file\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}`,
@@ -198,7 +169,7 @@ export async function GET(req: NextRequest) {
   const singleFile = req.nextUrl.searchParams.get("file")
   const singleStatus = req.nextUrl.searchParams.get("status") || "modified"
   const full = req.nextUrl.searchParams.get("full") === "1"
-  const ignoreWhitespace = req.nextUrl.searchParams.get("ignoreWhitespace") === "1"
+  const ignoreWhitespace = req.nextUrl.searchParams.get("ignoreWhitespace") !== "0"
 
   try {
     const root = ensureValidWorkspace(rawRoot)
@@ -222,9 +193,13 @@ export async function GET(req: NextRequest) {
     const branch = branchOut.trim()
 
     // Metadata ONLY: git status + git diff --numstat (milliseconds even on 50k+ line diffs)
+    const numstatArgs = ["diff", "--numstat"]
+    if (ignoreWhitespace) numstatArgs.push("-w")
+    numstatArgs.push("HEAD")
+
     const [statusOut, numstatOut] = await Promise.all([
       runGit(root, ["status", "--porcelain=v1", "-uall"]),
-      runGit(root, ["diff", "--numstat", "HEAD"]),
+      runGit(root, numstatArgs),
     ])
 
     const statsByPath = new Map<string, { added: number; removed: number; binary: boolean }>()
@@ -269,7 +244,7 @@ export async function GET(req: NextRequest) {
           let binary = false
           try {
             const abs = resolveWorkspacePath(root, filePath)
-            const counted = quickCountLines(abs)
+            const counted = quickCountFileLines(abs)
             added = counted.lines
             binary = counted.binary
           } catch {

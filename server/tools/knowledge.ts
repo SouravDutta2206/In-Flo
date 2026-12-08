@@ -1,5 +1,5 @@
 import { Type } from "typebox"
-import type { AgentTool } from "@earendil-works/pi-agent-core"
+import type { AgentTool } from "@/server/agent/engine"
 import { listDocumentBanks } from "@/server/db"
 import { indexFileIntoBank, queryDocuments } from "@/server/rag/documents"
 import { fetchWebPage, searchWeb } from "@/server/web/search"

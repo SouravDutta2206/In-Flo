@@ -80,10 +80,11 @@ export function quickCountFileLines(absPath: string): { lines: number; binary: b
     if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) {
       return { lines: 0, binary: true }
     }
-    let lines = 1
+    let lines = 0
     for (let i = 0; i < buf.length; i++) {
       if (buf[i] === 10) lines++
     }
+    if (buf[buf.length - 1] !== 10) lines++
     return { lines, binary: false }
   } catch {
     return { lines: 0, binary: false }
@@ -125,7 +126,7 @@ export async function getWorkspaceGitSummary(rootPath: string): Promise<Workspac
 
   const [statusRes, numstatRes, upstreamRes, revListRes, remotesRes, stashRes] = await Promise.all([
     runGitCommand(rootPath, ["status", "--porcelain=v1", "-uall"], 5000),
-    runGitCommand(rootPath, ["diff", "--numstat", "HEAD"], 5000),
+    runGitCommand(rootPath, ["diff", "--numstat", "-w", "HEAD"], 5000),
     runGitCommand(rootPath, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], 2500),
     runGitCommand(rootPath, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"], 2500),
     runGitCommand(rootPath, ["remote"], 2500),

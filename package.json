@@ -10,7 +10,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:agent": "node scripts/run-agent-tests.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.1",
@@ -18,7 +19,6 @@
     "@dnd-kit/modifiers": "^9.0.0",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
-    "@earendil-works/pi-agent-core": "^1.7.0",
     "@earendil-works/pi-ai": "^1.7.0",
     "@huggingface/transformers": "^3.5.1",
     "@radix-ui/react-collapsible": "^1.1.2",

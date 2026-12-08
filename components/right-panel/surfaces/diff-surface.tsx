@@ -305,7 +305,7 @@ const DiffFileRow = memo(function DiffFileRow({
           status: file.status,
         })
         if (full) params.set("full", "1")
-        if (ignoreWhitespace) params.set("ignoreWhitespace", "1")
+        params.set("ignoreWhitespace", ignoreWhitespace ? "1" : "0")
         const res = await fetch(`/api/workspace/diff?${params.toString()}`)
         const json = await res.json()
         if (!res.ok) {
@@ -589,7 +589,7 @@ export const DiffSurface = memo(function DiffSurface({
   const [error, setError] = useState<string | null>(null)
   const [layout, setLayout] = useState<"unified" | "split">("unified")
   const [wordWrap, setWordWrap] = useState(false)
-  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false)
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(true)
   const [fileTreeOpen, setFileTreeOpen] = useState(false)
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
@@ -628,7 +628,9 @@ export const DiffSurface = memo(function DiffSurface({
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch(`/api/workspace/diff?root=${encodeURIComponent(workspaceRoot)}`)
+      const res = await fetch(
+        `/api/workspace/diff?root=${encodeURIComponent(workspaceRoot)}&ignoreWhitespace=${ignoreWhitespace ? "1" : "0"}`
+      )
       const json = await res.json()
       if (!res.ok) {
         setError(json.error || "Failed to load diff")
@@ -652,7 +654,7 @@ export const DiffSurface = memo(function DiffSurface({
     } finally {
       setLoading(false)
     }
-  }, [workspaceRoot])
+  }, [workspaceRoot, ignoreWhitespace])
 
   useEffect(() => {
     void loadSummary()

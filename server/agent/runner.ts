@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from "uuid"
-import { Agent, type AgentMessage as PiAgentMessage, type AgentTool } from "@earendil-works/pi-agent-core"
+import { Agent, type AgentMessage as PiAgentMessage, type AgentTool } from "@/server/agent/engine"
 import type { Message as PiMessage } from "@earendil-works/pi-ai"
 import {
   addMessage,
@@ -32,6 +32,7 @@ import {
   piStreamFn,
   resolveThinkingLevelForModel,
 } from "@/server/llm/pi-adapter"
+import { resetSessionPrefixTracker } from "@/server/llm/cache-hardening"
 import {
   CitationRegistry,
   isThreadAutoApproved,
@@ -96,6 +97,13 @@ export interface RunAgentParams {
 }
 
 const MAX_SINGLE_TOOL_OUTPUT_CHARS = 24_576
+const WEB_TOOL_NAMES = new Set(["web_search", "web_fetch"])
+const DOCUMENT_TOOL_NAMES = new Set([
+  "list_documents",
+  "search_documents",
+  "save_to_document_bank",
+])
+
 const EPOCH_COMPACTION_THRESHOLD = 0.8
 const IDLE_COMPACTION_THRESHOLD = 0.7
 const EMERGENCY_COMPACTION_THRESHOLD = 0.95
@@ -454,6 +462,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     handoffDivider,
     promptText: externalPromptText,
     forceCompact = false,
+    cacheRetention,
     ephemeral = false,
     ephemeralHistory,
     userContent,
@@ -1017,20 +1026,18 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         })
       )
     } else {
-      // Chat space: Web Search (when toggled on), Document RAG tools (when banks/files attached), and ask_user
-      if (webSearch) {
-        tools.push(...createWebTools({ tavilyApiKey: tavilyKey, citations, onSourcesUpdated }))
-      }
-      if (selectedBankIds.length > 0 || attachedFiles.length > 0) {
-        tools.push(
-          ...createDocumentTools({
-            selectedBankIds,
-            attachedFiles,
-            citations,
-            onSourcesUpdated,
-          })
-        )
-      }
+      // Chat space: always declare the stable tool superset so toggling webSearch or
+      // attaching files/banks mid-thread never mutates token-0 tool schemas.
+      // Runtime availability is enforced via [Turn Context] and beforeToolCall gating.
+      tools.push(...createWebTools({ tavilyApiKey: tavilyKey, citations, onSourcesUpdated }))
+      tools.push(
+        ...createDocumentTools({
+          selectedBankIds,
+          attachedFiles,
+          citations,
+          onSourcesUpdated,
+        })
+      )
       tools.push(
         ...createMetaTools({
           runId,
@@ -1123,6 +1130,14 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     if (attachedFiles.length > 0) {
       dynamicTurnMeta.push(`Attached files: ${attachedFiles.map((f) => f.name).join(", ")}`)
     }
+    if (space !== "code") {
+      if (!webSearch) {
+        dynamicTurnMeta.push("Web search is disabled for this turn (do not call web_search or web_fetch).")
+      }
+      if (selectedBankIds.length === 0 && attachedFiles.length === 0) {
+        dynamicTurnMeta.push("No Document Banks or files are attached for this turn (do not call document tools).")
+      }
+    }
 
     const baseUserPrompt = externalPromptText || userContent
     const turnBlocks: string[] = []
@@ -1147,6 +1162,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
 
     const agent = new Agent({
       sessionId: threadId,
+      cacheRetention,
       streamFn: piStreamFn,
       getApiKey: () => apiKey,
       toolExecution: "sequential",
@@ -1182,6 +1198,31 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       },
       beforeToolCall: async ({ toolCall, args }, toolSignal) => {
         const name = toolCall.name
+        if (wrapUpRequested) {
+          return {
+            block: true,
+            reason:
+              "Tool step limit reached for this turn. Do not call any more tools — synthesize your findings and write your final response now.",
+          }
+        }
+        if (space !== "code") {
+          if (!webSearch && WEB_TOOL_NAMES.has(name)) {
+            return {
+              block: true,
+              reason: "Web search is disabled for this turn. Answer using existing context.",
+            }
+          }
+          if (
+            selectedBankIds.length === 0 &&
+            attachedFiles.length === 0 &&
+            DOCUMENT_TOOL_NAMES.has(name)
+          ) {
+            return {
+              block: true,
+              reason: "No Document Banks or files are attached for this turn.",
+            }
+          }
+        }
         const typedArgs = (args && typeof args === "object" ? args : {}) as Record<string, unknown>
         const summary = summarizeToolArgs(name, typedArgs)
 
@@ -1338,9 +1379,8 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         const promptText = pendingContinuationPrompt
         pendingContinuationPrompt = null
         return {
-          ...(wrapUpRequested
-            ? { context: { ...lastTurn.context, tools: [] } }
-            : {}),
+          // Keep `tools` intact even when wrapUpRequested is true so the final wrap-up turn
+          // gets a full prompt-cache hit; further tool calls are blocked in beforeToolCall.
           messages: [
             {
               role: "user",
@@ -2088,6 +2128,7 @@ ${hasDocs ? 'Use "kb" or "both" when internal documents may be relevant.' : 'Use
     let finding = ""
 
     const researcher = new Agent({
+      sessionId: `${runId}:research:${i}`,
       streamFn: piStreamFn,
       getApiKey: () => apiKey,
       toolExecution: "sequential",
@@ -2378,6 +2419,7 @@ export async function runEpochCompaction(opts: {
       cacheHitRatio: session.contextUsage?.cacheHitRatio,
     },
   })
+  resetSessionPrefixTracker(opts.threadId)
 
   return {
     summaryText: summaryText.trim(),
@@ -2498,6 +2540,7 @@ export class BuiltinPiBackend implements AgentBackend {
         builtinSystemDate: null,
       })
     }
+    resetSessionPrefixTracker(threadId)
     return true
   }
 }
