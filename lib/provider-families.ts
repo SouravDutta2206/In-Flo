@@ -129,3 +129,33 @@ export function getAcpSubheading(agentId: string, agentName: string, authDriver?
   if (family) return family.acpSubheading
   return `${agentName} — ACP`
 }
+
+/**
+ * Formats an ACP agent's advertised model option label for display.
+ * OpenCode returns labels prefixed with the upstream provider name (e.g.
+ * `"OpenCode API / Big Pickle"`, `"DeepSeek / DeepSeek V4 Pro"`). Strip that
+ * leading `"<Provider> / "` prefix so the primary title shows just the model
+ * name while the full `provider/model` ID remains shown underneath.
+ */
+export function formatAcpModelDisplayName(
+  rawName: string | undefined,
+  modelId: string,
+  agentIdOrDriver?: string,
+  authDriver?: string
+): string {
+  const trimmed = (rawName || "").trim()
+  const isOpenCode =
+    authDriver?.trim().toLowerCase() === "opencode" ||
+    agentIdOrDriver?.trim().toLowerCase() === "opencode" ||
+    agentIdOrDriver?.trim().toLowerCase() === "acp:opencode"
+
+  if (isOpenCode && trimmed) {
+    const separatorIdx = trimmed.indexOf(" / ")
+    if (separatorIdx !== -1) {
+      const bareName = trimmed.slice(separatorIdx + 3).trim()
+      if (bareName) return bareName
+    }
+  }
+
+  return trimmed || modelId
+}

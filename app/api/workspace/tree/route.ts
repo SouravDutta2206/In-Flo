@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { NextRequest, NextResponse } from "next/server"
+import { scoreQueryMatch } from "@/lib/filesystem-browse"
 import {
   ensureValidWorkspace,
   IGNORED_DIRS,
@@ -115,37 +116,31 @@ function listDirectory(
   return entries
 }
 
-/** Fuzzy subsequence score (higher is better, -1 if no match). */
-function fuzzyScore(text: string, query: string): number {
-  const lower = text.toLowerCase()
-  const q = query.toLowerCase()
-  if (!q) return 1
-
-  const exactIdx = lower.indexOf(q)
-  if (exactIdx !== -1) {
-    let score = 1000 - exactIdx * 2 - (lower.length - q.length)
-    if (exactIdx === 0) score += 200
-    else if ("/_-.".includes(lower[exactIdx - 1] || "")) score += 100
-    return score
-  }
-
-  let qi = 0
-  let score = 0
-  let consecutive = 0
-  for (let i = 0; i < lower.length && qi < q.length; i++) {
-    if (lower[i] === q[qi]) {
-      qi++
-      consecutive++
-      score += 10 + consecutive * 5
-      if (i === 0 || "/_-.".includes(lower[i - 1] || "")) {
-        score += 15
-      }
-    } else {
-      consecutive = 0
-    }
-  }
-
-  return qi === q.length ? score - (lower.length - q.length) * 0.5 : -1
+/** Lower score is better; null means no match. */
+function scoreWorkspaceMatch(name: string, relativePath: string, lowerQuery: string): number | null {
+  const nameScore = scoreQueryMatch({
+    value: name.toLowerCase(),
+    query: lowerQuery,
+    exactBase: 0,
+    prefixBase: 1000,
+    boundaryBase: 2000,
+    includesBase: 3000,
+    fuzzyBase: 4000,
+    boundaryMarkers: [" ", "-", "_", "."],
+  })
+  const pathScore = scoreQueryMatch({
+    value: relativePath.toLowerCase(),
+    query: lowerQuery,
+    exactBase: 500,
+    prefixBase: 1500,
+    boundaryBase: 2500,
+    includesBase: 3500,
+    fuzzyBase: 4500,
+    boundaryMarkers: ["/", " ", "-", "_", "."],
+  })
+  if (nameScore === null) return pathScore
+  if (pathScore === null) return nameScore
+  return Math.min(nameScore, pathScore)
 }
 
 function searchWorkspaceFiles(
@@ -190,13 +185,11 @@ function searchWorkspaceFiles(
         const abs = path.join(dir, dirent.name)
         const rel = toRelativePath(root, abs)
         if (!filesOnly && q) {
-          const nameScore = fuzzyScore(dirent.name, q)
-          const pathScore = fuzzyScore(rel, q)
-          const best = Math.max(nameScore >= 0 ? nameScore + 150 : -1, pathScore)
-          if (best >= 0) {
+          const score = scoreWorkspaceMatch(dirent.name, rel, q)
+          if (score !== null) {
             scored.push({
               entry: { name: dirent.name, relativePath: rel, type: "dir" },
-              score: best,
+              score: score + 100,
             })
           }
         }
@@ -220,10 +213,8 @@ function searchWorkspaceFiles(
             break
           }
         } else {
-          const nameScore = fuzzyScore(dirent.name, q)
-          const pathScore = fuzzyScore(rel, q)
-          const best = Math.max(nameScore >= 0 ? nameScore + 250 : -1, pathScore)
-          if (best >= 0) {
+          const score = scoreWorkspaceMatch(dirent.name, rel, q)
+          if (score !== null) {
             scored.push({
               entry: {
                 name: dirent.name,
@@ -231,7 +222,7 @@ function searchWorkspaceFiles(
                 type: "file",
                 ext: path.extname(dirent.name).toLowerCase().replace(/^\./, ""),
               },
-              score: best,
+              score,
             })
           }
         }
@@ -241,7 +232,7 @@ function searchWorkspaceFiles(
 
   if (q) {
     scored.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score
+      if (a.score !== b.score) return a.score - b.score
       if (a.entry.type !== b.entry.type) return a.entry.type === "file" ? -1 : 1
       return collator.compare(a.entry.relativePath, b.entry.relativePath)
     })

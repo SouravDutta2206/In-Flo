@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useRef } from "react"
 import { useChat } from "@/context/chat-context"
+import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import {
   getThreadPanelKey,
   useRightPanelStore,
@@ -18,7 +19,8 @@ const MIN_PANEL_WIDTH = 340
 const MAX_PANEL_WIDTH = 1120
 
 export function RightPanel() {
-  const { activeSpace, currentThread, projects, settings } = useChat()
+  const { activeSpace, currentThread } = useChat()
+  const { workspaceRoot, projectName } = useActiveWorkspace()
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
 
   const panel = useRightPanelStore((s) => s.byThread[threadKey])
@@ -184,30 +186,6 @@ export function RightPanel() {
     },
     [setPanelWidth]
   )
-
-  const activeProject = useMemo(() => {
-    if (activeSpace !== "code") return null
-    if (currentThread?.projectId) {
-      const byId = projects.find((p) => p.id === currentThread.projectId)
-      if (byId) return byId
-    }
-    if (currentThread?.workspacePath) {
-      const byPath = projects.find(
-        (p) => p.rootPath.toLowerCase() === currentThread.workspacePath?.toLowerCase()
-      )
-      if (byPath) return byPath
-    }
-    return projects[0] || null
-  }, [activeSpace, currentThread?.projectId, currentThread?.workspacePath, projects])
-
-  const workspaceRoot =
-    activeSpace === "code"
-      ? currentThread?.workspacePath || activeProject?.rootPath || settings.defaultWorkspace || null
-      : null
-
-  const projectName =
-    activeProject?.name ||
-    (workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot : "Workspace")
 
   if (!panel || !panel.open || panel.surfaces.length === 0) {
     return null

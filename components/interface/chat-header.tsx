@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import {
   PanelLeft,
@@ -13,6 +13,7 @@ import {
   MessageSquareDashed,
 } from "lucide-react"
 import { useChat } from "@/context/chat-context"
+import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import { ThreadDetailsToggle } from "@/components/interface/thread-details-panel"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 import { useLiveWorkspaceGit } from "@/lib/workspace-git-store"
@@ -36,14 +37,13 @@ function formatCompactCount(value: number): string {
 export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
   const {
     activeSpace,
-    projects,
-    settings,
     currentThread,
     deleteCurrentThread,
     renameThreadById,
     createNewThread,
     selectedDocumentBanks,
   } = useChat()
+  const { activeProject, workspaceRoot, isEphemeral } = useActiveWorkspace()
 
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
   const panel = useRightPanelStore((s) => s.byThread[threadKey])
@@ -62,28 +62,6 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
   useEffect(() => {
     setRenaming(false)
   }, [currentThread?.id])
-
-  const isEphemeral = Boolean(currentThread?.ephemeral)
-
-  const activeProject = useMemo(() => {
-    if (activeSpace !== "code" || isEphemeral) return null
-    if (currentThread?.projectId) {
-      const byId = projects.find((p) => p.id === currentThread.projectId)
-      if (byId) return byId
-    }
-    if (currentThread?.workspacePath) {
-      const byPath = projects.find(
-        (p) => p.rootPath.toLowerCase() === currentThread.workspacePath?.toLowerCase()
-      )
-      if (byPath) return byPath
-    }
-    return projects[0] || null
-  }, [activeSpace, currentThread?.projectId, currentThread?.workspacePath, projects])
-
-  const workspaceRoot =
-    activeSpace === "code"
-      ? currentThread?.workspacePath || activeProject?.rootPath || settings.defaultWorkspace || null
-      : null
 
   const { git } = useLiveWorkspaceGit(workspaceRoot)
 

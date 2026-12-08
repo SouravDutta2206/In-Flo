@@ -1,5 +1,6 @@
-import path from "node:path"
 import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 
 export const IGNORED_DIRS = new Set([
   "node_modules",
@@ -42,8 +43,24 @@ export function toRelativePath(workspaceRoot: string, absPath: string): string {
   return (rel || ".").replace(/\\/g, "/")
 }
 
+export function expandHomePath(value: string, home: string = os.homedir()): string {
+  if (!value) return value
+  if (value === "~") return home
+  if (value.startsWith("~/") || value.startsWith("~\\")) {
+    return path.join(home, value.slice(2))
+  }
+  return value
+}
+
+/** Normalize a user-supplied host directory path (expands `~` and bare Windows drives like `D:`). */
+export function resolveHostDirectoryPath(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  const normalizedDrive = /^[a-zA-Z]:$/.test(trimmed) ? `${trimmed}\\` : trimmed
+  return path.resolve(expandHomePath(normalizedDrive))
+}
+
 export function ensureValidWorkspace(workspaceRoot: string): string {
-  const abs = path.resolve(workspaceRoot)
+  const abs = resolveHostDirectoryPath(workspaceRoot)
   if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
     throw new Error(`Workspace directory does not exist: ${abs}`)
   }

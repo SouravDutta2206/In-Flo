@@ -5,6 +5,7 @@ import { Brain, RefreshCw, Search, X } from "lucide-react"
 import { toast } from "sonner"
 import { useChat } from "@/context/chat-context"
 import {
+  formatAcpModelDisplayName,
   getAcpSubheading,
   getApiSubheading,
   getFamilyIdForProvider,
@@ -272,7 +273,7 @@ export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {
         modelsForAgent = modelOpt.options.map((opt) => ({
           provider: agent.id,
           model_id: opt.value,
-          name: opt.name || opt.value,
+          name: formatAcpModelDisplayName(opt.name, opt.value, agent.id, agent.authDriver),
           reasoning: thoughtLevels.length > 0,
           thinkingLevels: thoughtLevels.length > 0 ? thoughtLevels : undefined,
           capabilities: { input: [], output: [] },
@@ -495,10 +496,21 @@ export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {
     tabIds,
   ])
 
+  const matchedExternalModelOpt = isExternalSelected
+    ? activeExternalModelOpt?.options.find((o) => o.value === selectedModelId)
+    : undefined
+
   const displayName =
     selectedModelObj?.name ||
     (isExternalSelected
-      ? activeExternalModelOpt?.options.find((o) => o.value === selectedModelId)?.name ||
+      ? (matchedExternalModelOpt
+          ? formatAcpModelDisplayName(
+              matchedExternalModelOpt.name,
+              matchedExternalModelOpt.value,
+              activeExternalAgent?.id,
+              activeExternalAgent?.authDriver
+            )
+          : null) ||
         (selectedModelId !== "default" ? selectedModelId : activeExternalAgent?.name)
       : selectedModelId) ||
     "Choose model"

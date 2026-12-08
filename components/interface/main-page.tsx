@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect } from "react"
 import { Sidebar } from "@/components/interface/sidebar"
 import { ChatHeader } from "@/components/interface/chat-header"
 import { MessageList } from "@/components/messages/message-list"
@@ -11,6 +11,7 @@ import { ProjectFilePicker } from "@/components/right-panel/files/project-file-p
 import { FloatingThreadDetailsCard } from "@/components/interface/thread-details-panel"
 import { SettingsModal } from "@/components/settings/settings-page"
 import { useChat } from "@/context/chat-context"
+import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import { ChatInput } from "@/components/input-box/chat-input"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 import { useSettingsModalStore } from "@/lib/settings-modal-store"
@@ -23,37 +24,14 @@ export default function ChatInterface() {
   const [filePickerOpen, setFilePickerOpen] = useState(false)
   const [input, setInput] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const { activeSpace, currentThread, projects, settings, isLoading } = useChat()
+  const { activeSpace, currentThread, isLoading } = useChat()
+  const { workspaceRoot, projectName } = useActiveWorkspace()
 
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
   const toggleSurface = useRightPanelStore((s) => s.toggleSurface)
   const openSurface = useRightPanelStore((s) => s.openSurface)
   const openFile = useRightPanelStore((s) => s.openFile)
   const closeActiveSurface = useRightPanelStore((s) => s.closeActiveSurface)
-
-  const activeProject = useMemo(() => {
-    if (activeSpace !== "code") return null
-    if (currentThread?.projectId) {
-      const byId = projects.find((p) => p.id === currentThread.projectId)
-      if (byId) return byId
-    }
-    if (currentThread?.workspacePath) {
-      const byPath = projects.find(
-        (p) => p.rootPath.toLowerCase() === currentThread.workspacePath?.toLowerCase()
-      )
-      if (byPath) return byPath
-    }
-    return projects[0] || null
-  }, [activeSpace, currentThread?.projectId, currentThread?.workspacePath, projects])
-
-  const workspaceRoot =
-    activeSpace === "code"
-      ? currentThread?.workspacePath || activeProject?.rootPath || settings.defaultWorkspace || null
-      : null
-
-  const projectName =
-    activeProject?.name ||
-    (workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot : "Workspace")
 
   const toggleSidebar = () => {
     if (typeof window !== "undefined" && window.innerWidth < 768) {

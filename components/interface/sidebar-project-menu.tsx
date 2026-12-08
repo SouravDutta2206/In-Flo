@@ -1,20 +1,15 @@
 "use client"
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 import {
-  ArrowLeft,
-  ArrowUp,
-  Check,
   Folder,
   FolderPlus,
-  Loader2,
   MessageSquareDashed,
   Plus,
   Search,
 } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { FolderBrowser } from "@/components/interface/folder-browser"
 import { cn } from "@/lib/utils"
 import type { Project } from "@/types/agent"
 
@@ -24,7 +19,11 @@ interface SidebarProjectMenuProps {
   defaultWorkspace?: string
   onSelectProject: (projectId: string) => Promise<void> | void
   onSelectNoProject: () => void
-  onAddProject: (rootPath: string) => Promise<Project | null>
+  onAddProject: (
+    rootPath: string,
+    name?: string,
+    options?: { createIfMissing?: boolean }
+  ) => Promise<Project | null>
 }
 
 type MenuItemEntry =
@@ -34,8 +33,8 @@ type MenuItemEntry =
 
 /**
  * T3 Code-style "New thread in project" side popover (triggered by the `+` button beside Search).
- * Contains Search projects, Add project (inline browser), No project (incognito ephemeral thread),
- * and all existing projects. No keyboard shortcut is bound to this menu.
+ * Contains Search projects, Add project (T3 Code-style live folder browser), No project (incognito
+ * ephemeral thread), and all existing projects.
  */
 export function SidebarProjectMenu({
   projects,
@@ -51,33 +50,10 @@ export function SidebarProjectMenu({
   const [highlightIdx, setHighlightIdx] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  // Inline Add Project browser state
-  const [browsePath, setBrowsePath] = useState("")
-  const [pathInput, setPathInput] = useState("")
-  const [parentPath, setParentPath] = useState<string | null>(null)
-  const [dirs, setDirs] = useState<Array<{ name: string; path: string }>>([])
-  const [browsing, setBrowsing] = useState(false)
-  const [adding, setAdding] = useState(false)
-
-  const browse = useCallback(async (targetPath: string) => {
-    setBrowsing(true)
-    try {
-      const qs = targetPath ? `?path=${encodeURIComponent(targetPath)}` : ""
-      const res = await fetch(`/api/workspace${qs}`)
-      if (!res.ok) return
-      const data = (await res.json()) as {
-        current: string
-        parent: string | null
-        directories: Array<{ name: string; path: string }>
-      }
-      setBrowsePath(data.current)
-      setPathInput(data.current)
-      setParentPath(data.parent)
-      setDirs(data.directories || [])
-    } finally {
-      setBrowsing(false)
-    }
-  }, [])
+  const currentProjectRoot = useMemo(
+    () => projects.find((p) => p.id === currentProjectId)?.rootPath ?? null,
+    [projects, currentProjectId]
+  )
 
   useEffect(() => {
     if (open) {
@@ -87,12 +63,6 @@ export function SidebarProjectMenu({
       requestAnimationFrame(() => searchRef.current?.focus())
     }
   }, [open])
-
-  useEffect(() => {
-    if (open && mode === "add") {
-      void browse(defaultWorkspace || "")
-    }
-  }, [open, mode, defaultWorkspace, browse])
 
   const items = useMemo<MenuItemEntry[]>(() => {
     const q = query.trim().toLowerCase()
@@ -125,13 +95,6 @@ export function SidebarProjectMenu({
 
   const activateItem = async (item: MenuItemEntry) => {
     if (item.kind === "add-project") {
-      if (typeof window !== "undefined" && window.infloDesktop?.pickDirectory) {
-        const picked = await window.infloDesktop.pickDirectory(defaultWorkspace || undefined)
-        if (picked) {
-          await handleCommitAddProject(picked)
-        }
-        return
-      }
       setMode("add")
       return
     }
@@ -144,18 +107,16 @@ export function SidebarProjectMenu({
     await onSelectProject(item.project.id)
   }
 
-  const handleCommitAddProject = async (candidate: string) => {
-    const trimmed = candidate.trim()
-    if (!trimmed || adding) return
-    setAdding(true)
-    try {
-      const created = await onAddProject(trimmed)
-      if (created) {
-        setOpen(false)
-        await onSelectProject(created.id)
-      }
-    } finally {
-      setAdding(false)
+  const handleCommitAddProject = async (
+    resolvedPath: string,
+    meta: { createIfMissing: boolean }
+  ) => {
+    const created = await onAddProject(resolvedPath, undefined, {
+      createIfMissing: meta.createIfMissing,
+    })
+    if (created) {
+      setOpen(false)
+      await onSelectProject(created.id)
     }
   }
 
@@ -196,7 +157,10 @@ export function SidebarProjectMenu({
         side="right"
         align="start"
         sideOffset={8}
-        className="w-[19rem] p-0 bg-popover border border-border rounded-xl shadow-xl overflow-hidden"
+        className={cn(
+          "p-0 bg-popover border border-border rounded-xl shadow-xl overflow-hidden transition-[width] duration-150",
+          mode === "add" ? "w-[28rem] max-w-[calc(100vw-2rem)]" : "w-[19rem]"
+        )}
       >
         {mode === "list" ? (
           <div className="flex flex-col">
@@ -224,7 +188,8 @@ export function SidebarProjectMenu({
                 items.map((item, idx) => {
                   const isHighlighted = idx === highlightIdx
                   const prevKind = idx > 0 ? items[idx - 1].kind : null
-                  const showDividerBefore = item.kind === "project" && prevKind !== null && prevKind !== "project"
+                  const showDividerBefore =
+                    item.kind === "project" && prevKind !== null && prevKind !== "project"
 
                   if (item.kind === "add-project") {
                     return (
@@ -310,93 +275,20 @@ export function SidebarProjectMenu({
             </div>
           </div>
         ) : (
-          /* Inline Add Project Directory Browser */
-          <div className="p-3 space-y-2.5">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setMode("list")}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                title="Back"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-              </button>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-foreground">Add Project</div>
-                <p className="text-3xs text-muted-foreground">
-                  Choose a local folder to start a thread in.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex gap-1.5">
-              <Input
-                value={pathInput}
-                onChange={(e) => setPathInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleCommitAddProject(pathInput)
-                }}
-                placeholder="D:\Projects\..."
-                className="h-7 text-xs font-mono rounded-md bg-background"
-              />
-              <Button
-                type="button"
-                size="sm"
-                disabled={adding || !pathInput.trim()}
-                onClick={() => void handleCommitAddProject(pathInput)}
-                className="h-7 px-2.5 rounded-md text-xs shrink-0"
-              >
-                {adding ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <>
-                    <Check className="h-3.5 w-3.5 mr-1" />
-                    Add
-                  </>
-                )}
-              </Button>
-            </div>
-
-            <div className="border border-border rounded-md overflow-hidden">
-              <div className="flex items-center justify-between px-2 py-1 bg-muted/50 border-b border-border text-3xs">
-                <span className="font-mono text-muted-foreground truncate">{browsePath}</span>
-                {parentPath && (
-                  <button
-                    type="button"
-                    onClick={() => void browse(parentPath)}
-                    className="flex items-center gap-0.5 text-primary hover:underline shrink-0 ml-2"
-                  >
-                    <ArrowUp className="h-3 w-3" />
-                    Up
-                  </button>
-                )}
-              </div>
-              <div className="max-h-48 overflow-y-auto divide-y divide-border/40">
-                {browsing ? (
-                  <div className="flex items-center justify-center py-5">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                  </div>
-                ) : dirs.length === 0 ? (
-                  <div className="py-4 text-center text-2xs text-muted-foreground">
-                    No subdirectories
-                  </div>
-                ) : (
-                  dirs.map((d) => (
-                    <button
-                      key={d.path}
-                      type="button"
-                      onClick={() => void browse(d.path)}
-                      onDoubleClick={() => void handleCommitAddProject(d.path)}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 text-xs text-left hover:bg-accent transition-colors"
-                    >
-                      <Folder className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                      <span className="truncate">{d.name}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
+          <FolderBrowser
+            initialPath={defaultWorkspace || currentProjectRoot}
+            currentCwd={currentProjectRoot}
+            allowCreate
+            submitLabel="Add"
+            createLabel="Create & Add"
+            placeholder="Enter project path (e.g. ~/projects/my-app)"
+            onBack={() => {
+              setMode("list")
+              requestAnimationFrame(() => searchRef.current?.focus())
+            }}
+            onClose={() => setOpen(false)}
+            onSubmit={handleCommitAddProject}
+          />
         )}
       </PopoverContent>
     </Popover>

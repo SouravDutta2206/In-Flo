@@ -79,7 +79,10 @@
 		{
 			"name" : "minimax",
 			"path" : "public/minimax.svg"
+		},
+		{
+			"name" : "opencode",
+			"path" : "public/opencode.svg"
 		}
-
 	]
 }

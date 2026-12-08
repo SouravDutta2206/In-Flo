@@ -20,6 +20,7 @@ import {
   Telescope,
   X,
 } from "lucide-react"
+import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import { ModelSelector } from "@/components/input-box/model-selector/model-selector"
 import { AgentAuthBanner } from "@/components/chat/agent-auth-banner"
 import { ComposerQueuedTurnsStrip } from "@/components/input-box/composer-queued-turns-strip"
@@ -196,25 +197,7 @@ export function ChatInput({
   }, [input])
 
   // Active project & workspace git summary (Code space ContextStrip)
-  const activeProject = useMemo(() => {
-    if (activeSpace !== "code" || currentThread?.ephemeral) return null
-    if (currentThread?.projectId) {
-      const byId = projects.find((p) => p.id === currentThread.projectId)
-      if (byId) return byId
-    }
-    if (currentThread?.workspacePath) {
-      const byPath = projects.find(
-        (p) => p.rootPath.toLowerCase() === currentThread.workspacePath?.toLowerCase()
-      )
-      if (byPath) return byPath
-    }
-    return projects[0] || null
-  }, [activeSpace, currentThread?.ephemeral, currentThread?.projectId, currentThread?.workspacePath, projects])
-
-  const workspaceRoot =
-    activeSpace === "code" && !currentThread?.ephemeral
-      ? currentThread?.workspacePath || activeProject?.rootPath || settings.defaultWorkspace || null
-      : null
+  const { workspaceRoot } = useActiveWorkspace()
 
   // Pending clarification & approval detection from latest assistant message
   const lastMessage = currentThread?.messages?.[currentThread.messages.length - 1]

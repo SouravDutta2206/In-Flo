@@ -43,7 +43,11 @@ interface ChatContextType {
   setActiveSpace: (space: WorkspaceSpace) => void
   projects: Project[]
   loadProjects: () => Promise<void>
-  addProject: (rootPath: string, name?: string) => Promise<Project | null>
+  addProject: (
+    rootPath: string,
+    name?: string,
+    options?: { createIfMissing?: boolean }
+  ) => Promise<Project | null>
   deleteProjectById: (id: string) => Promise<void>
   togglePinProject: (id: string) => Promise<void>
   threads: Thread[]
@@ -1276,13 +1280,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   }, [attachToLiveRun])
 
-  const addProject = useCallback(async (rootPath: string, name?: string): Promise<Project | null> => {
-    try {
-      const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rootPath, name }),
-      })
+  const addProject = useCallback(
+    async (
+      rootPath: string,
+      name?: string,
+      options?: { createIfMissing?: boolean }
+    ): Promise<Project | null> => {
+      try {
+        const res = await fetch("/api/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rootPath,
+            name,
+            ...(options?.createIfMissing ? { createIfMissing: true } : {}),
+          }),
+        })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         toast.error(err.error || "Failed to add project folder")

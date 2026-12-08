@@ -28,8 +28,8 @@ import {
 import { toast } from "sonner"
 import { useRightPanelStore } from "@/lib/right-panel-store"
 import { FileEntryIcon } from "@/components/right-panel/files/file-entry-icon"
+import { HighlightedFuzzyText } from "@/components/right-panel/files/highlighted-fuzzy-text"
 import {
-  computeFuzzyMatchIndices,
   formatFileSize,
   isPreviewableTogglePath,
   joinWorkspacePath,
@@ -106,25 +106,6 @@ function writeStoredExpanded(root: string, paths: string[]) {
   } catch {
     // ignore
   }
-}
-
-function HighlightedText({ value, query }: { value: string; query: string }) {
-  const indices = useMemo(() => computeFuzzyMatchIndices(value, query), [value, query])
-  if (indices.length === 0) return <>{value}</>
-  const idxSet = new Set(indices)
-  return (
-    <>
-      {Array.from(value).map((ch, i) =>
-        idxSet.has(i) ? (
-          <strong key={i} className="font-semibold text-foreground">
-            {ch}
-          </strong>
-        ) : (
-          <span key={i}>{ch}</span>
-        )
-      )}
-    </>
-  )
 }
 
 interface FileBrowserPanelProps {
@@ -756,7 +737,7 @@ export const FileBrowserPanel = memo(function FileBrowserPanel({
                     <FileEntryIcon pathValue={entry.relativePath} kind={entry.type} />
                     <div className="min-w-0 flex-1 flex items-baseline gap-1.5">
                       <span className="truncate text-muted-foreground">
-                        <HighlightedText value={entry.name} query={debouncedQuery} />
+                        <HighlightedFuzzyText value={entry.name} query={debouncedQuery} />
                       </span>
                       {dirPart && (
                         <span className="truncate text-3xs text-muted-foreground/60">

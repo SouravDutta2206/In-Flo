@@ -24,6 +24,7 @@ import {
 import type { ApprovalDecision, MessagePart } from "@/types/agent"
 import { cn } from "@/lib/utils"
 import { useChat } from "@/context/chat-context"
+import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import { getThreadPanelKey } from "@/lib/right-panel-store"
 import { openWorkspaceFileResolved } from "@/lib/workspace-file-open"
 import {
@@ -666,17 +667,9 @@ export function WorkingSection({
   totalDurationMs,
   onApprove,
 }: WorkingSectionProps) {
-  const { activeSpace, currentThread, projects, settings, activeStartupStatus } = useChat()
+  const { activeSpace, currentThread, activeStartupStatus } = useChat()
+  const { workspaceRoot } = useActiveWorkspace()
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
-  const workspaceRoot = useMemo(() => {
-    if (activeSpace !== "code") return null
-    if (currentThread?.workspacePath) return currentThread.workspacePath
-    if (currentThread?.projectId) {
-      const found = projects.find((p) => p.id === currentThread.projectId)
-      if (found) return found.rootPath
-    }
-    return projects[0]?.rootPath || settings.defaultWorkspace || null
-  }, [activeSpace, currentThread?.workspacePath, currentThread?.projectId, projects, settings.defaultWorkspace])
 
   const visibleParts = useMemo(
     () =>

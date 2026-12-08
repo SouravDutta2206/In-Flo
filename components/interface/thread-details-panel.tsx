@@ -29,6 +29,7 @@ import {
   MessageSquareDashed,
 } from "lucide-react"
 import { toast } from "sonner"
+import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
@@ -144,31 +145,9 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
   const [commitMode, setCommitMode] = useState<"commit" | "commit-push">("commit")
   const [commitMessage, setCommitMessage] = useState("")
 
-  const activeProject = useMemo(() => {
-    if (isEphemeral) return null
-    if (currentThread?.projectId) {
-      const byId = projects.find((p) => p.id === currentThread.projectId)
-      if (byId) return byId
-    }
-    if (currentThread?.workspacePath) {
-      const byPath = projects.find(
-        (p) => p.rootPath.toLowerCase() === currentThread.workspacePath?.toLowerCase()
-      )
-      if (byPath) return byPath
-    }
-    return projects[0] || null
-  }, [isEphemeral, currentThread?.projectId, currentThread?.workspacePath, projects])
-
-  const workspaceRoot = isEphemeral
-    ? null
-    : currentThread?.workspacePath ||
-      activeProject?.rootPath ||
-      settings.defaultWorkspace ||
-      null
-
-  const projectName =
-    activeProject?.name ||
-    (workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() : "Workspace")
+  const { activeProject, workspaceRoot, projectName } = useActiveWorkspace({
+    includeOutsideCodeSpace: true,
+  })
 
   const { git } = useLiveWorkspaceGit(workspaceRoot)
 

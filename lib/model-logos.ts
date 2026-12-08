@@ -14,6 +14,7 @@ const BUILTIN_MODEL_LOGOS: ReadonlyArray<{ match: RegExp; path: string }> = [
   { match: /\bphi[-_\s]?\d|microsoft/i, path: "/microsoft.svg" },
   { match: /google/i, path: "/google.svg" },
   { match: /\bgpt|\bo[134]-|\bchatgpt|\bopenai\b/i, path: "/openai.svg" },
+  { match: /\bopencode\b/i, path: "/opencode.svg" },
 ]
 
 export function resolveModelLogoPath(
@@ -48,6 +49,7 @@ export function resolveProviderLogoPath(provider?: string | null): string | null
   if (lower.includes("antigravity")) return "/gemini.svg"
   if (lower.includes("codex")) return "/openai.svg"
   if (lower.includes("claude")) return "/anthropic.svg"
+  if (lower.includes("opencode")) return "/opencode.svg"
   if (lower.includes("gemini")) return "/gemini.svg"
   if (lower.includes("google")) return "/google.svg"
   if (lower.includes("ollama")) return "/ollama.svg"

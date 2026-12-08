@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner"
 import { useChat } from "@/context/chat-context"
 import {
+  formatAcpModelDisplayName,
   getHybridFamilyForAgent,
   HYBRID_PROVIDER_FAMILIES,
   OPENCODE_SHARED_API_KEY_MAP,
@@ -483,9 +484,10 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
               <Badge
                 key={opt.value}
                 variant="outline"
+                title={opt.value}
                 className="h-5 rounded-md font-mono text-[10px] font-normal"
               >
-                {opt.name}
+                {formatAcpModelDisplayName(opt.name, opt.value, agent.id, agent.authDriver)}
               </Badge>
             ))}
             {modelOpt.options.length > 6 && (

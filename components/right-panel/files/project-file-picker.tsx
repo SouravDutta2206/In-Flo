@@ -1,43 +1,16 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { CornerDownLeft, Loader2, Search } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { FileEntryIcon } from "@/components/right-panel/files/file-entry-icon"
-import { computeFuzzyMatchIndices } from "@/components/right-panel/files/file-path"
+import { HighlightedFuzzyText } from "@/components/right-panel/files/highlighted-fuzzy-text"
 import { cn } from "@/lib/utils"
 
 interface PickerEntry {
   name: string
   relativePath: string
   type: "dir" | "file"
-}
-
-function HighlightedFuzzyText({
-  value,
-  query,
-  mutedClass = "text-muted-foreground",
-}: {
-  value: string
-  query: string
-  mutedClass?: string
-}) {
-  const indices = useMemo(() => computeFuzzyMatchIndices(value, query), [value, query])
-  if (!query.trim() || indices.length === 0) return <>{value}</>
-  const hitSet = new Set(indices)
-  return (
-    <span className={mutedClass}>
-      {Array.from(value).map((ch, i) =>
-        hitSet.has(i) ? (
-          <strong key={i} className="font-semibold text-foreground">
-            {ch}
-          </strong>
-        ) : (
-          <span key={i}>{ch}</span>
-        )
-      )}
-    </span>
-  )
 }
 
 interface ProjectFilePickerProps {

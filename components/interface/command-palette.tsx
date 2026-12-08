@@ -8,6 +8,7 @@ import {
   Code2,
   Plus,
   Files,
+  FolderPlus,
   FolderSearch,
   FileDiff,
   Library,
@@ -16,7 +17,9 @@ import {
   CornerDownLeft,
 } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { FolderBrowser } from "@/components/interface/folder-browser"
 import { useChat } from "@/context/chat-context"
+import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 import { cn } from "@/lib/utils"
 import type { ThreadSearchResult } from "@/types/agent"
@@ -40,15 +43,21 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const {
     activeSpace,
     setActiveSpace,
+    addProject,
+    settings,
     threads,
     currentThread,
     selectThread,
     createNewThread,
   } = useChat()
+  const { workspaceRoot: currentProjectRoot } = useActiveWorkspace({
+    includeOutsideCodeSpace: true,
+  })
 
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
   const openSurface = useRightPanelStore((s) => s.openSurface)
 
+  const [mode, setMode] = useState<"search" | "add-project">("search")
   const [query, setQuery] = useState("")
   const [searchResults, setSearchResults] = useState<ThreadSearchResult[]>([])
   const [searching, setSearching] = useState(false)
@@ -57,6 +66,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   useEffect(() => {
     if (open) {
+      setMode("search")
       setQuery("")
       setSearchResults([])
       setSelectedIndex(0)
@@ -67,7 +77,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   // Debounced FTS5 search
   useEffect(() => {
     const trimmed = query.trim()
-    if (!open || !trimmed) {
+    if (!open || mode !== "search" || !trimmed) {
       setSearchResults([])
       setSearching(false)
       return
@@ -95,7 +105,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [open, query])
+  }, [open, mode, query])
 
   const items = useMemo<PaletteItem[]>(() => {
     const close = () => onOpenChange(false)
@@ -122,6 +132,16 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         onSelect: () => {
           close()
           void createNewThread({ space: "code" })
+        },
+      },
+      {
+        id: "act:add-project",
+        group: "Actions",
+        label: "Add Project",
+        description: "Browse and add a local folder as a project",
+        icon: FolderPlus,
+        onSelect: () => {
+          setMode("add-project")
         },
       },
       {
@@ -276,6 +296,33 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       <DialogContent className="max-w-lg p-0 gap-0 bg-popover border-border rounded-xl shadow-2xl overflow-hidden [&>button:last-of-type]:hidden">
         <DialogTitle className="sr-only">Command Palette & Thread Search</DialogTitle>
 
+        {mode === "add-project" ? (
+          <FolderBrowser
+            initialPath={settings.defaultWorkspace || currentProjectRoot}
+            currentCwd={currentProjectRoot}
+            allowCreate
+            submitLabel="Add"
+            createLabel="Create & Add"
+            placeholder="Enter project path (e.g. ~/projects/my-app)"
+            listClassName="max-h-[55vh]"
+            onBack={() => {
+              setMode("search")
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
+            onClose={() => onOpenChange(false)}
+            onSubmit={async (resolvedPath, meta) => {
+              const created = await addProject(resolvedPath, undefined, {
+                createIfMissing: meta.createIfMissing,
+              })
+              if (created) {
+                onOpenChange(false)
+                setActiveSpace("code")
+                await createNewThread({ space: "code", projectId: created.id })
+              }
+            }}
+          />
+        ) : (
+          <>
         {/* Search input */}
         <div className="flex items-center gap-2 px-3.5 h-11 border-b border-border/80">
           {searching ? (
@@ -355,6 +402,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             })
           )}
         </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   )
