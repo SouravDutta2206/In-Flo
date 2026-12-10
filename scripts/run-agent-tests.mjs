@@ -11,6 +11,7 @@ const testFiles = [
   "server/agent/__tests__/instructions.test.ts",
   "server/agent/engine/__tests__/agent-engine.test.ts",
   "server/llm/__tests__/cache-hardening.test.ts",
+  "server/rag/__tests__/rag-pipeline.test.ts",
 ]
 
 const cacheRoot = path.join(repoRoot, "node_modules", ".cache")

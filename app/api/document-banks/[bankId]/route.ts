@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { deleteDocumentBank, renameDocumentBank } from "@/server/db"
+import { invalidateVectorCache } from "@/server/rag/documents"
 
 export const runtime = "nodejs"
 
@@ -29,5 +30,6 @@ export async function DELETE(
   if (!deleted) {
     return NextResponse.json({ error: "Bank not found" }, { status: 404 })
   }
+  invalidateVectorCache({ bankId })
   return NextResponse.json({ status: "deleted", bankId })
 }

@@ -141,6 +141,7 @@ function initSchema(db: DatabaseSync) {
       name TEXT NOT NULL,
       tokens INTEGER NOT NULL DEFAULT 0,
       chunks INTEGER NOT NULL DEFAULT 0,
+      content_hash TEXT,
       uploaded_at TEXT NOT NULL
     );
 
@@ -159,6 +160,31 @@ function initSchema(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS idx_chunks_bank ON document_chunks(bank_id);
     CREATE INDEX IF NOT EXISTS idx_chunks_thread ON document_chunks(thread_id);
     CREATE INDEX IF NOT EXISTS idx_chunks_file ON document_chunks(file_id);
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_fts USING fts5(
+      content,
+      filename,
+      content='document_chunks',
+      content_rowid='rowid',
+      tokenize='porter unicode61'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS trg_document_chunks_ai AFTER INSERT ON document_chunks BEGIN
+      INSERT INTO document_chunks_fts(rowid, content, filename)
+      VALUES (new.rowid, new.content, new.filename);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_document_chunks_ad AFTER DELETE ON document_chunks BEGIN
+      INSERT INTO document_chunks_fts(document_chunks_fts, rowid, content, filename)
+      VALUES ('delete', old.rowid, old.content, old.filename);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_document_chunks_au AFTER UPDATE ON document_chunks BEGIN
+      INSERT INTO document_chunks_fts(document_chunks_fts, rowid, content, filename)
+      VALUES ('delete', old.rowid, old.content, old.filename);
+      INSERT INTO document_chunks_fts(rowid, content, filename)
+      VALUES (new.rowid, new.content, new.filename);
+    END;
 
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
       thread_id UNINDEXED,
@@ -387,6 +413,31 @@ function migrateSchemaColumns(db: DatabaseSync) {
   }
   if (!existingMsgCols.has("rolled_back")) {
     db.exec("ALTER TABLE messages ADD COLUMN rolled_back INTEGER NOT NULL DEFAULT 0;")
+  }
+
+  const docFileCols = db.prepare("PRAGMA table_info(document_files)").all() as Array<{ name: string }>
+  if (!docFileCols.some((c) => c.name === "content_hash")) {
+    db.exec("ALTER TABLE document_files ADD COLUMN content_hash TEXT;")
+  }
+
+  // One-time backfill for document_chunks_fts if chunks existed prior to FTS5 triggers
+  try {
+    const chunkCount = db.prepare("SELECT COUNT(*) as count FROM document_chunks").get() as {
+      count: number
+    }
+    if (chunkCount.count > 0) {
+      const ftsDone = db
+        .prepare("SELECT value FROM app_settings WHERE key = 'document_chunks_fts_seeded'")
+        .get() as { value: string } | undefined
+      if (!ftsDone) {
+        db.exec("INSERT INTO document_chunks_fts(document_chunks_fts) VALUES('rebuild');")
+        db.prepare(
+          "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('document_chunks_fts_seeded', '1')"
+        ).run()
+      }
+    }
+  } catch (err) {
+    console.warn("[In-Flo DB] document_chunks_fts backfill skipped:", err)
   }
 
   db.exec("CREATE INDEX IF NOT EXISTS idx_threads_space_updated ON threads(space, pinned DESC, updated_at DESC);")
