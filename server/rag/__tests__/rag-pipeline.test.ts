@@ -60,11 +60,40 @@ test("buildChunksFromPages splits code on top-level declarations with file conte
   assert.match(chunks[0].content, /parseToken/)
 })
 
-test("buildFts5Query sanitizes operators and filters stop words", async () => {
+test("buildFts5Query sanitizes operators, preserves Unicode tokens, and filters stop words", async () => {
   const { buildFts5Query } = await import("@/server/rag/documents")
   assert.equal(buildFts5Query("how does OAuth2-PKCE work in C++?"), '"oauth2" OR "pkce" OR "work"')
   assert.equal(buildFts5Query("   ???   "), null)
   assert.equal(buildFts5Query("the and or"), '"the" OR "and" OR "or"')
+  assert.equal(buildFts5Query("日本語 検索 café हिंदी"), '"日本語" OR "検索" OR "café" OR "हिंदी"')
+})
+
+test("concurrent uploads reuse persisted fileId and unscoped uploads do not wipe thread attachments", async () => {
+  const { createThread, deleteThread } = await import("@/server/db")
+  const { indexChatAttachment, queryDocuments } = await import("@/server/rag/documents")
+
+  const thread = createThread({ title: "Attachment Scope Test", space: "chat" })
+  const threadDoc = Buffer.from("Thread-scoped 日本語 ドキュメント content.", "utf-8")
+  const unscopedDoc = Buffer.from("Unscoped replacement content.", "utf-8")
+
+  const [a, b] = await Promise.all([
+    indexChatAttachment("notes.txt", threadDoc, thread.id),
+    indexChatAttachment("notes.txt", threadDoc, thread.id),
+  ])
+  assert.equal(a.id, b.id, "Concurrent identical uploads should return the same persisted fileId")
+
+  // Uploading same filename without threadId must not delete the thread-scoped attachment
+  await indexChatAttachment("notes.txt", unscopedDoc, null)
+
+  const hits = await queryDocuments({
+    query: "日本語 ドキュメント",
+    fileIds: [a.id],
+    topK: 4,
+  })
+  assert.equal(hits.length, 1)
+  assert.match(hits[0].content, /日本語/)
+
+  deleteThread(thread.id)
 })
 
 test("dotProduct and embedQuery LRU cache work cleanly", async () => {

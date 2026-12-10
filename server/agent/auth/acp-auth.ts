@@ -141,7 +141,7 @@ export async function runDisposableAcpInitialize(
   agent: ExternalAgentConfig,
   extraEnv?: Record<string, string | null>,
   extraArgs?: string[],
-  timeoutMs = 30_000
+  timeoutMs?: number
 ): Promise<{
   authMethods: DiscoveredAcpMethodMeta[]
   supportsLogout: boolean
@@ -173,7 +173,7 @@ export async function verifyAcpSessionCreation(
   agent: ExternalAgentConfig,
   extraEnv?: Record<string, string | null>,
   extraArgs?: string[],
-  timeoutMs = 45_000
+  timeoutMs?: number
 ): Promise<void> {
   const env = buildAgentProcessEnv(agent, extraEnv)
   await verifyAcpSession({
@@ -181,7 +181,7 @@ export async function verifyAcpSessionCreation(
     args: [...agent.args, ...(extraArgs || [])],
     env,
     initTimeoutMs: timeoutMs,
-    sessionTimeoutMs: timeoutMs,
+    sessionTimeoutMs: timeoutMs ?? 45_000,
     clientName: "In-Flo-Auth-Verify",
   })
 }

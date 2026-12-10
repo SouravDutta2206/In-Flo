@@ -158,7 +158,12 @@ export async function withDisposableAcpConnection<T>(
 
   try {
     const initTimeoutMs =
-      opts.initTimeoutMs ?? (opts.agent.authDriver === "antigravity" ? 90_000 : 30_000)
+      opts.initTimeoutMs ??
+      (opts.agent.authDriver === "antigravity"
+        ? 90_000
+        : cmd === "npx"
+          ? 120_000
+          : 30_000)
     const initRes = (await raceWithChildError(
       child,
       withTimeout(
@@ -171,12 +176,19 @@ export async function withDisposableAcpConnection<T>(
           clientInfo: { name: "In-Flo", version: "1.0.0" },
         }),
         initTimeoutMs,
-        `${opts.agent.name} initialize timed out.`
+        `${opts.agent.name} initialize timed out after ${Math.round(initTimeoutMs / 1000)}s.`
       ),
       opts.agent.name
     )) as unknown as Record<string, unknown>
 
     return await fn({ child, connection, initRes, getStderrTail: stderr.getTail })
+  } catch (err) {
+    if (isAcpAuthRequiredError(err)) throw err
+    const tail = stderr.getTail(15)
+    if (tail && err instanceof Error && !err.message.includes("Agent stderr:")) {
+      throw new Error(`${err.message}\n\nAgent stderr:\n${tail}`)
+    }
+    throw err
   } finally {
     opts.signal?.removeEventListener("abort", onAbort)
     try {

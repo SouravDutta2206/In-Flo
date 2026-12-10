@@ -23,6 +23,7 @@ const MAX_HANDOFF_BYTES = 64_000 // ~16,000 tokens
 const MIN_HANDOFF_BUDGET_BYTES = 1_024
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000
 const COMMAND_OUTPUT_TAIL_CHARS = 2_000
+const MAX_DONE_COMMANDS_PER_TURN = 5
 const LEADING_SLASH_CMD_RE = /^\s*\/[^\s/]+(?:\s|$)/u
 const INLINE_SLASH_CMD_RE = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu
 
@@ -54,7 +55,18 @@ function resolveAgentDisplayName(agentId: string): string {
   return ext?.name || agentId
 }
 
-function extractHistoricalItems(
+function extractAssistantVisibleText(m: AgentMessage): string {
+  const textParts = (m.parts || [])
+    .filter((p): p is Extract<MessagePart, { type: "text" }> => p.type === "text")
+    .map((p) => p.text.trim())
+    .filter(Boolean)
+  if (textParts.length > 0) {
+    return textParts.join("\n\n")
+  }
+  return m.content.trim()
+}
+
+export function extractHistoricalItems(
   messages: AgentMessage[],
   opts: {
     excludeRunId: string
@@ -100,31 +112,54 @@ function extractHistoricalItems(
     }
 
     if (m.role === "assistant") {
-      // Extract non-conversation tool/plan activity items (excluding thinking traces & raw HTML)
+      // Extract non-conversation tool/plan activity items (excluding thinking traces & raw HTML).
+      // Keep all file changes, plans, and failed commands; cap successful commands per turn
+      // so exploratory runs with many shell calls don't flood the handoff context.
+      const turnActivity: Array<{ item: HistoricalItem; isDoneCommand: boolean }> = []
       for (const part of m.parts || []) {
         if (part.type === "tool_call") {
-          const item = formatToolCallPart(part, m.id, ordinal, agentId, items.length)
-          if (item) items.push(item)
+          const item = formatToolCallPart(part, m.id, ordinal, agentId, 0)
+          if (item) {
+            turnActivity.push({
+              item,
+              isDoneCommand: item.kind === "command_execution" && part.status === "done",
+            })
+          }
         } else if (part.type === "plan" && Array.isArray(part.steps) && part.steps.length > 0) {
           const planText = neutralizeSlashCommands(
             part.steps
               .map((s) => `- [${s.status === "done" ? "x" : " "}] ${s.title}`)
               .join("\n")
           )
-          items.push({
-            index: items.length,
-            messageId: m.id,
-            runOrdinal: ordinal,
-            agentId,
-            role: "assistant",
-            kind: "plan",
-            text: planText,
-            bytes: Buffer.byteLength(planText, "utf-8") + 80,
+          turnActivity.push({
+            item: {
+              index: 0,
+              messageId: m.id,
+              runOrdinal: ordinal,
+              agentId,
+              role: "assistant",
+              kind: "plan",
+              text: planText,
+              bytes: Buffer.byteLength(planText, "utf-8") + 80,
+            },
+            isDoneCommand: false,
           })
         }
       }
 
-      const visible = neutralizeSlashCommands(m.content.trim())
+      const doneCommandIndices = turnActivity
+        .map((entry, idx) => (entry.isDoneCommand ? idx : -1))
+        .filter((idx) => idx >= 0)
+      const droppedDoneCommands = new Set(
+        doneCommandIndices.slice(0, Math.max(0, doneCommandIndices.length - MAX_DONE_COMMANDS_PER_TURN))
+      )
+
+      for (let i = 0; i < turnActivity.length; i++) {
+        if (droppedDoneCommands.has(i)) continue
+        items.push({ ...turnActivity[i].item, index: items.length })
+      }
+
+      const visible = neutralizeSlashCommands(extractAssistantVisibleText(m))
       if (visible) {
         items.push({
           index: items.length,
@@ -151,16 +186,19 @@ function formatToolCallPart(
   index: number
 ): HistoricalItem | null {
   const lowerName = part.name.toLowerCase()
+  const hasCommandArg =
+    typeof part.args?.command === "string" && part.args.command.trim().length > 0
   const isCommand =
-    lowerName.includes("run_command") ||
-    lowerName.includes("terminal") ||
-    lowerName.includes("bash") ||
-    lowerName.includes("shell")
+    hasCommandArg ||
+    /\b(run_command|terminal|bash|shell)\b/.test(lowerName)
   const isFileChange =
-    lowerName.includes("write_file") ||
-    lowerName.includes("edit_file") ||
-    lowerName.includes("patch") ||
-    lowerName.includes("create_file")
+    !isCommand &&
+    (lowerName.includes("write_file") ||
+      lowerName.includes("edit_file") ||
+      lowerName.includes("create_file") ||
+      lowerName.includes("patch") ||
+      lowerName.startsWith("edit ") ||
+      lowerName.startsWith("write "))
 
   if (isCommand) {
     const rawOut = (part.output || "").trim()

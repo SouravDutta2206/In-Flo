@@ -1,0 +1,174 @@
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+import type { MessagePart } from "@/types/agent"
+import {
+  groupAssistantParts,
+  splitExpandedWorkParts,
+  summarizeWorkParts,
+  type ToolCallPart,
+} from "@/lib/work-summary"
+
+function tool(
+  callId: string,
+  name: string,
+  args: Record<string, unknown> = {},
+  status: ToolCallPart["status"] = "done"
+): ToolCallPart {
+  return { type: "tool_call", callId, name, args, status }
+}
+
+describe("summarizeWorkParts (T3 Code parity)", () => {
+  it("formats top-2 priority buckets and folds remaining into 'performed N other actions'", () => {
+    const parts = [
+      tool("1", "read_file", { path: "a.ts" }),
+      tool("2", "read_file", { path: "b.ts" }),
+      tool("3", "run_command", { command: "npm test" }),
+      tool("4", "run_command", { command: "npm run typecheck" }),
+      tool("5", "edit_file", { path: "a.ts" }),
+      tool("6", "custom_mcp_tool", {}),
+    ]
+
+    const res = summarizeWorkParts(parts)
+    // Priority 0: command (2) and edit (1) win over read (2) and other (1).
+    // Remaining count = 2 reads + 1 other = 3 other actions.
+    assert.equal(res.summary, "Ran 2 commands, changed 1 file, and performed 3 other actions")
+    assert.equal(res.hasFailure, false)
+    assert.equal(res.summaryKind, "mixed")
+  })
+
+  it("uses singular 'performed 1 other action' when 1 action remains", () => {
+    const parts = [
+      tool("1", "run_command", { command: "ls" }),
+      tool("2", "custom_tool", {}),
+      tool("3", "read_file", { path: "x.ts" }),
+    ]
+    const res = summarizeWorkParts(parts)
+    // Priority 0: command (1), Priority 1: read (1), Priority 2: other (1) -> remaining 1
+    assert.equal(res.summary, "Ran 1 command, read 1 file, and performed 1 other action")
+  })
+
+  it("deduplicates repeated reads/edits of the same file path", () => {
+    const parts = [
+      tool("1", "read_file", { path: "src/app.ts" }),
+      tool("2", "read_file", { path: "src/app.ts" }),
+      tool("3", "edit_file", { path: "src/app.ts" }),
+      tool("4", "edit_file", { path: "src/app.ts" }),
+    ]
+    const res = summarizeWorkParts(parts)
+    assert.equal(res.summary, "Read 1 file and changed 1 file")
+  })
+
+  it("uses 'Used N tools' for generic/unknown tools and flags failures", () => {
+    const parts = [
+      tool("1", "run_command", { command: "echo hi" }),
+      tool("2", "mcp_foo", {}, "error"),
+      tool("3", "mcp_bar", {}),
+    ]
+    const res = summarizeWorkParts(parts)
+    assert.equal(res.summary, "Ran 1 command and used 2 tools")
+    assert.equal(res.hasFailure, true)
+  })
+
+  it("summarizes reasoning-only work as Thought / Thought (×N)", () => {
+    assert.equal(
+      summarizeWorkParts([{ type: "thinking", text: "hmm" }]).summary,
+      "Thought"
+    )
+    assert.equal(
+      summarizeWorkParts([
+        { type: "thinking", text: "first" },
+        { type: "thinking", text: "second" },
+      ]).summary,
+      "Thought (×2)"
+    )
+  })
+})
+
+describe("groupAssistantParts (T3 Code turn-fold grouping)", () => {
+  it("groups tool calls separated by an intermediate text message into one collapsible section", () => {
+    const parts: MessagePart[] = [
+      { type: "thinking", text: "Checking files" },
+      tool("1", "read_file", { path: "a.ts" }),
+      { type: "text", text: "Let me check the second file as well." },
+      tool("2", "read_file", { path: "b.ts" }),
+      tool("3", "edit_file", { path: "a.ts" }),
+      { type: "text", text: "I have updated a.ts to fix the issue." },
+    ]
+
+    const segments = groupAssistantParts(parts, { isStreaming: false })
+    assert.equal(segments.length, 2)
+    assert.equal(segments[0]!.kind, "work")
+    assert.equal(segments[0]!.parts.length, 5)
+    assert.equal(segments[1]!.kind, "part")
+    assert.deepEqual(segments[1]!.part, {
+      type: "text",
+      text: "I have updated a.ts to fix the issue.",
+    })
+
+    // Inside the expanded fold, tools and intermediate text split cleanly in order
+    const chunks = splitExpandedWorkParts(segments[0]!.parts)
+    assert.deepEqual(
+      chunks.map((c) => c.kind),
+      ["tools", "text", "tools"]
+    )
+  })
+
+  it("folds intermediate text during streaming once another tool call arrives, while keeping trailing text visible", () => {
+    const midStream: MessagePart[] = [
+      tool("1", "read_file", { path: "a.ts" }),
+      { type: "text", text: "Let me run tests now." },
+      tool("2", "run_command", { command: "npm test" }, "running"),
+    ]
+    const midSegments = groupAssistantParts(midStream, { isStreaming: true })
+    assert.equal(midSegments.length, 1)
+    assert.equal(midSegments[0]!.kind, "work")
+    assert.equal(midSegments[0]!.parts.length, 3)
+
+    const trailingStream: MessagePart[] = [
+      ...midStream,
+      { type: "text", text: "All tests pass!" },
+    ]
+    const trailingSegments = groupAssistantParts(trailingStream, { isStreaming: true })
+    assert.equal(trailingSegments.length, 2)
+    assert.equal(trailingSegments[0]!.kind, "work")
+    assert.equal(trailingSegments[1]!.kind, "part")
+  })
+
+  it("retains text immediately before an ask_user card outside the fold", () => {
+    const parts: MessagePart[] = [
+      tool("1", "read_file", { path: "a.ts" }),
+      { type: "text", text: "Before I continue, which option do you prefer?" },
+      {
+        type: "ask_user",
+        requestId: "req-1",
+        questions: ["Pick A or B"],
+        status: "pending",
+      },
+    ]
+
+    const segments = groupAssistantParts(parts, { isStreaming: false })
+    assert.deepEqual(
+      segments.map((s) => (s.kind === "work" ? "work" : s.part.type)),
+      ["work", "text", "ask_user"]
+    )
+  })
+
+  it("retains a substantive earlier answer when the terminal reply is only a short sign-off", () => {
+    const substantive =
+      "Here is a thorough explanation of the root cause and the exact changes made across the codebase. " +
+      "First, we identified the race condition in the event loop. Second, we refactored the state reducer " +
+      "so updates apply atomically without losing intermediate tool output."
+    const parts: MessagePart[] = [
+      tool("1", "edit_file", { path: "a.ts" }),
+      { type: "text", text: substantive },
+      tool("2", "thread_organize", {}),
+      { type: "text", text: "All set!" },
+    ]
+
+    const segments = groupAssistantParts(parts, { isStreaming: false })
+    assert.deepEqual(
+      segments.map((s) => (s.kind === "work" ? "work" : s.part.type)),
+      ["work", "text", "work", "text"]
+    )
+  })
+})

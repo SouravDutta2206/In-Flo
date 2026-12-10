@@ -158,8 +158,14 @@ test("buildAcpSessionNewInstructionFields uses standard ACP systemPrompt when ad
   })
 
   assert.equal(res.deliveredNatively, true)
-  const sp = res.extraParams.systemPrompt as { append: string }
-  assert.match(sp.append, /OpenCode/)
+  const sp = res.extraParams.systemPrompt as {
+    mode: string
+    content: Array<{ type: string; text: string }>
+  }
+  assert.equal(sp.mode, "append")
+  assert.equal(sp.content.length, 1)
+  assert.equal(sp.content[0].type, "text")
+  assert.match(sp.content[0].text, /OpenCode/)
 })
 
 test("wrapAcpPromptWithInstructions wraps first turn, skips unchanged, and preserves slash commands", () => {

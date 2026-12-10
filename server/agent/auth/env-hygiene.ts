@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -100,12 +101,186 @@ export function runtimePathJoin(...segments: string[]): string {
   return joinFn(...segments)
 }
 
+const PATH_SENTINEL_START = "__INFLO_PATH_START__"
+const PATH_SENTINEL_END = "__INFLO_PATH_END__"
+const SYSTEM_PATH_TTL_MS = 60_000
+
+let cachedSystemPathDirs: string[] = []
+let cachedSystemPathAt = 0
+let inflightSystemPathRefresh: Promise<string[]> | null = null
+
+function isExistingDirectory(dirPath: string): boolean {
+  const existsFn: (p: string) => boolean = fs["existsSync"]
+  const statFn: (p: string) => fs.Stats = fs["statSync"]
+  try {
+    return existsFn(dirPath) && statFn(dirPath).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function dedupePathDirs(dirs: string[], caseInsensitive = process.platform === "win32"): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of dirs) {
+    const trimmed = raw.trim().replace(/^"(.*)"$/, "$1")
+    if (!trimmed) continue
+    const key = caseInsensitive ? trimmed.toLowerCase() : trimmed
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed)
+  }
+  return out
+}
+
+/** Expand Windows `%VAR%` placeholders using case-insensitive env lookup. */
+export function expandWindowsEnvVars(
+  raw: string,
+  env: Record<string, string | undefined> = process.env
+): string {
+  return raw.replace(/%([^%]+)%/g, (match, varName: string) => {
+    const upper = varName.toUpperCase()
+    for (const [k, v] of Object.entries(env)) {
+      if (k.toUpperCase() === upper && typeof v === "string") {
+        return v
+      }
+    }
+    return match
+  })
+}
+
+/** Parse `reg.exe query ... /v Path` output into expanded directory entries. */
+export function parseWindowsRegQueryPath(
+  stdout: string,
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  const match = stdout.match(/^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+)$/im)
+  if (!match?.[1]) return []
+  const expanded = expandWindowsEnvVars(match[1].trim(), env)
+  return dedupePathDirs(expanded.split(";"), true)
+}
+
+/** Extract a PATH string enclosed in sentinel markers from login-shell stdout. */
+export function parseSentinelPathOutput(stdout: string, delimiter = ":"): string[] {
+  const startIdx = stdout.indexOf(PATH_SENTINEL_START)
+  if (startIdx === -1) return []
+  const afterStart = startIdx + PATH_SENTINEL_START.length
+  const endIdx = stdout.indexOf(PATH_SENTINEL_END, afterStart)
+  if (endIdx === -1) return []
+  const raw = stdout.slice(afterStart, endIdx).trim()
+  if (!raw) return []
+  return dedupePathDirs(raw.split(delimiter), false)
+}
+
+function execFileStdout(
+  file: string,
+  args: string[],
+  timeoutMs = 2_500
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        file,
+        args,
+        {
+          timeout: timeoutMs,
+          windowsHide: true,
+          maxBuffer: 512 * 1024,
+        },
+        (err, stdout) => {
+          if (err && !stdout) {
+            resolve(null)
+            return
+          }
+          resolve(typeof stdout === "string" ? stdout : null)
+        }
+      )
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+async function queryLiveWindowsRegistryPath(): Promise<string[]> {
+  const [userOut, machineOut] = await Promise.all([
+    execFileStdout("reg.exe", ["query", "HKCU\\Environment", "/v", "Path"]),
+    execFileStdout("reg.exe", [
+      "query",
+      "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+      "/v",
+      "Path",
+    ]),
+  ])
+  const userDirs = userOut ? parseWindowsRegQueryPath(userOut, process.env) : []
+  const machineDirs = machineOut ? parseWindowsRegQueryPath(machineOut, process.env) : []
+  return dedupePathDirs([...userDirs, ...machineDirs], true).filter(isExistingDirectory)
+}
+
+async function queryLivePosixLoginShellPath(): Promise<string[]> {
+  const shellPath = (process.env.SHELL || "").trim() || "/bin/bash"
+  const cmd = `printf "${PATH_SENTINEL_START}%s${PATH_SENTINEL_END}" "$PATH"`
+  // Try interactive login shell first (loads ~/.bashrc / ~/.zshrc / nvm / mise), then plain login shell
+  const interactiveOut = await execFileStdout(shellPath, ["-ilc", cmd], 2_500)
+  const parsedInteractive = interactiveOut ? parseSentinelPathOutput(interactiveOut, ":") : []
+  if (parsedInteractive.length > 0) {
+    return parsedInteractive.filter(isExistingDirectory)
+  }
+  const loginOut = await execFileStdout(shellPath, ["-lc", cmd], 2_500)
+  const parsedLogin = loginOut ? parseSentinelPathOutput(loginOut, ":") : []
+  return parsedLogin.filter(isExistingDirectory)
+}
+
+/**
+ * Refresh the in-memory live OS/shell PATH cache so CLIs installed after app startup
+ * (or on GUI launches with a minimal inherited PATH) are discovered without restarting.
+ */
+export async function refreshSystemPathCache(opts?: { force?: boolean }): Promise<string[]> {
+  if (
+    !opts?.force &&
+    cachedSystemPathAt > 0 &&
+    Date.now() - cachedSystemPathAt < SYSTEM_PATH_TTL_MS
+  ) {
+    return cachedSystemPathDirs
+  }
+  if (inflightSystemPathRefresh) {
+    return inflightSystemPathRefresh
+  }
+
+  inflightSystemPathRefresh = (async () => {
+    try {
+      const dirs =
+        process.platform === "win32"
+          ? await queryLiveWindowsRegistryPath()
+          : await queryLivePosixLoginShellPath()
+      cachedSystemPathDirs = dirs
+      cachedSystemPathAt = Date.now()
+      return dirs
+    } catch {
+      cachedSystemPathAt = Date.now()
+      return cachedSystemPathDirs
+    } finally {
+      inflightSystemPathRefresh = null
+    }
+  })()
+
+  return inflightSystemPathRefresh
+}
+
+export function getCachedSystemPathDirs(): string[] {
+  return cachedSystemPathDirs
+}
+
 export function getVendorCliBinDirs(): string[] {
   const home = runtimeHomedir()
   const dirs: string[] = [
     runtimePathJoin(home, ".local", "bin"),
     runtimePathJoin(home, ".opencode", "bin"),
     runtimePathJoin(home, ".cargo", "bin"),
+    runtimePathJoin(home, ".bun", "bin"),
+    runtimePathJoin(home, ".volta", "bin"),
+    runtimePathJoin(home, ".local", "share", "mise", "shims"),
+    runtimePathJoin(home, ".asdf", "shims"),
+    runtimePathJoin(home, ".npm-global", "bin"),
   ]
   if (process.platform === "win32") {
     const localAppData =
@@ -113,40 +288,36 @@ export function getVendorCliBinDirs(): string[] {
     const appData =
       getEnvKey(process.env, "APPDATA") || runtimePathJoin(home, "AppData", "Roaming")
     dirs.push(
+      runtimePathJoin(localAppData, "Programs", "OpenAI", "Codex", "bin"),
       runtimePathJoin(localAppData, "agy", "bin"),
       runtimePathJoin(localAppData, "Programs", "Antigravity", "bin"),
+      runtimePathJoin(localAppData, "Programs", "Antigravity IDE", "bin"),
       runtimePathJoin(appData, "npm"),
-      runtimePathJoin(home, ".bun", "bin")
+      runtimePathJoin(localAppData, "pnpm"),
+      runtimePathJoin(localAppData, "Volta", "bin"),
+      runtimePathJoin(localAppData, "Programs", "nodejs"),
+      runtimePathJoin(home, "scoop", "shims"),
+      runtimePathJoin(localAppData, "Microsoft", "WindowsApps")
     )
-  } else if (process.platform === "darwin") {
-    dirs.push("/opt/homebrew/bin", "/usr/local/bin", runtimePathJoin(home, ".bun", "bin"))
   } else {
-    dirs.push("/usr/local/bin", runtimePathJoin(home, ".bun", "bin"))
+    dirs.push(
+      "/usr/local/bin",
+      "/home/linuxbrew/.linuxbrew/bin",
+      "/snap/bin",
+      runtimePathJoin(home, ".local", "share", "pnpm")
+    )
   }
-  const existsFn: (p: string) => boolean = fs["existsSync"]
-  const statFn: (p: string) => fs.Stats = fs["statSync"]
-  return dirs.filter((d) => {
-    try {
-      return existsFn(d) && statFn(d).isDirectory()
-    } catch {
-      return false
-    }
-  })
+  return dedupePathDirs(dirs).filter(isExistingDirectory)
 }
 
 export function appendVendorPathDirs(env: NodeJS.ProcessEnv): void {
   const current = getEnvKey(env, "PATH") || ""
   const sep = path.delimiter
-  const parts = current.split(sep).filter(Boolean)
-  const seen = new Set(parts.map((p) => (process.platform === "win32" ? p.toLowerCase() : p)))
-
-  for (const dir of getVendorCliBinDirs()) {
-    const cmp = process.platform === "win32" ? dir.toLowerCase() : dir
-    if (!seen.has(cmp)) {
-      seen.add(cmp)
-      parts.push(dir)
-    }
-  }
+  const parts = dedupePathDirs([
+    ...current.split(sep).filter(Boolean),
+    ...getCachedSystemPathDirs(),
+    ...getVendorCliBinDirs(),
+  ])
 
   setEnvKey(env, "PATH", parts.join(sep))
 }
@@ -219,7 +390,11 @@ export function resolveExecutablePath(command: string, env: NodeJS.ProcessEnv = 
   }
 
   const rawPath = getEnvKey(env, "PATH") || ""
-  const searchDirs = [...rawPath.split(path.delimiter).filter(Boolean), ...getVendorCliBinDirs()]
+  const searchDirs = [
+    ...rawPath.split(path.delimiter).filter(Boolean),
+    ...getCachedSystemPathDirs(),
+    ...getVendorCliBinDirs(),
+  ]
   const seen = new Set<string>()
 
   for (const dir of searchDirs) {

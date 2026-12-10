@@ -39,7 +39,7 @@ export function resolveActiveWorkspace(input: {
     const lower = input.currentThread.workspacePath.toLowerCase()
     activeProject = input.projects.find((p) => p.rootPath.toLowerCase() === lower) ?? null
   }
-  if (!activeProject) {
+  if (!activeProject && !input.currentThread?.workspacePath) {
     activeProject = input.projects[0] ?? null
   }
 

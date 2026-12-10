@@ -288,7 +288,10 @@ export function buildAcpSessionNewInstructionFields(opts: {
   if (supportsStandardAcpSystemPrompt(opts.initRes)) {
     return {
       extraParams: {
-        systemPrompt: { append: instructions },
+        systemPrompt: {
+          mode: "append",
+          content: [{ type: "text", text: instructions }],
+        },
       },
       deliveredNatively: true,
     }

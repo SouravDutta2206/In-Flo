@@ -14,14 +14,13 @@ import {
   ArchiveRestore,
   PlusSquare,
   FileDiff,
-  CheckCircle2,
   Circle,
+  CircleDot,
   Loader2,
-  AlertCircle,
+  XCircle,
   Gauge,
   ChevronDown,
   Server,
-  ListTodo,
   SquareMenu,
   Search,
   Plus,
@@ -776,59 +775,114 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
           </button>
         </div>
 
-        {/* Bottom group: Agent Tasks (if present) + Context */}
-        <div className="p-1.5 space-y-0.5">
-          {latestPlanSteps.length > 0 && (
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => setTasksExpanded((v) => !v)}
-                className={rowClass}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <ListTodo className="h-4 w-4 text-muted-foreground shrink-0" />
-                  <span className="font-medium truncate">Agent Tasks</span>
-                </span>
-                <span className="inline-flex items-center gap-1 text-2xs font-mono text-muted-foreground shrink-0">
-                  {latestPlanSteps.filter((s) => s.status === "done").length}/
-                  {latestPlanSteps.length}
-                  <ChevronDown
+        {/* Tasks section — mirrors T3 Code's ThreadDetailsTasks (shows current step even when collapsed) */}
+        {latestPlanSteps.length > 0 && (() => {
+          const done = latestPlanSteps.filter((s) => s.status === "done").length
+          const current =
+            latestPlanSteps.find((s) => s.status === "in_progress") ??
+            latestPlanSteps.find((s) => s.status === "pending")
+          const visibleSteps = tasksExpanded
+            ? latestPlanSteps
+            : current
+              ? [current]
+              : []
+
+          return (
+            <section
+              aria-labelledby="thread-details-tasks-heading"
+              className="px-2 pt-2 pb-2.5"
+            >
+              <div className="mb-1 flex min-h-7 min-w-0 items-center justify-between gap-2 px-2">
+                <h3
+                  id="thread-details-tasks-heading"
+                  className="min-w-0 truncate text-2xs font-medium text-muted-foreground select-none"
+                >
+                  Tasks
+                </h3>
+                <button
+                  type="button"
+                  aria-expanded={tasksExpanded}
+                  aria-label={
+                    tasksExpanded
+                      ? `Collapse tasks, ${done} of ${latestPlanSteps.length} completed`
+                      : `Expand tasks, ${done} of ${latestPlanSteps.length} completed`
+                  }
+                  onClick={() => setTasksExpanded((v) => !v)}
+                  className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-2xs font-medium tabular-nums text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+                >
+                  <span
                     className={cn(
-                      "h-3.5 w-3.5 transition-transform",
-                      tasksExpanded && "rotate-180"
+                      done === latestPlanSteps.length
+                        ? "text-success-foreground"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {done}/{latestPlanSteps.length}
+                  </span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      "h-3 w-3 shrink-0 transition-transform",
+                      !tasksExpanded && "-rotate-90"
                     )}
                   />
-                </span>
-              </button>
-              {tasksExpanded && (
-                <div className="px-2.5 pb-1.5 space-y-1 max-h-36 overflow-y-auto">
-                  {latestPlanSteps.map((step) => (
-                    <div key={step.id} className="flex items-start gap-1.5 text-2xs leading-snug">
-                      {step.status === "done" ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0 mt-0.5" />
-                      ) : step.status === "in_progress" ? (
-                        <Loader2 className="h-3.5 w-3.5 text-info animate-spin shrink-0 mt-0.5" />
-                      ) : step.status === "failed" ? (
-                        <AlertCircle className="h-3.5 w-3.5 text-destructive shrink-0 mt-0.5" />
-                      ) : (
-                        <Circle className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0 mt-0.5" />
+                </button>
+              </div>
+              <ul
+                data-thread-details-task-list=""
+                className="flex max-h-48 flex-col overflow-y-auto text-xs"
+              >
+                {!tasksExpanded && !current ? (
+                  <li className="px-2 py-1 text-muted-foreground/60">All done</li>
+                ) : null}
+                {visibleSteps.map((step) => (
+                  <li key={step.id} className="flex min-w-0 items-start gap-2 px-2 py-1">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "flex h-4 shrink-0 items-center [&>svg]:h-3.5 [&>svg]:w-3.5",
+                        step.status === "done"
+                          ? "text-success"
+                          : step.status === "in_progress"
+                            ? "text-primary"
+                            : step.status === "failed"
+                              ? "text-destructive"
+                              : "text-muted-foreground/40"
                       )}
-                      <span
-                        className={cn(
-                          "flex-1",
-                          step.status === "done"
-                            ? "text-muted-foreground line-through"
-                            : "text-foreground/90"
-                        )}
-                      >
-                        {step.title}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                    >
+                      {step.status === "done" ? (
+                        <Check />
+                      ) : step.status === "in_progress" ? (
+                        <CircleDot />
+                      ) : step.status === "failed" ? (
+                        <XCircle />
+                      ) : (
+                        <Circle />
+                      )}
+                    </span>
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 break-words",
+                        step.status === "done"
+                          ? "text-muted-foreground/60"
+                          : step.status === "in_progress"
+                            ? "text-foreground/90"
+                            : step.status === "failed"
+                              ? "text-destructive"
+                              : "text-muted-foreground"
+                      )}
+                    >
+                      {step.title}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )
+        })()}
+
+        {/* Bottom group: Context */}
+        <div className="p-1.5 space-y-0.5">
 
           <div
             title={`~${usageStats.estTokens.toLocaleString()} / ${usageStats.maxTokens.toLocaleString()} tokens${

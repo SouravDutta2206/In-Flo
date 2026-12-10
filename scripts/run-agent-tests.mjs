@@ -8,6 +8,9 @@ const repoRoot = process.cwd()
 const testFiles = [
   "lib/__tests__/filesystem-browse.test.ts",
   "lib/__tests__/provider-families.test.ts",
+  "lib/__tests__/work-summary.test.ts",
+  "server/agent/__tests__/env-hygiene.test.ts",
+  "server/agent/__tests__/handoff.test.ts",
   "server/agent/__tests__/instructions.test.ts",
   "server/agent/engine/__tests__/agent-engine.test.ts",
   "server/llm/__tests__/cache-hardening.test.ts",

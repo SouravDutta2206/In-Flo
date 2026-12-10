@@ -471,12 +471,14 @@ export class AcpBackend implements AgentBackend {
     agent: ExternalAgentConfig,
     workspacePath: string
   ): Promise<Record<string, unknown>> {
-    const sessionInstructions = buildAcpSessionNewInstructionFields({
-      driver: agent.authDriver,
-      agentName: agent.name,
-      initRes: pooled.initResponse,
-      workspacePath,
-    })
+    const sessionInstructions = pooled.nativeInstructionsDelivered
+      ? { extraParams: {}, deliveredNatively: false }
+      : buildAcpSessionNewInstructionFields({
+          driver: agent.authDriver,
+          agentName: agent.name,
+          initRes: pooled.initResponse,
+          workspacePath,
+        })
 
     const requestNew = async () =>
       (await raceWithChildError(
@@ -1140,10 +1142,21 @@ export class AcpBackend implements AgentBackend {
           const text = extractTextFromContentBlock(update.content)
           if (text) {
             finalizeThinking()
-            finalText += text
             const last = messageParts[messageParts.length - 1]
-            if (last && last.type === "text") last.text += text
-            else messageParts.push({ type: "text", text })
+            if (last && last.type === "text") {
+              last.text += text
+              finalText += text
+            } else {
+              if (
+                finalText.trim().length > 0 &&
+                !finalText.endsWith("\n") &&
+                !text.startsWith("\n")
+              ) {
+                finalText += "\n\n"
+              }
+              finalText += text
+              messageParts.push({ type: "text", text })
+            }
             input.emit({ type: "text_delta", delta: text })
           }
         } else if (kind === "agent_thought_chunk") {

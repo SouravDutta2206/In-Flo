@@ -37,83 +37,26 @@ import {
 import { MessageContent } from "@/components/messages/content/message-content"
 import { FileEntryIcon } from "@/components/right-panel/files/file-entry-icon"
 
-export type WorkPart = Extract<MessagePart, { type: "thinking" | "tool_call" }>
-type ToolCallPart = Extract<MessagePart, { type: "tool_call" }>
-type ThinkingPart = Extract<MessagePart, { type: "thinking" }>
+import {
+  classifyToolAction,
+  extractFilePathFromArgs,
+  splitExpandedWorkParts,
+  summarizeWorkParts,
+  type ThinkingPart,
+  type ToolCallPart,
+  type ToolGroupAction,
+  type WorkSectionPart,
+} from "@/lib/work-summary"
+
+export type WorkPart = WorkSectionPart
 
 interface WorkingSectionProps {
-  parts: WorkPart[]
+  parts: WorkSectionPart[]
   isStreaming: boolean
   isMessageStreaming?: boolean
   startedAt?: string
   totalDurationMs?: number
   onApprove?: (approvalId: string, decision: ApprovalDecision) => Promise<void>
-}
-
-type ToolCategory =
-  | "read"
-  | "edit"
-  | "command"
-  | "search"
-  | "list"
-  | "web"
-  | "docs"
-  | "other"
-
-function classifyTool(name: string): ToolCategory {
-  const n = name.toLowerCase()
-  if (n.includes("read") || n.includes("view_file") || n.includes("get_file") || n === "cat") {
-    return "read"
-  }
-  if (
-    n.includes("write") ||
-    n.includes("edit") ||
-    n.includes("patch") ||
-    n.includes("replace") ||
-    n.includes("create_file") ||
-    n.includes("delete_file") ||
-    n.includes("str_replace")
-  ) {
-    return "edit"
-  }
-  if (
-    n.includes("run") ||
-    n.includes("exec") ||
-    n.includes("bash") ||
-    n.includes("shell") ||
-    n.includes("terminal") ||
-    n.includes("command")
-  ) {
-    return "command"
-  }
-  if (n.includes("web") || n.includes("fetch") || n.includes("url") || n.includes("browse")) {
-    return "web"
-  }
-  if (n.includes("doc") || n.includes("bank") || n.includes("rag") || n.includes("knowledge")) {
-    return "docs"
-  }
-  if (n.includes("list") || n.includes("tree") || n.includes("ls") || n.includes("dir")) {
-    return "list"
-  }
-  if (n.includes("search") || n.includes("grep") || n.includes("find") || n.includes("glob")) {
-    return "search"
-  }
-  return "other"
-}
-
-function extractFilePathFromArgs(args: Record<string, unknown>): string | null {
-  const candidate =
-    args.path ??
-    args.filePath ??
-    args.file_path ??
-    args.file ??
-    args.targetPath ??
-    args.relativePath ??
-    args.filename
-  if (typeof candidate === "string" && candidate.trim().length > 0) {
-    return candidate.trim().replace(/\\/g, "/")
-  }
-  return null
 }
 
 function getBasename(filePath: string): string {
@@ -138,7 +81,7 @@ function formatToolActionLabel(part: ToolCallPart, inProgress: boolean): {
   target: string
   filePath: string | null
 } {
-  const cat = classifyTool(part.name)
+  const cat = classifyToolAction(part.name)
   const filePath = extractFilePathFromArgs(part.args || {})
   const failed = part.status === "error" || part.status === "denied"
 
@@ -171,7 +114,7 @@ function formatToolActionLabel(part: ToolCallPart, inProgress: boolean): {
     const verb = inProgress ? "Running" : failed ? "Command failed" : "Ran"
     return { verb, target: cmd.trim().replace(/\s+/g, " ") || part.name, filePath: null }
   }
-  if (cat === "search") {
+  if (cat === "code-search") {
     const q =
       typeof part.args?.query === "string"
         ? part.args.query
@@ -183,11 +126,11 @@ function formatToolActionLabel(part: ToolCallPart, inProgress: boolean): {
     const verb = inProgress ? "Searching" : "Searched"
     return { verb, target: q || filePath || part.name, filePath: null }
   }
-  if (cat === "list") {
+  if (cat === "file-search") {
     const verb = inProgress ? "Listing" : "Listed"
     return { verb, target: filePath || ".", filePath: null }
   }
-  if (cat === "web") {
+  if (cat === "web-search" || cat === "browser") {
     const q =
       typeof part.args?.query === "string"
         ? part.args.query
@@ -197,10 +140,14 @@ function formatToolActionLabel(part: ToolCallPart, inProgress: boolean): {
     const verb = inProgress
       ? part.name.toLowerCase().includes("fetch")
         ? "Fetching"
-        : "Searching web"
+        : cat === "browser"
+          ? "Using browser"
+          : "Searching web"
       : part.name.toLowerCase().includes("fetch")
         ? "Fetched"
-        : "Searched web"
+        : cat === "browser"
+          ? "Used browser"
+          : "Searched web"
     return { verb, target: q || part.name, filePath: null }
   }
   if (cat === "docs") {
@@ -216,6 +163,33 @@ function formatToolActionLabel(part: ToolCallPart, inProgress: boolean): {
   }
 }
 
+function getSummaryKindIcon(kind: ToolGroupAction | "reasoning" | "mixed", hasFailure: boolean): React.ReactNode {
+  if (hasFailure) {
+    return <AlertCircle className="h-3.5 w-3.5 text-tool-error-icon" />
+  }
+  switch (kind) {
+    case "reasoning":
+      return <Lightbulb className="h-3.5 w-3.5" />
+    case "read":
+      return <FileText className="h-3.5 w-3.5" />
+    case "edit":
+      return <FilePen className="h-3.5 w-3.5" />
+    case "command":
+      return <Terminal className="h-3.5 w-3.5" />
+    case "code-search":
+      return <Search className="h-3.5 w-3.5" />
+    case "file-search":
+      return <FolderOpen className="h-3.5 w-3.5" />
+    case "web-search":
+    case "browser":
+      return <Globe className="h-3.5 w-3.5" />
+    case "docs":
+      return <BookOpen className="h-3.5 w-3.5" />
+    default:
+      return <Wrench className="h-3.5 w-3.5" />
+  }
+}
+
 function getToolIcon(part: ToolCallPart, isRunning: boolean): React.ReactNode {
   if (isRunning) {
     return <Loader2 className="h-3.5 w-3.5 animate-spin text-icon-muted" />
@@ -223,29 +197,12 @@ function getToolIcon(part: ToolCallPart, isRunning: boolean): React.ReactNode {
   if (part.status === "error" || part.status === "denied") {
     return <AlertCircle className="h-3.5 w-3.5 text-tool-error-icon" />
   }
-  const cat = classifyTool(part.name)
+  const cat = classifyToolAction(part.name)
   const filePath = extractFilePathFromArgs(part.args || {})
   if ((cat === "read" || cat === "edit") && filePath) {
     return <FileEntryIcon pathValue={filePath} kind="file" className="h-3.5 w-3.5 shrink-0" />
   }
-  switch (cat) {
-    case "read":
-      return <FileText className="h-3.5 w-3.5" />
-    case "edit":
-      return <FilePen className="h-3.5 w-3.5" />
-    case "command":
-      return <Terminal className="h-3.5 w-3.5" />
-    case "search":
-      return <Search className="h-3.5 w-3.5" />
-    case "list":
-      return <FolderOpen className="h-3.5 w-3.5" />
-    case "web":
-      return <Globe className="h-3.5 w-3.5" />
-    case "docs":
-      return <BookOpen className="h-3.5 w-3.5" />
-    default:
-      return <Wrench className="h-3.5 w-3.5" />
-  }
+  return getSummaryKindIcon(cat, false)
 }
 
 function formatDurationCompact(ms: number): string {
@@ -256,42 +213,6 @@ function formatDurationCompact(ms: number): string {
   const mins = Math.floor(sec / 60)
   const rem = Math.round(sec % 60)
   return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`
-}
-
-function summarizeWorkParts(parts: WorkPart[]): string {
-  let thoughtCount = 0
-  let readCount = 0
-  let editCount = 0
-  let commandCount = 0
-  let searchCount = 0
-  let webCount = 0
-  let otherCount = 0
-
-  for (const p of parts) {
-    if (p.type === "thinking") {
-      if (p.text.trim()) thoughtCount++
-      continue
-    }
-    const cat = classifyTool(p.name)
-    if (cat === "read") readCount++
-    else if (cat === "edit") editCount++
-    else if (cat === "command") commandCount++
-    else if (cat === "search" || cat === "list") searchCount++
-    else if (cat === "web" || cat === "docs") webCount++
-    else otherCount++
-  }
-
-  const segments: string[] = []
-  if (readCount > 0) segments.push(`read ${readCount} ${readCount === 1 ? "file" : "files"}`)
-  if (editCount > 0) segments.push(`edited ${editCount} ${editCount === 1 ? "file" : "files"}`)
-  if (commandCount > 0) segments.push(`ran ${commandCount} ${commandCount === 1 ? "command" : "commands"}`)
-  if (searchCount > 0) segments.push(`${searchCount} ${searchCount === 1 ? "search" : "searches"}`)
-  if (webCount > 0) segments.push(`${webCount} ${webCount === 1 ? "lookup" : "lookups"}`)
-  if (otherCount > 0) segments.push(`${otherCount} ${otherCount === 1 ? "tool" : "tools"}`)
-  if (segments.length === 0 && thoughtCount > 0) {
-    return thoughtCount === 1 ? "thought" : `${thoughtCount} thoughts`
-  }
-  return segments.join(", ")
 }
 
 function firstMeaningfulLine(text: string): string {
@@ -385,7 +306,7 @@ const ToolWorkRow = memo(function ToolWorkRow({
   const { verb, target, filePath } = formatToolActionLabel(part, inProgress)
   const diffStats = useMemo(() => computeDiffStats(part.diff), [part.diff])
   const durationLabel = part.durationMs ? formatDurationCompact(part.durationMs) : ""
-  const cat = classifyTool(part.name)
+  const cat = classifyToolAction(part.name)
 
   const hasExpandableDetail = Boolean(
     part.diff ||
@@ -674,7 +595,7 @@ export function WorkingSection({
   const visibleParts = useMemo(
     () =>
       parts.filter((p) => {
-        if (p.type === "thinking") return p.text.trim().length > 0
+        if (p.type === "thinking" || p.type === "text") return p.text.trim().length > 0
         return true
       }),
     [parts]
@@ -726,15 +647,27 @@ export function WorkingSection({
   const computedDurationMs = useMemo(() => {
     let sum = 0
     for (const p of visibleParts) {
-      if (p.durationMs && p.durationMs > 0) sum += p.durationMs
+      if (p.type !== "text" && p.durationMs && p.durationMs > 0) sum += p.durationMs
     }
     if (sum > 0) return sum
     if (totalDurationMs && totalDurationMs > 0) return totalDurationMs
     return 0
   }, [visibleParts, totalDurationMs])
 
-  const onlyThinking = visibleParts.length > 0 && visibleParts.every((p) => p.type === "thinking")
-  const summaryText = useMemo(() => summarizeWorkParts(visibleParts), [visibleParts])
+  const onlyThinking =
+    visibleParts.length > 0 && visibleParts.every((p) => p.type === "thinking")
+  const hasFoldedText = useMemo(
+    () => visibleParts.some((p) => p.type === "text"),
+    [visibleParts]
+  )
+  const expandedChunks = useMemo(
+    () => (hasFoldedText ? splitExpandedWorkParts(visibleParts) : null),
+    [hasFoldedText, visibleParts]
+  )
+  const { summary: summaryText } = useMemo(
+    () => summarizeWorkParts(visibleParts),
+    [visibleParts]
+  )
 
   // Header label matching T3 Code ("Starting {Agent}" / "Resuming {Agent} session" / "Working for Xs" / "Worked for Xs")
   const headerLabel = useMemo(() => {
@@ -766,8 +699,14 @@ export function WorkingSection({
     activeStartupStatus,
   ])
 
-  // Latest active item for the compact live shimmer line when collapsed during streaming
-  const latestLivePart = visibleParts[visibleParts.length - 1] ?? null
+  // Latest active tool/thought item for the compact live shimmer line when collapsed during streaming
+  const latestLivePart = useMemo(() => {
+    for (let i = visibleParts.length - 1; i >= 0; i -= 1) {
+      const p = visibleParts[i]
+      if (p && p.type !== "text") return p
+    }
+    return null
+  }, [visibleParts])
 
   const handleOpenFile = (filePath: string) => {
     if (activeSpace !== "code") return
@@ -817,32 +756,88 @@ export function WorkingSection({
         ) : null}
       </div>
 
-      {/* Expanded WorkLog list housing every thought & tool call */}
+      {/* Expanded WorkLog list housing thoughts, tool calls, and any folded intermediate text */}
       {expanded && visibleParts.length > 0 && (
         <WorkLogBlock layout="group-content">
-          <WorkLogList>
-            {visibleParts.map((part, idx) => {
-              const isLastItem = idx === visibleParts.length - 1
-              if (part.type === "thinking") {
+          {expandedChunks ? (
+            <div className="space-y-2">
+              {expandedChunks.map((chunk, chunkIdx) => {
+                const isLastChunk = chunkIdx === expandedChunks.length - 1
+                if (chunk.kind === "text") {
+                  return (
+                    <div
+                      key={chunk.key}
+                      className="px-1 py-0.5 text-sm text-foreground/90"
+                    >
+                      <MessageContent
+                        content={chunk.part.text}
+                        isUser={false}
+                        compact
+                        hideSourcesFooter
+                      />
+                    </div>
+                  )
+                }
+                if (chunk.parts.length === 1) {
+                  const single = chunk.parts[0]!
+                  return (
+                    <WorkLogList key={chunk.key}>
+                      {single.type === "thinking" ? (
+                        <ThoughtWorkRow
+                          part={single}
+                          isLive={isStreaming && isLastChunk}
+                        />
+                      ) : (
+                        <ToolWorkRow
+                          part={single}
+                          isLive={isActivelyWorking && isLastChunk && single.status === "running"}
+                          isMessageStreaming={effectiveMessageStreaming}
+                          onOpenFile={handleOpenFile}
+                        />
+                      )}
+                    </WorkLogList>
+                  )
+                }
                 return (
-                  <ThoughtWorkRow
-                    key={`think-${idx}`}
-                    part={part}
-                    isLive={isStreaming && isLastItem}
+                  <CollapsibleToolSubGroup
+                    key={chunk.key}
+                    parts={chunk.parts}
+                    isStreaming={isStreaming && isLastChunk}
+                    isActivelyWorking={isActivelyWorking && isLastChunk}
+                    isMessageStreaming={effectiveMessageStreaming}
+                    onOpenFile={handleOpenFile}
                   />
                 )
-              }
-              return (
-                <ToolWorkRow
-                  key={`tool-${part.callId}-${idx}`}
-                  part={part}
-                  isLive={isActivelyWorking && isLastItem && part.status === "running"}
-                  isMessageStreaming={effectiveMessageStreaming}
-                  onOpenFile={handleOpenFile}
-                />
-              )
-            })}
-          </WorkLogList>
+              })}
+            </div>
+          ) : (
+            <WorkLogList>
+              {visibleParts.map((part, idx) => {
+                const isLastItem = idx === visibleParts.length - 1
+                if (part.type === "thinking") {
+                  return (
+                    <ThoughtWorkRow
+                      key={`think-${idx}`}
+                      part={part}
+                      isLive={isStreaming && isLastItem}
+                    />
+                  )
+                }
+                if (part.type === "tool_call") {
+                  return (
+                    <ToolWorkRow
+                      key={`tool-${part.callId}-${idx}`}
+                      part={part}
+                      isLive={isActivelyWorking && isLastItem && part.status === "running"}
+                      isMessageStreaming={effectiveMessageStreaming}
+                      onOpenFile={handleOpenFile}
+                    />
+                  )
+                }
+                return null
+              })}
+            </WorkLogList>
+          )}
         </WorkLogBlock>
       )}
 
@@ -858,7 +853,79 @@ export function WorkingSection({
   )
 }
 
-function LiveActivityPreview({ part }: { part: WorkPart }) {
+function CollapsibleToolSubGroup({
+  parts,
+  isStreaming,
+  isActivelyWorking,
+  isMessageStreaming,
+  onOpenFile,
+}: {
+  parts: Array<ThinkingPart | ToolCallPart>
+  isStreaming: boolean
+  isActivelyWorking: boolean
+  isMessageStreaming: boolean
+  onOpenFile: (path: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const { summary, summaryKind } = useMemo(
+    () => summarizeWorkParts(parts),
+    [parts]
+  )
+
+  return (
+    <div className="min-w-0">
+      <WorkLogRow
+        expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        icon={getSummaryKindIcon(summaryKind, false)}
+        label={
+          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
+            <span className="min-w-0 truncate text-secondary-label">
+              {summary || "Activity"}
+            </span>
+          </p>
+        }
+        trailing={
+          <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
+            <ChevronRight
+              className={cn(
+                "h-3 w-3 text-icon-muted opacity-70 transition-transform duration-200",
+                open && "rotate-90"
+              )}
+            />
+          </span>
+        }
+      />
+      {open && (
+        <WorkLogList className="mt-1">
+          {parts.map((part, idx) => {
+            const isLastItem = idx === parts.length - 1
+            if (part.type === "thinking") {
+              return (
+                <ThoughtWorkRow
+                  key={`sub-think-${idx}`}
+                  part={part}
+                  isLive={isStreaming && isLastItem}
+                />
+              )
+            }
+            return (
+              <ToolWorkRow
+                key={`sub-tool-${part.callId}-${idx}`}
+                part={part}
+                isLive={isActivelyWorking && isLastItem && part.status === "running"}
+                isMessageStreaming={isMessageStreaming}
+                onOpenFile={onOpenFile}
+              />
+            )
+          })}
+        </WorkLogList>
+      )}
+    </div>
+  )
+}
+
+function LiveActivityPreview({ part }: { part: ThinkingPart | ToolCallPart }) {
   const isToolRunning = part.type === "tool_call" && part.status === "running"
   const shouldShimmer = part.type === "thinking" || isToolRunning
   const rowContent =

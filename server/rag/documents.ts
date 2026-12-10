@@ -497,16 +497,45 @@ export async function indexFileIntoBank(
 
   const embeddings = await embedTexts(chunks.map((c) => c.embedText))
   const now = new Date().toISOString()
-  const fileId = uuidv4()
+  let fileInfo: DocumentBankFile = {
+    id: uuidv4(),
+    name: filename,
+    tokens,
+    chunks: chunks.length,
+    uploadedAt: now,
+  }
+  let wrote = false
 
   runInTransaction(db, () => {
+    const concurrent = db
+      .prepare(
+        `SELECT id, name, tokens, chunks, uploaded_at
+         FROM document_files
+         WHERE bank_id = ? AND name = ? AND content_hash = ? AND chunks > 0
+         LIMIT 1`
+      )
+      .get(bankId, filename, contentHash) as
+      | { id: string; name: string; tokens: number; chunks: number; uploaded_at: string }
+      | undefined
+
+    if (concurrent) {
+      fileInfo = {
+        id: concurrent.id,
+        name: concurrent.name,
+        tokens: concurrent.tokens,
+        chunks: concurrent.chunks,
+        uploadedAt: concurrent.uploaded_at,
+      }
+      return
+    }
+
     // Remove existing file with same name in this bank (re-upload case)
     db.prepare("DELETE FROM document_files WHERE bank_id = ? AND name = ?").run(bankId, filename)
 
     db.prepare(`
       INSERT INTO document_files (id, bank_id, thread_id, name, tokens, chunks, content_hash, uploaded_at)
       VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
-    `).run(fileId, bankId, filename, tokens, chunks.length, contentHash, now)
+    `).run(fileInfo.id, bankId, filename, tokens, chunks.length, contentHash, now)
 
     const insertChunk = db.prepare(`
       INSERT INTO document_chunks (id, file_id, bank_id, thread_id, filename, page, chunk_index, content, embedding)
@@ -516,8 +545,8 @@ export async function indexFileIntoBank(
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i]
       insertChunk.run(
-        chunkHash(fileId, filename, c.page, c.chunkIndex),
-        fileId,
+        chunkHash(fileInfo.id, filename, c.page, c.chunkIndex),
+        fileInfo.id,
         bankId,
         filename,
         c.page,
@@ -528,18 +557,14 @@ export async function indexFileIntoBank(
     }
 
     db.prepare("UPDATE document_banks SET updated_at = ? WHERE id = ?").run(now, bankId)
+    wrote = true
   })
 
-  invalidateVectorCache({ bankId })
+  if (wrote) {
+    invalidateVectorCache({ bankId })
+  }
 
   const updatedBank = getDocumentBank(bankId)!
-  const fileInfo: DocumentBankFile = {
-    id: fileId,
-    name: filename,
-    tokens,
-    chunks: chunks.length,
-    uploadedAt: now,
-  }
   return { bank: updatedBank, file: fileInfo }
 }
 
@@ -601,22 +626,62 @@ export async function indexChatAttachment(
   const { chunks, tokens } = buildChunksFromPages(filename, pages)
   const embeddings = await embedTexts(chunks.map((c) => c.embedText))
   const now = new Date().toISOString()
-  const fileId = uuidv4()
+  let result: UploadedFileContext = {
+    id: uuidv4(),
+    name: filename,
+    tokens,
+    chunks: chunks.length,
+    status: "uploaded",
+  }
+  let wrote = false
 
   runInTransaction(db, () => {
-    // Remove duplicate attachment with same filename (bank_id IS NULL)
+    const concurrent = (
+      threadId
+        ? db
+            .prepare(
+              `SELECT id, name, tokens, chunks
+               FROM document_files
+               WHERE bank_id IS NULL AND thread_id = ? AND name = ? AND content_hash = ? AND chunks > 0
+               LIMIT 1`
+            )
+            .get(threadId, filename, contentHash)
+        : db
+            .prepare(
+              `SELECT id, name, tokens, chunks
+               FROM document_files
+               WHERE bank_id IS NULL AND thread_id IS NULL AND name = ? AND content_hash = ? AND chunks > 0
+               LIMIT 1`
+            )
+            .get(filename, contentHash)
+    ) as { id: string; name: string; tokens: number; chunks: number } | undefined
+
+    if (concurrent) {
+      result = {
+        id: concurrent.id,
+        name: concurrent.name,
+        tokens: concurrent.tokens,
+        chunks: concurrent.chunks,
+        status: "uploaded",
+      }
+      return
+    }
+
+    // Remove duplicate attachment with same filename in the same scope
     if (threadId) {
       db.prepare(
         "DELETE FROM document_files WHERE bank_id IS NULL AND thread_id = ? AND name = ?"
       ).run(threadId, filename)
     } else {
-      db.prepare("DELETE FROM document_files WHERE bank_id IS NULL AND name = ?").run(filename)
+      db.prepare(
+        "DELETE FROM document_files WHERE bank_id IS NULL AND thread_id IS NULL AND name = ?"
+      ).run(filename)
     }
 
     db.prepare(`
       INSERT INTO document_files (id, bank_id, thread_id, name, tokens, chunks, content_hash, uploaded_at)
       VALUES (?, NULL, ?, ?, ?, ?, ?, ?)
-    `).run(fileId, threadId ?? null, filename, tokens, chunks.length, contentHash, now)
+    `).run(result.id, threadId ?? null, filename, tokens, chunks.length, contentHash, now)
 
     const insertChunk = db.prepare(`
       INSERT INTO document_chunks (id, file_id, bank_id, thread_id, filename, page, chunk_index, content, embedding)
@@ -626,8 +691,8 @@ export async function indexChatAttachment(
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i]
       insertChunk.run(
-        chunkHash(fileId, filename, c.page, c.chunkIndex),
-        fileId,
+        chunkHash(result.id, filename, c.page, c.chunkIndex),
+        result.id,
         threadId ?? null,
         filename,
         c.page,
@@ -636,17 +701,14 @@ export async function indexChatAttachment(
         serializeEmbedding(embeddings[i])
       )
     }
+    wrote = true
   })
 
-  invalidateVectorCache({ allAttachments: true })
-
-  return {
-    id: fileId,
-    name: filename,
-    tokens,
-    chunks: chunks.length,
-    status: "uploaded",
+  if (wrote) {
+    invalidateVectorCache({ allAttachments: true })
   }
+
+  return result
 }
 
 export function clearChatAttachments(threadId?: string | null): void {
@@ -670,7 +732,7 @@ export function deleteChatAttachment(fileIdOrName: string): void {
 
 /** Build a safe FTS5 OR-query from free-form user input. */
 export function buildFts5Query(rawQuery: string): string | null {
-  const rawTokens = rawQuery.match(/[a-zA-Z0-9_]+/g) ?? []
+  const rawTokens = rawQuery.match(/[\p{L}\p{M}\p{N}_]+/gu) ?? []
   const filtered = rawTokens
     .map((t) => t.toLowerCase())
     .filter((t) => t.length >= 2)

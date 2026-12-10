@@ -10,6 +10,7 @@ import { execCrossPlatform } from "@/server/agent/acp/process-utils"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
 import {
   buildAgentProcessEnv,
+  refreshSystemPathCache,
   resolveExecutablePath,
 } from "@/server/agent/auth/env-hygiene"
 import type {
@@ -49,10 +50,15 @@ async function detectBinaryVersion(
  * NEVER spawns an ACP session or triggers login popups.
  */
 export async function probeExternalAgentPassive(
-  agentId: string
+  agentId: string,
+  opts?: { skipPathRefresh?: boolean }
 ): Promise<ExternalAgentConfig | null> {
   const agent = getExternalAgent(agentId)
   if (!agent) return null
+
+  if (!opts?.skipPathRefresh) {
+    await refreshSystemPathCache()
+  }
 
   const env = buildAgentProcessEnv(agent)
   let detected = false
@@ -103,9 +109,10 @@ export async function probeExternalAgentPassive(
 }
 
 export async function probeAllExternalAgentsPassive(): Promise<ExternalAgentConfig[]> {
+  await refreshSystemPathCache({ force: true })
   const all = listExternalAgents()
   const updated = await Promise.all(
-    all.map((a) => probeExternalAgentPassive(a.id).catch(() => a))
+    all.map((a) => probeExternalAgentPassive(a.id, { skipPathRefresh: true }).catch(() => a))
   )
   return updated.filter((x): x is ExternalAgentConfig => x !== null)
 }

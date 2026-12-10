@@ -59,7 +59,7 @@ export function buildDriverLaunchSpec(
       resolved,
       args: [...agent.args],
       env,
-      initTimeoutMs: 45_000,
+      initTimeoutMs: agent.command === "npx" ? 120_000 : 45_000,
       nativeInstructionsInjected: false,
     }
   }
@@ -78,7 +78,7 @@ export function buildDriverLaunchSpec(
       // Append extraArgs AFTER agent.args so `npx -y @agentclientprotocol/codex-acp` never sees `-c` before the package
       args: [...agent.args, ...extraArgs, ...instructionArgs],
       env,
-      initTimeoutMs: 45_000,
+      initTimeoutMs: agent.command === "npx" ? 120_000 : 45_000,
       nativeInstructionsInjected: instructionArgs.length > 0,
     }
   }
@@ -103,7 +103,7 @@ export function buildDriverLaunchSpec(
     resolved,
     args: [...agent.args],
     env,
-    initTimeoutMs: 30_000,
+    initTimeoutMs: agent.command === "npx" ? 120_000 : 30_000,
     nativeInstructionsInjected: false,
   }
 }

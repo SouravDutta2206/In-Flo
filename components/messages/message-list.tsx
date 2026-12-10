@@ -29,7 +29,8 @@ import { cn } from "@/lib/utils"
 import { useChat } from "@/context/chat-context"
 import { MessageContent } from "@/components/messages/content/message-content"
 import { SourcesFooter } from "@/components/messages/content/sources-footer"
-import { WorkingSection, type WorkPart } from "@/components/messages/working-section"
+import { WorkingSection } from "@/components/messages/working-section"
+import { groupAssistantParts } from "@/lib/work-summary"
 import { PlanCard } from "@/components/messages/plan-card"
 import { AskUserCard } from "@/components/messages/ask-user-card"
 import { ResearchProgressCard } from "@/components/messages/research-progress-card"
@@ -58,48 +59,6 @@ function formatFullTimestampTooltip(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ""
   return format(date, "EEE, MMM d, yyyy 'at' HH:mm:ss")
-}
-
-type AssistantSegment =
-  | { kind: "work"; parts: WorkPart[]; key: string }
-  | { kind: "part"; part: Exclude<MessagePart, { type: "thinking" | "tool_call" }>; key: string }
-
-/**
- * Group contiguous `thinking` and `tool_call` parts into cohesive T3 Code WorkingSection blocks,
- * preserving exact chronological order with prose (`text`), plans, ask_user, research, and HTML previews.
- */
-function groupAssistantParts(parts: MessagePart[]): AssistantSegment[] {
-  const segments: AssistantSegment[] = []
-  let currentWork: WorkPart[] = []
-  let workStartIdx = 0
-
-  const flushWork = () => {
-    if (currentWork.length > 0) {
-      segments.push({
-        kind: "work",
-        parts: currentWork,
-        key: `work-${workStartIdx}`,
-      })
-      currentWork = []
-    }
-  }
-
-  parts.forEach((part, idx) => {
-    if (part.type === "thinking" || part.type === "tool_call") {
-      if (currentWork.length === 0) workStartIdx = idx
-      currentWork.push(part)
-    } else {
-      flushWork()
-      segments.push({
-        kind: "part",
-        part,
-        key: `${part.type}-${idx}`,
-      })
-    }
-  })
-
-  flushWork()
-  return segments
 }
 
 export function MessageList({ messages, isLoading }: MessageListProps) {
@@ -587,8 +546,12 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
 }: AssistantMessageRowProps) {
   const hasParts = Boolean(message.parts && message.parts.length > 0)
   const segments = useMemo(
-    () => (hasParts ? groupAssistantParts(message.parts) : []),
-    [hasParts, message.parts]
+    () => (hasParts ? groupAssistantParts(message.parts, { isStreaming }) : []),
+    [hasParts, message.parts, isStreaming]
+  )
+  const workSegmentCount = useMemo(
+    () => segments.filter((s) => s.kind === "work").length,
+    [segments]
   )
 
   const estimatedTokens = useMemo(() => {
@@ -622,7 +585,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
                   isStreaming={isStreaming && isLastSegment}
                   isMessageStreaming={isStreaming}
                   startedAt={segIdx === 0 ? message.createdAt : undefined}
-                  totalDurationMs={segments.length === 1 ? message.durationMs : undefined}
+                  totalDurationMs={workSegmentCount === 1 ? message.durationMs : undefined}
                   onApprove={onApprove}
                 />
               )
