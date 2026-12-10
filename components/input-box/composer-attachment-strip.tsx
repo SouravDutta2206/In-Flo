@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { Loader2, Paperclip, X } from "lucide-react"
+import { ChevronRight, Loader2, Paperclip, X } from "lucide-react"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { FileEntryIcon } from "@/components/right-panel/files/file-entry-icon"
 import { cn, formatTokens } from "@/lib/utils"
@@ -9,6 +10,8 @@ import type { UploadedFileContext } from "@/types/agent"
 
 export const ACCEPTED_ATTACHMENT_TYPES =
   ".pdf,.md,.markdown,.txt,.json,.csv,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.c,.cpp,.h,.css,.html,.yaml,.yml,.toml,.sql"
+
+const MAX_INLINE_ATTACHMENTS = 3
 
 /**
  * T3 Code ComposerAttachButton:
@@ -57,6 +60,8 @@ export function ComposerAttachButton({
 /**
  * T3 Code ComposerAttachmentFileList:
  * Clean inline file rows inside the composer body above the prompt editor.
+ * Shows up to 3 documents inline; with more than 3, collapses into an expandable
+ * bounded scrollable list so the composer window height stays limited.
  */
 export function ComposerAttachmentFileList({
   files,
@@ -69,13 +74,30 @@ export function ComposerAttachmentFileList({
   onRemove: (file: UploadedFileContext) => void
   onClearAll?: () => void
 }) {
-  if (files.length === 0 && uploadingNames.length === 0) return null
+  const totalCount = files.length + uploadingNames.length
+  const isCollapsible = totalCount > MAX_INLINE_ATTACHMENTS
+  const [isExpanded, setIsExpanded] = React.useState(false)
 
-  return (
-    <div
-      data-composer-attachment-list="true"
-      className="mb-2.5 flex flex-col gap-1 border-b border-border/50 pb-2"
-    >
+  React.useEffect(() => {
+    if (!isCollapsible && isExpanded) {
+      setIsExpanded(false)
+    }
+  }, [isCollapsible, isExpanded])
+
+  if (totalCount === 0) return null
+
+  const totalTokens = files.reduce((sum, file) => sum + (file.tokens ?? 0), 0)
+  const totalChunks = files.reduce((sum, file) => sum + (file.chunks ?? 0), 0)
+
+  const summaryMeta =
+    uploadingNames.length > 0
+      ? files.length > 0
+        ? `${formatTokens(totalTokens)} tokens · Indexing ${uploadingNames.length}…`
+        : `Indexing ${uploadingNames.length}…`
+      : `${formatTokens(totalTokens)} tokens · ${totalChunks} chunks`
+
+  const rows = (
+    <>
       {files.map((file) => (
         <div
           key={file.id}
@@ -99,9 +121,9 @@ export function ComposerAttachmentFileList({
         </div>
       ))}
 
-      {uploadingNames.map((name) => (
+      {uploadingNames.map((name, idx) => (
         <div
-          key={`uploading-${name}`}
+          key={`uploading-${name}-${idx}`}
           className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-xs text-muted-foreground"
         >
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
@@ -109,6 +131,73 @@ export function ComposerAttachmentFileList({
           <span className="shrink-0 text-2xs text-secondary-label">Indexing…</span>
         </div>
       ))}
+    </>
+  )
+
+  if (isCollapsible) {
+    return (
+      <Collapsible
+        open={isExpanded}
+        onOpenChange={setIsExpanded}
+        data-composer-attachment-list="true"
+        data-composer-attachment-collapsible="true"
+        className="mb-2.5 flex flex-col border-b border-border/50 pb-2"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <CollapsibleTrigger
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left text-xs text-foreground transition-colors hover:bg-accent/50"
+          >
+            <ChevronRight
+              className={cn(
+                "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+                isExpanded && "rotate-90"
+              )}
+              aria-hidden="true"
+            />
+            {uploadingNames.length > 0 ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
+            ) : (
+              <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            )}
+            <span className="truncate font-medium">
+              {totalCount} documents attached
+            </span>
+            <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
+              {summaryMeta}
+            </span>
+          </CollapsibleTrigger>
+
+          {files.length > 0 && onClearAll && (
+            <button
+              type="button"
+              onClick={onClearAll}
+              className="shrink-0 rounded px-1.5 py-0.5 text-3xs font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-destructive"
+            >
+              Remove all
+            </button>
+          )}
+        </div>
+
+        <CollapsibleContent className="mt-1">
+          <div
+            data-composer-attachment-scroll="true"
+            className="flex max-h-40 flex-col gap-1 overflow-y-auto overscroll-contain pr-1"
+          >
+            {rows}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    )
+  }
+
+  return (
+    <div
+      data-composer-attachment-list="true"
+      className="mb-2.5 flex flex-col gap-1 border-b border-border/50 pb-2"
+    >
+      {rows}
 
       {files.length > 1 && onClearAll && (
         <div className="flex justify-end pt-0.5">
