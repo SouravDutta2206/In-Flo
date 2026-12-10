@@ -1,7 +1,9 @@
 "use client"
 
 import { useCallback, useEffect, useRef } from "react"
+import { useTheme } from "next-themes"
 import { useChat } from "@/context/chat-context"
+import { buildThemedHtmlSrcDoc } from "@/lib/html-render-document"
 import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import {
   getThreadPanelKey,
@@ -19,6 +21,7 @@ const MIN_PANEL_WIDTH = 340
 const MAX_PANEL_WIDTH = 1120
 
 export function RightPanel() {
+  const { resolvedTheme } = useTheme()
   const { activeSpace, currentThread } = useChat()
   const { workspaceRoot, projectName } = useActiveWorkspace()
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
@@ -282,8 +285,12 @@ export function RightPanel() {
           <iframe
             title={activeSurface.title}
             sandbox="allow-scripts"
-            srcDoc={activeSurface.html}
-            className="w-full h-full border-0 bg-white"
+            srcDoc={buildThemedHtmlSrcDoc(activeSurface.html, {
+              theme: resolvedTheme === "light" ? "light" : "dark",
+              autoHeight: false,
+              gutterPx: 16,
+            })}
+            className="w-full h-full border-0 bg-background"
           />
         )}
       </div>

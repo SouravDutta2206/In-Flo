@@ -84,7 +84,7 @@ test("buildBuiltinSystemPrompt in Chat space omits coding/git tools and workspac
   assert.equal(prompt.includes("off reasoning effort"), false)
 })
 
-test("buildAcpAgentInstructions stays concise and excludes built-in-only and T3-only tools", () => {
+test("buildAcpAgentInstructions stays concise, includes In-Flo MCP tools, and excludes RAG and T3-only tools", () => {
   const text = buildAcpAgentInstructions({
     harness: "Antigravity",
     workspacePath: "D:/Projects/In-Flo",
@@ -96,8 +96,18 @@ test("buildAcpAgentInstructions stays concise and excludes built-in-only and T3-
   assert.match(text, /Auto-edits/)
   assert.match(text, /D:\/Projects\/In-Flo/)
   assert.match(text, /<runtime_info>/)
+  assert.match(text, /html_render/)
+  assert.match(text, /thread_search/)
+  assert.match(text, /thread_list/)
+  assert.match(text, /thread_read/)
+  assert.match(text, /thread_organize/)
 
-  for (const forbidden of [...T3_ONLY_TERMS, "html_render", "thread_organize", "search_documents"]) {
+  for (const forbidden of [
+    ...T3_ONLY_TERMS,
+    "search_documents",
+    "list_documents",
+    "save_to_document_bank",
+  ]) {
     assert.equal(text.includes(forbidden), false, `ACP prompt must not mention ${forbidden}`)
   }
 

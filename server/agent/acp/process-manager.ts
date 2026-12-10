@@ -14,7 +14,6 @@ import {
   buildAgentProcessEnv,
   resolveExecutablePath,
 } from "@/server/agent/auth/env-hygiene"
-import { buildCodexDeveloperInstructionArgs } from "@/server/agent/instructions"
 import type { ExternalAgentConfig } from "@/types/agent"
 
 const MAX_STDERR_LINES = 200
@@ -68,18 +67,17 @@ export function buildDriverLaunchSpec(
     const { codexHome, extraArgs } = resolveCodexHomeDir(agent)
     const env = buildCodexEnv(agent, codexHome)
     const resolved = resolveExecutablePath(agent.command, env)
-    const instructionArgs =
-      opts?.injectInstructions === true
-        ? buildCodexDeveloperInstructionArgs({ workspacePath: opts.workspacePath })
-        : []
+    // `@agentclientprotocol/codex-acp` wraps `codex app-server` and does not forward
+    // `-c developer_instructions=...` reliably, so leave `nativeInstructionsInjected: false`
+    // and let `acp-backend.ts` deliver `<in_flo_instructions>` via the prompt wrapper.
     return {
       command: resolved || agent.command,
       resolved,
       // Append extraArgs AFTER agent.args so `npx -y @agentclientprotocol/codex-acp` never sees `-c` before the package
-      args: [...agent.args, ...extraArgs, ...instructionArgs],
+      args: [...agent.args, ...extraArgs],
       env,
       initTimeoutMs: agent.command === "npx" ? 120_000 : 45_000,
-      nativeInstructionsInjected: instructionArgs.length > 0,
+      nativeInstructionsInjected: false,
     }
   }
 

@@ -24,6 +24,12 @@ import {
 } from "@/server/agent/acp/acp-connection"
 import { AcpClientCallbackManager } from "@/server/agent/acp/client-callbacks"
 import {
+  buildInfloAcpMcpServers,
+  registerAcpMcpTurnSink,
+  unregisterAcpMcpTurnSink,
+  type AcpMcpStdioServerConfig,
+} from "@/server/agent/acp/inflo-mcp-bridge"
+import {
   filterAcpModeOption,
   mapApprovalPolicyToAcpMode,
 } from "@/lib/acp-mode-mapping"
@@ -469,7 +475,8 @@ export class AcpBackend implements AgentBackend {
   private async openNewNativeSession(
     pooled: PooledAcpSession,
     agent: ExternalAgentConfig,
-    workspacePath: string
+    workspacePath: string,
+    mcpServers: AcpMcpStdioServerConfig[]
   ): Promise<Record<string, unknown>> {
     const sessionInstructions = pooled.nativeInstructionsDelivered
       ? { extraParams: {}, deliveredNatively: false }
@@ -486,7 +493,7 @@ export class AcpBackend implements AgentBackend {
         withTimeout(
           pooled.connection.agent.request("session/new", {
             cwd: workspacePath,
-            mcpServers: [],
+            mcpServers,
             ...sessionInstructions.extraParams,
           }),
           SESSION_OP_TIMEOUT_MS,
@@ -975,6 +982,16 @@ export class AcpBackend implements AgentBackend {
         return { status: "cancelled", refusedBeforePrompt: true }
       }
 
+      // Register active turn sink & build In-Flo stdio MCP server (html_render + thread_* tools)
+      await registerAcpMcpTurnSink(input.threadId, this.id, {
+        onHtmlRender: (payload) => {
+          finalizeThinking()
+          messageParts.push({ type: "html_render", ...payload })
+          input.emit({ type: "html_render", ...payload })
+        },
+      })
+      const mcpServers = await buildInfloAcpMcpServers(input.threadId, this.id)
+
       // Open, resume, or load native ACP session
       let promptTextToSend = input.promptText
       let openedNewAfterFailedResume = false
@@ -994,7 +1011,7 @@ export class AcpBackend implements AgentBackend {
                 pooled.connection.agent.request("session/resume", {
                   sessionId: dbSession.nativeSessionId,
                   cwd: workspacePath,
-                  mcpServers: [],
+                  mcpServers,
                 }),
                 new Promise<never>((_, reject) =>
                   setTimeout(() => reject(new Error("session/resume timed out")), SESSION_OP_TIMEOUT_MS)
@@ -1022,7 +1039,7 @@ export class AcpBackend implements AgentBackend {
                 pooled.connection.agent.request("session/load", {
                   sessionId: dbSession.nativeSessionId,
                   cwd: workspacePath,
-                  mcpServers: [],
+                  mcpServers,
                 }),
                 new Promise<never>((_, reject) =>
                   setTimeout(() => reject(new Error("session/load timed out")), SESSION_OP_TIMEOUT_MS)
@@ -1042,7 +1059,7 @@ export class AcpBackend implements AgentBackend {
 
         if (!resumed) {
           openedNewAfterFailedResume = true
-          const created = await this.openNewNativeSession(pooled, agent, workspacePath)
+          const created = await this.openNewNativeSession(pooled, agent, workspacePath, mcpServers)
           pooled.nativeSessionId = String(created.sessionId || "")
           sessionMetaResponse = created
         }
@@ -1050,7 +1067,7 @@ export class AcpBackend implements AgentBackend {
         if (!opened.spawnedNew) {
           reportStartupPhase("launch")
         }
-        const created = await this.openNewNativeSession(pooled, agent, workspacePath)
+        const created = await this.openNewNativeSession(pooled, agent, workspacePath, mcpServers)
         pooled.nativeSessionId = String(created.sessionId || "")
         sessionMetaResponse = created
       }
@@ -1636,6 +1653,7 @@ export class AcpBackend implements AgentBackend {
       input.signal.removeEventListener("abort", onAbort)
       this.activeCancels.delete(input.runId)
       unregisterRun(input.runId)
+      unregisterAcpMcpTurnSink(input.threadId, this.id)
       if (pooled) {
         pooled.onSessionUpdate = null
         pooled.callbacks.setActiveTurn(null)

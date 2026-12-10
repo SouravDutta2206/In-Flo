@@ -5,6 +5,7 @@ import { RequestError } from "@agentclientprotocol/sdk"
 import { createTwoFilesPatch } from "diff"
 import { v4 as uuidv4 } from "uuid"
 import { killChildProcessTree, spawnCrossPlatform } from "@/server/agent/acp/process-utils"
+import { isInfloSafeMcpToolPermission } from "@/server/agent/acp/inflo-mcp-bridge"
 import {
   isThreadAutoApproved,
   resolveApproval,
@@ -214,7 +215,8 @@ export class AcpClientCallbackManager {
     if (
       turn.approvalPolicy === "auto-all" ||
       isThreadAutoApproved(turn.threadId) ||
-      (turn.approvalPolicy === "auto-edits" && isEditTool)
+      (turn.approvalPolicy === "auto-edits" && isEditTool) ||
+      isInfloSafeMcpToolPermission(params.toolCall)
     ) {
       const allowOpt = findOption("allow_once", "allow_always") || options[0]
       if (allowOpt) {

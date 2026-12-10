@@ -1,8 +1,10 @@
 "use client"
 
-import { useState } from "react"
-import { Code2, ExternalLink, Maximize2, Minimize2 } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { ExternalLink } from "lucide-react"
+import { useTheme } from "next-themes"
 import { useChat } from "@/context/chat-context"
+import { buildThemedHtmlSrcDoc } from "@/lib/html-render-document"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 
 interface HtmlRenderFrameProps {
@@ -12,56 +14,84 @@ interface HtmlRenderFrameProps {
   height?: number
 }
 
+const MIN_FRAME_HEIGHT = 80
+const MAX_FRAME_HEIGHT = 2000
+
 export function HtmlRenderFrame({ id, title, html, height = 360 }: HtmlRenderFrameProps) {
+  const { resolvedTheme } = useTheme()
   const { activeSpace, currentThread } = useChat()
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
   const openSurface = useRightPanelStore((s) => s.openSurface)
-  const [expanded, setExpanded] = useState(false)
 
-  const frameHeight = expanded ? Math.max(height + 200, 560) : height
+  const initialHeight = Math.min(Math.max(Math.round(height || 360), MIN_FRAME_HEIGHT), MAX_FRAME_HEIGHT)
+  const [measuredHeight, setMeasuredHeight] = useState<number>(initialHeight)
+  const [overflowsMax, setOverflowsMax] = useState(false)
+
+  useEffect(() => {
+    setMeasuredHeight(initialHeight)
+    setOverflowsMax(false)
+  }, [id, initialHeight])
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data
+      if (
+        !data ||
+        typeof data !== "object" ||
+        data.type !== "inflo:html-render-height" ||
+        data.frameId !== id ||
+        typeof data.height !== "number"
+      ) {
+        return
+      }
+      const next = Math.min(Math.max(Math.ceil(data.height), MIN_FRAME_HEIGHT), MAX_FRAME_HEIGHT)
+      setMeasuredHeight(next)
+      setOverflowsMax(data.height > MAX_FRAME_HEIGHT)
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [id])
+
+  const theme = resolvedTheme === "light" ? "light" : "dark"
+  const srcDoc = useMemo(
+    () =>
+      buildThemedHtmlSrcDoc(html, {
+        theme,
+        frameId: id,
+        autoHeight: true,
+        gutterPx: 8,
+      }),
+    [html, theme, id]
+  )
 
   return (
-    <div className="my-2.5 rounded-xl border border-border bg-card overflow-hidden shadow-xs">
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-border/80 bg-muted/30">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Code2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-          <span className="text-xs font-medium text-foreground truncate">{title}</span>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            title={expanded ? "Compact height" : "Expand height"}
-            className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-          >
-            {expanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              openSurface(threadKey, {
-                id: `html-preview:${id}`,
-                kind: "html-preview",
-                title,
-                html,
-              })
-            }
-            title="Open in Right Panel tab"
-            className="inline-flex items-center gap-1 h-6 px-2 rounded text-2xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-          >
-            <ExternalLink className="h-3 w-3" />
-            <span>Open in Tab</span>
-          </button>
-        </div>
+    <div className="group relative my-2.5 w-full">
+      <div className="pointer-events-none absolute right-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+        <button
+          type="button"
+          onClick={() =>
+            openSurface(threadKey, {
+              id: `html-preview:${id}`,
+              kind: "html-preview",
+              title,
+              html,
+            })
+          }
+          title={`Open "${title}" in Right Panel`}
+          className="pointer-events-auto inline-flex items-center gap-1 h-6 px-2 rounded-md border border-border/80 bg-popover/90 backdrop-blur-sm text-2xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent shadow-sm transition-colors"
+        >
+          <ExternalLink className="h-3 w-3" />
+          <span>Open in Tab</span>
+        </button>
       </div>
 
       <iframe
         title={title}
         sandbox="allow-scripts"
-        srcDoc={html}
-        style={{ height: `${frameHeight}px` }}
-        className="w-full border-0 bg-white block"
+        srcDoc={srcDoc}
+        scrolling={overflowsMax ? "auto" : "no"}
+        style={{ height: `${measuredHeight}px` }}
+        className="w-full border-0 bg-transparent block overflow-hidden"
       />
     </div>
   )

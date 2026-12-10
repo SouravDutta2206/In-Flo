@@ -180,7 +180,8 @@ function buildApprovalPolicyLine(policy?: ApprovalPolicy): string | null {
 /**
  * Concise, CLI-appropriate instruction payload for external ACP agents running inside In-Flo.
  * Only describes capabilities In-Flo actually exposes to ACP agents (workspace fs/terminal
- * confined to workspacePath, approval policy, and In-Flo's Markdown/file-link viewer).
+ * confined to workspacePath, approval policy, In-Flo's MCP visual/thread tools, and Markdown/file-link viewer).
+ * Document Bank / RAG tools are Chat-space only and intentionally excluded.
  */
 export function buildAcpAgentInstructions(opts: {
   harness: string
@@ -195,6 +196,12 @@ export function buildAcpAgentInstructions(opts: {
     ...(policyLine ? [policyLine] : []),
   ].join("\n")
 
+  const toolsSection = [
+    `## In-Flo tools`,
+    `- **Inline visuals (\`html_render\`)**: When answering data with a trend or comparison, or when asked for a chart, diagram, visualization, or interactive visual, ALWAYS call \`html_render\` with a self-contained HTML/CSS/SVG/JS document (responsive, clean contrast, no local file paths; never start a server). A PNG/SVG file on disk or ASCII text chart does not show it inline — use \`html_render\` unless the user explicitly asks to save an image file.`,
+    `- **Thread history & organization**: Given a thread ID or asked about prior conversations, call \`thread_read\`, \`thread_search\`, or \`thread_list\` before answering. When asked to rename, pin/unpin, or archive a thread, call \`thread_organize\`.`,
+  ].join("\n")
+
   const runtimeInfo = buildRuntimeInfoBlock({
     harness: opts.harness,
     space: "code",
@@ -202,7 +209,7 @@ export function buildAcpAgentInstructions(opts: {
     workspacePath: opts.workspacePath,
   })
 
-  return [INFLO_INTERACTION_INSTRUCTIONS, workspaceSection, runtimeInfo].join("\n\n")
+  return [INFLO_INTERACTION_INSTRUCTIONS, workspaceSection, toolsSection, runtimeInfo].join("\n\n")
 }
 
 /**
