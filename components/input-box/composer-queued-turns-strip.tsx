@@ -3,6 +3,8 @@
 import { useState } from "react"
 import { Clock, Pause, Pencil, Play, Trash2, Check, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ComposerPromptEditor } from "@/components/input-box/composer-prompt-editor"
+import { assistantQuotesForPreview } from "@/lib/assistant-quote"
 import type { QueuedTurn } from "@/types/agent"
 
 interface ComposerQueuedTurnsStripProps {
@@ -64,10 +66,11 @@ export function ComposerQueuedTurnsStrip({
               <span className="text-[10px] font-mono text-muted-foreground">{idx + 1}.</span>
               {isEditing ? (
                 <div className="flex flex-1 items-center gap-1">
-                  <input
-                    autoFocus
+                  <ComposerPromptEditor
+                    autoFocus="end"
+                    ariaLabel="Edit queued message"
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
+                    onChange={setDraft}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault()
@@ -79,7 +82,7 @@ export function ComposerQueuedTurnsStrip({
                         setEditingId(null)
                       }
                     }}
-                    className="flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-xs outline-none focus:ring-1 focus:ring-ring"
+                    className="min-w-0 max-h-24 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-xs focus-within:ring-1 focus-within:ring-ring"
                   />
                   <button
                     type="button"
@@ -103,7 +106,7 @@ export function ComposerQueuedTurnsStrip({
                 </div>
               ) : (
                 <>
-                  <span className="min-w-0 flex-1 truncate text-foreground">{item.content}</span>
+                  <span className="min-w-0 flex-1 truncate text-foreground">{assistantQuotesForPreview(item.content)}</span>
                   <div className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"

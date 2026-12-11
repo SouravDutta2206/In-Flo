@@ -1,6 +1,6 @@
 "use client"
 
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import {
   ArrowDown,
   ArrowRightLeft,
@@ -27,6 +27,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useChat } from "@/context/chat-context"
+import { assistantMessageAnchor, type AssistantQuote } from "@/lib/assistant-quote"
+import { AssistantSelectionAction } from "@/components/messages/assistant-selection-action"
+import { useAssistantQuoteHighlight, type AssistantQuoteRequest } from "@/components/messages/assistant-quote-navigation"
 import { MessageContent } from "@/components/messages/content/message-content"
 import { SourcesFooter } from "@/components/messages/content/sources-footer"
 import { WorkingSection } from "@/components/messages/working-section"
@@ -41,6 +44,9 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 interface MessageListProps {
   messages: AgentMessage[]
   isLoading: boolean
+  viewportRef: RefObject<HTMLDivElement | null>
+  onCiteAssistantText: (quote: AssistantQuote) => boolean
+  quoteRequest: AssistantQuoteRequest | null
 }
 
 const COLLAPSED_USER_MESSAGE_THRESHOLD_PX = 188
@@ -61,7 +67,7 @@ function formatFullTimestampTooltip(iso: string): string {
   return format(date, "EEE, MMM d, yyyy 'at' HH:mm:ss")
 }
 
-export function MessageList({ messages, isLoading }: MessageListProps) {
+export function MessageList({ messages, isLoading, viewportRef, onCiteAssistantText, quoteRequest }: MessageListProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const {
     currentThread,
@@ -94,33 +100,18 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
   }, [currentThread?.checkpoints])
   const userHasScrolledUp = useRef(false)
   const lastScrollTop = useRef(0)
-  const scrollContainerRef = useRef<HTMLElement | null>(null)
-
-  const getScrollContainer = useCallback(() => {
-    if (scrollContainerRef.current) return scrollContainerRef.current
-    let element = messagesEndRef.current?.parentElement
-    while (element) {
-      const style = window.getComputedStyle(element)
-      if (style.overflowY === "auto" || style.overflowY === "scroll") {
-        scrollContainerRef.current = element
-        return element
-      }
-      element = element.parentElement
-    }
-    return null
-  }, [])
 
   const isNearBottom = useCallback(() => {
-    const container = getScrollContainer()
+    const container = viewportRef.current
     if (!container) return true
     return container.scrollHeight - container.scrollTop - container.clientHeight < 120
-  }, [getScrollContainer])
+  }, [viewportRef])
 
   const scrollToBottomInstant = useCallback(() => {
-    const container = getScrollContainer()
+    const container = viewportRef.current
     if (!container) return
     container.scrollTop = container.scrollHeight - container.clientHeight
-  }, [getScrollContainer])
+  }, [viewportRef])
 
   const scrollToBottomSmooth = useCallback(() => {
     userHasScrolledUp.current = false
@@ -133,7 +124,7 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
   }, [])
 
   useEffect(() => {
-    const container = getScrollContainer()
+    const container = viewportRef.current
     if (!container) return
     const handleScroll = () => {
       const currentScrollTop = container.scrollTop
@@ -149,7 +140,7 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
     }
     container.addEventListener("scroll", handleScroll, { passive: true })
     return () => container.removeEventListener("scroll", handleScroll)
-  }, [mounted, getScrollContainer, isNearBottom])
+  }, [mounted, viewportRef, isNearBottom])
 
   useEffect(() => {
     if (mounted && messages.length > 0) {
@@ -167,6 +158,11 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
       })
     }
   }, [messages, isLoading, scrollToBottomInstant])
+
+  const pauseAutoScroll = useCallback(() => {
+    userHasScrolledUp.current = true
+  }, [])
+  useAssistantQuoteHighlight(mounted ? quoteRequest : null, viewportRef, pauseAutoScroll)
 
   const handleCopy = useCallback((id: string, text: string) => {
     if (!navigator.clipboard) return
@@ -268,6 +264,14 @@ export function MessageList({ messages, isLoading }: MessageListProps) {
 
         <div ref={messagesEndRef} />
       </div>
+
+      {currentThread && (
+        <AssistantSelectionAction
+          viewportRef={viewportRef}
+          onCite={onCiteAssistantText}
+          threadId={currentThread.id}
+        />
+      )}
 
       {/* T3 Code floating scroll-to-bottom button */}
       {showScrollToBottom && (
@@ -568,7 +572,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
 
   return (
     <div
-      className="group/assistant flex w-full min-w-0 flex-col items-start pb-5"
+      className="group/assistant flex w-full min-w-0 scroll-mt-8 flex-col items-start pb-5"
+      id={assistantMessageAnchor(message.id)}
       data-timeline-row-kind="message"
       data-message-role="assistant"
       data-message-id={message.id}
@@ -652,6 +657,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
                     isUser={false}
                     isStreaming={isStreaming && isLastSegment}
                     sources={message.sources}
+                    assistantQuoteSourceId={message.role === "assistant" ? message.id : undefined}
+                    assistantQuoteSection={segment.key}
                     hideSourcesFooter
                   />
                 )
@@ -665,6 +672,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
             isUser={false}
             isStreaming={isStreaming}
             sources={message.sources}
+            assistantQuoteSourceId={message.role === "assistant" ? message.id : undefined}
             hideSourcesFooter
           />
         ) : isStreaming ? (

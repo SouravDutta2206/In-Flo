@@ -1,9 +1,11 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { toast } from "sonner"
 import { Sidebar } from "@/components/interface/sidebar"
 import { ChatHeader } from "@/components/interface/chat-header"
 import { MessageList } from "@/components/messages/message-list"
+import { AssistantQuoteNavigation, type AssistantQuoteRequest } from "@/components/messages/assistant-quote-navigation"
 import { WelcomeScreen } from "@/components/interface/welcome-screen"
 import { RightPanel } from "@/components/right-panel/right-panel"
 import { CommandPalette } from "@/components/interface/command-palette"
@@ -12,7 +14,8 @@ import { FloatingThreadDetailsCard } from "@/components/interface/thread-details
 import { SettingsModal } from "@/components/settings/settings-page"
 import { useChat } from "@/context/chat-context"
 import { useActiveWorkspace } from "@/hooks/use-active-workspace"
-import { ChatInput } from "@/components/input-box/chat-input"
+import { ChatInput, type ChatInputHandle } from "@/components/input-box/chat-input"
+import type { AssistantQuote } from "@/lib/assistant-quote"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 import { useSettingsModalStore } from "@/lib/settings-modal-store"
 import { cn } from "@/lib/utils"
@@ -24,10 +27,14 @@ export default function ChatInterface() {
   const [filePickerOpen, setFilePickerOpen] = useState(false)
   const [input, setInput] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const { activeSpace, currentThread, isLoading } = useChat()
+  const [quoteRequest, setQuoteRequest] = useState<AssistantQuoteRequest | null>(null)
+  const composerRef = useRef<ChatInputHandle>(null)
+  const timelineRef = useRef<HTMLDivElement>(null)
+  const { activeSpace, currentThread, isLoading, selectThread } = useChat()
   const { workspaceRoot, projectName } = useActiveWorkspace()
+  const currentThreadId = currentThread?.id
 
-  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
+  const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
   const toggleSurface = useRightPanelStore((s) => s.toggleSurface)
   const openSurface = useRightPanelStore((s) => s.openSurface)
   const openFile = useRightPanelStore((s) => s.openFile)
@@ -122,6 +129,31 @@ export default function ChatInterface() {
     setInput(sentence)
   }
 
+  const handleCiteAssistantText = useCallback((quote: AssistantQuote) => {
+    if (composerRef.current?.citeAssistantText(quote)) return true
+    toast.info("The composer is temporarily unavailable.")
+    return false
+  }, [])
+
+  const revealQuote = useCallback(async (quote: AssistantQuote) => {
+    if (quote.threadId !== currentThreadId) {
+      try {
+        if (!await selectThread(quote.threadId)) {
+          toast.info("The thread containing this citation is unavailable.")
+          return
+        }
+      } catch {
+        toast.info("Could not open the cited thread.")
+        return
+      }
+    }
+    setQuoteRequest({ quote })
+  }, [currentThreadId, selectThread])
+
+  useEffect(() => {
+    setQuoteRequest((request) => request?.quote.threadId === currentThreadId ? request : null)
+  }, [currentThreadId])
+
   const [mounted, setMounted] = useState(false)
   useEffect(() => {
     setMounted(true)
@@ -131,7 +163,7 @@ export default function ChatInterface() {
     return <div className="flex h-screen w-screen bg-background" />
   }
 
-  return (
+  const layout = (
     <div className="flex w-screen h-screen overflow-hidden bg-background relative">
       {/* Mobile backdrop */}
       {mobileSidebarOpen && (
@@ -162,7 +194,7 @@ export default function ChatInterface() {
           {/* Persistent floating Thread Details card in Code space (auto-hides & becomes popover when side tab opens) */}
           <FloatingThreadDetailsCard />
 
-          <div className="messages-timeline-scroll topbar-scroll-fade flex-1 overflow-y-auto">
+          <div ref={timelineRef} className="messages-timeline-scroll topbar-scroll-fade flex-1 overflow-y-auto">
             <div className="chat-content-lane min-h-full flex flex-col">
               {!currentThread || (currentThread.messages?.length ?? 0) === 0 ? (
                 <WelcomeScreen onSentenceClick={handleSentenceClick} />
@@ -171,6 +203,9 @@ export default function ChatInterface() {
                   key={currentThread.id}
                   messages={currentThread.messages || []}
                   isLoading={isLoading || isSubmitting}
+                  viewportRef={timelineRef}
+                  onCiteAssistantText={handleCiteAssistantText}
+                  quoteRequest={quoteRequest?.quote.threadId === currentThread.id ? quoteRequest : null}
                 />
               )}
             </div>
@@ -181,6 +216,7 @@ export default function ChatInterface() {
         <div className="chat-composer-lane pb-3.5 pt-2 shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent">
           <div className="chat-content-lane">
             <ChatInput
+              ref={composerRef}
               input={input}
               setInput={setInput}
               isSubmitting={isSubmitting}
@@ -214,4 +250,5 @@ export default function ChatInterface() {
       <SettingsModal />
     </div>
   )
+  return <AssistantQuoteNavigation value={revealQuote}>{layout}</AssistantQuoteNavigation>
 }

@@ -599,6 +599,40 @@
   accent-color: hsl(var(--primary));
 }
 
+.composer-prompt-editor[data-placeholder]::before {
+  position: absolute;
+  pointer-events: none;
+  content: attr(data-placeholder);
+  color: hsl(var(--muted-foreground) / 0.7);
+}
+
+.composer-prompt-editor > div {
+  min-height: inherit;
+  max-height: inherit;
+  overflow-y: auto;
+}
+
+.composer-prompt-editor .tiptap {
+  min-height: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+@property --inflo-quote-opacity {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+::highlight(inflo-assistant-quote) {
+  background-color: hsl(var(--info) / var(--inflo-quote-opacity, 0.38));
+}
+
+[data-citation-selection]::selection {
+  background-color: hsl(var(--info) / var(--inflo-quote-opacity, 0.38));
+}
+
 .chat-markdown img {
   display: inline-block;
   max-width: 100%;

@@ -10,6 +10,7 @@ import { truncateKeepEnds } from "@/server/agent/turn-accumulator"
 import { summarizeToolArgs } from "@/server/agent/builtin/tool-assembly"
 import { resetSessionPrefixTracker } from "@/server/llm/cache-hardening"
 import { buildPiModelAsync, piCompleteText } from "@/server/llm/pi-adapter"
+import { expandAssistantQuotes } from "@/lib/assistant-quote"
 import type { AgentMessage, MessagePart } from "@/types/agent"
 
 export { truncateKeepEnds }
@@ -39,7 +40,7 @@ export function convertHistoryToPiMessages(history: AgentMessage[]): PiMessage[]
   for (const m of history) {
     const ts = new Date(m.createdAt).getTime() || Date.now()
     if (m.role === "user" && m.content?.trim()) {
-      out.push({ role: "user", content: m.content, timestamp: ts })
+      out.push({ role: "user", content: expandAssistantQuotes(m.content), timestamp: ts })
     } else if (m.role === "assistant") {
       const text = m.content?.trim() ? m.content : summarizeAssistantFallbackText(m.parts)
       if (text) {

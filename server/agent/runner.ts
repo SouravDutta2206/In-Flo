@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import { Agent } from "@/server/agent/engine"
 import type { Message as PiMessage } from "@earendil-works/pi-ai"
+import { assistantQuotesForPreview, expandAssistantQuotes } from "@/lib/assistant-quote"
 import {
   addMessage,
   deleteMessageById,
@@ -136,6 +137,8 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     approvalPolicy, workspacePath, selectedDocumentBanks, attachedFiles,
     emit, onPromptAccepted, signal,
   } = params
+  const userPrompt = expandAssistantQuotes(userContent)
+  const userQuery = assistantQuotesForPreview(userContent)
 
   const thread = ephemeral ? null : getThreadWithMessages(threadId)
   if (!ephemeral && !thread) {
@@ -196,12 +199,13 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       steer: async (input) => {
         if (!acceptingSteers || runAbort.signal.aborted) throw new Error("Run is no longer accepting steer messages")
         const displayContent = input.content.trim()
-        let llmContent = displayContent
+        const steerPrompt = expandAssistantQuotes(displayContent)
+        let llmContent = steerPrompt
         if (Array.isArray(input.files) && input.files.length > 0) {
-          const rag = await retrieveRagContext(displayContent, [], input.files, citations, Object.keys(citations.getAll()).length + 1)
+          const rag = await retrieveRagContext(assistantQuotesForPreview(displayContent), [], input.files, citations, Object.keys(citations.getAll()).length + 1)
           if (rag) {
             emit({ type: "sources", sources: citations.getAll() })
-            llmContent = `### Attached Document Context\n${rag}\n---\nUser steering message:\n${displayContent}`
+            llmContent = `### Attached Document Context\n${rag}\n---\nUser steering message:\n${steerPrompt}`
           }
         }
         const steerId = input.steerId?.trim() || uuidv4()
@@ -293,7 +297,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     // Deep Research Pipeline (Chat space)
     if (deepResearch && space === "chat") {
       await runDeepResearchFlow({
-        runId, userContent, model, apiKey, tavilyKey,
+        runId, userContent: userPrompt, model, apiKey, tavilyKey,
         selectedDocumentBanks, attachedFiles, citations, messageParts: acc.parts,
         appendText, emit, signal: runAbort.signal,
       })
@@ -314,12 +318,12 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     // Pre-retrieval: RAG & optional Chat web search
     let ragContextBlock = ""
     const selectedBankIds = selectedDocumentBanks.map((b) => b.id)
-    const ragCtx = await retrieveRagContext(userContent, selectedBankIds, attachedFiles, citations, 1)
+    const ragCtx = await retrieveRagContext(userQuery, selectedBankIds, attachedFiles, citations, 1)
     if (ragCtx) ragContextBlock += `### Indexed Document Context (RAG)\n${ragCtx}\n`
 
     if (webSearch && space === "chat") {
       const { pages, searchResults } = await searchAndScrapePages({
-        query: userContent, targetCount: 5, maxAttempts: 5,
+        query: userQuery, targetCount: 5, maxAttempts: 5,
         tavilyApiKey: tavilyKey, maxCharsPerPage: 3500, signal: runAbort.signal,
       })
       const webItems = pages.length > 0
@@ -388,7 +392,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       }
     }
 
-    const baseUserPrompt = externalPromptText || userContent
+    const baseUserPrompt = externalPromptText || userPrompt
     const turnBlocks = [
       ...(dynamicTurnMeta.length ? [`[Turn Context]\n${dynamicTurnMeta.join("\n")}`] : []),
       ...(ragContextBlock ? [ragContextBlock.trim()] : []),

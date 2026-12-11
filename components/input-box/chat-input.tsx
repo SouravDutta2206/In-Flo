@@ -3,14 +3,13 @@
 import {
   useState,
   useEffect,
+  useImperativeHandle,
   useRef,
   useMemo,
   useCallback,
   type FormEvent,
-  type KeyboardEvent,
-  type ChangeEvent,
-  type ClipboardEvent,
   type DragEvent,
+  type Ref,
 } from "react"
 import { v4 as uuidv4 } from "uuid"
 import { toast } from "sonner"
@@ -31,6 +30,7 @@ import { ComposerSurface, ComposerBanner } from "@/components/input-box/composer
 import { ComposerControl, ComposerControlIcon } from "@/components/input-box/composer-control"
 import { ComposerPermissionsTab } from "@/components/input-box/composer-permissions"
 import { ComposerPrimaryActions } from "@/components/input-box/composer-primary-actions"
+import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "@/components/input-box/composer-prompt-editor"
 import {
   ACCEPTED_ATTACHMENT_TYPES,
   ComposerAttachButton,
@@ -52,11 +52,13 @@ import {
 } from "@/components/input-box/composer-stash"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChat } from "@/context/chat-context"
+import type { AssistantQuote } from "@/lib/assistant-quote"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 import { cn, isSupportedDocFile } from "@/lib/utils"
 import type { UploadedFileContext } from "@/types/agent"
 
 interface ChatInputProps {
+  ref?: Ref<ChatInputHandle>
   input: string
   setInput: (value: string) => void
   isSubmitting: boolean
@@ -64,20 +66,14 @@ interface ChatInputProps {
   onBankIndicatorClick?: () => void
 }
 
+export interface ChatInputHandle {
+  citeAssistantText: (quote: AssistantQuote) => boolean
+}
+
 interface WorkspaceTreeEntry {
   name: string
   relativePath: string
   type: "dir" | "file"
-}
-
-function isCaretOnFirstLine(el: HTMLTextAreaElement): boolean {
-  const pos = el.selectionStart ?? 0
-  return !el.value.slice(0, pos).includes("\n")
-}
-
-function isCaretOnLastLine(el: HTMLTextAreaElement): boolean {
-  const pos = el.selectionEnd ?? el.value.length
-  return !el.value.slice(pos).includes("\n")
 }
 
 function splitParentPath(relativePath: string): { basename: string; dir: string } {
@@ -88,6 +84,7 @@ function splitParentPath(relativePath: string): { basename: string; dir: string 
 }
 
 export function ChatInput({
+  ref,
   input,
   setInput,
   isSubmitting,
@@ -132,7 +129,7 @@ export function ChatInput({
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
   const openSurface = useRightPanelStore((s) => s.openSurface)
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const promptEditorRef = useRef<ComposerPromptEditorHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const draftsByKeyRef = useRef<Map<string, string>>(new Map())
   const activeDraftKey = currentThread?.id ?? `draft:${activeSpace}`
@@ -169,6 +166,15 @@ export function ChatInput({
   const [pathLoading, setPathLoading] = useState(false)
   const [activeMenuItemId, setActiveMenuItemId] = useState<string | null>(null)
 
+  const movePromptCursor = useCallback((offset: number, focus = true) => {
+    setCursorPos(offset)
+    requestAnimationFrame(() => {
+      const editor = promptEditorRef.current
+      editor?.setCursor(offset)
+      if (focus) editor?.focus()
+    })
+  }, [])
+
   // Load persisted prompt stash on mount
   useEffect(() => {
     setStashEntries(loadPromptStash())
@@ -187,15 +193,6 @@ export function ChatInput({
     setMenuDismissedKey(null)
   }, [activeDraftKey, setInput])
 
-  // Auto-resize textarea smoothly (T3 Code min 2 lines up to max-h-52 / 208px)
-  useEffect(() => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = "auto"
-    const nextHeight = Math.min(Math.max(el.scrollHeight, 52), 208)
-    el.style.height = `${nextHeight}px`
-  }, [input])
-
   // Active project & workspace git summary (Code space ContextStrip)
   const { workspaceRoot } = useActiveWorkspace()
 
@@ -210,6 +207,15 @@ export function ChatInput({
       p.type === "tool_call" && p.status === "awaiting_approval" && Boolean(p.approvalId)
   )
   const hasPendingQuestions = Boolean(pendingAskUser)
+
+  useImperativeHandle(ref, () => ({
+    citeAssistantText(quote) {
+      if (prevDraftKeyRef.current !== activeDraftKey || !promptEditorRef.current?.insertQuote(quote)) return false
+
+      setStashMenuOpen(false)
+      return true
+    },
+  }), [activeDraftKey])
 
   const userMessages = useMemo(
     () => (currentThread?.messages?.filter((m) => m.role === "user").reverse() ?? []),
@@ -421,7 +427,7 @@ export function ChatInput({
     setCursorPos(0)
     setStashPulseKey((k) => k + 1)
     setStashMenuOpen(false)
-    textareaRef.current?.focus()
+    promptEditorRef.current?.focus()
   }, [setInput, stashEntries.length])
 
   const handleRestoreStash = useCallback(
@@ -439,17 +445,10 @@ export function ChatInput({
         return next
       })
       setInput(entry.prompt)
-      setCursorPos(entry.prompt.length)
+      movePromptCursor(entry.prompt.length)
       setStashMenuOpen(false)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (el) {
-          el.focus()
-          el.setSelectionRange(entry.prompt.length, entry.prompt.length)
-        }
-      })
     },
-    [setInput]
+    [movePromptCursor, setInput]
   )
 
   const handleDeleteStash = useCallback((entry: PromptStashEntry) => {
@@ -473,15 +472,8 @@ export function ChatInput({
         const nextValue = `${before}${insertion}${after.replace(/^\s+/, "")}`
         const nextCursor = before.length + insertion.length
         setInput(nextValue)
-        setCursorPos(nextCursor)
+        movePromptCursor(nextCursor)
         setActiveMenuItemId(null)
-        requestAnimationFrame(() => {
-          const el = textareaRef.current
-          if (el) {
-            el.focus()
-            el.setSelectionRange(nextCursor, nextCursor)
-          }
-        })
         return
       }
 
@@ -520,13 +512,14 @@ export function ChatInput({
           break
       }
 
-      requestAnimationFrame(() => textareaRef.current?.focus())
+      requestAnimationFrame(() => promptEditorRef.current?.focus())
     },
     [
       activeDraftKey,
       activeSpace,
       createNewThread,
       deepResearch,
+      movePromptCursor,
       onBankIndicatorClick,
       openSurface,
       setDeepResearch,
@@ -545,16 +538,9 @@ export function ChatInput({
       const currentDraft = inputRef.current.trim()
       const nextValue = currentDraft ? `${recalled}\n${inputRef.current}` : recalled
       setInput(nextValue)
-      setCursorPos(nextValue.length)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (el) {
-          el.focus()
-          el.setSelectionRange(nextValue.length, nextValue.length)
-        }
-      })
+      movePromptCursor(nextValue.length)
     },
-    [removeQueuedSteer, setInput]
+    [movePromptCursor, removeQueuedSteer, setInput]
   )
 
   const handleSubmit = async (e?: FormEvent) => {
@@ -581,7 +567,7 @@ export function ChatInput({
         console.error("Error steering/queueing message:", error)
       } finally {
         setIsSteering(false)
-        requestAnimationFrame(() => textareaRef.current?.focus())
+        requestAnimationFrame(() => promptEditorRef.current?.focus())
       }
       return
     }
@@ -619,11 +605,7 @@ export function ChatInput({
       const recalled = userMessages[nextIndex].content
       setInput(recalled)
       setHistoryIndex(nextIndex)
-      setCursorPos(recalled.length)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        el?.setSelectionRange(recalled.length, recalled.length)
-      })
+      movePromptCursor(recalled.length, false)
       return true
     }
     return false
@@ -636,27 +618,19 @@ export function ChatInput({
       const recalled = userMessages[nextIndex].content
       setInput(recalled)
       setHistoryIndex(nextIndex)
-      setCursorPos(recalled.length)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        el?.setSelectionRange(recalled.length, recalled.length)
-      })
+      movePromptCursor(recalled.length, false)
     } else {
       const restored = originalInput ?? ""
       setInput(restored)
       setHistoryIndex(-1)
       setOriginalInput(null)
-      setCursorPos(restored.length)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        el?.setSelectionRange(restored.length, restored.length)
-      })
+      movePromptCursor(restored.length, false)
     }
     return true
   }
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing) return
     if (hasPendingQuestions) return
 
     // Ctrl+Shift+S / Cmd+Shift+S -> Stash prompt (T3 Code composer.stash)
@@ -710,7 +684,7 @@ export function ChatInput({
       !e.altKey &&
       e.key === "ArrowUp" &&
       (input.length === 0 || historyIndex > -1) &&
-      isCaretOnFirstLine(e.currentTarget)
+      !input.slice(0, cursorPos).includes("\n")
     ) {
       if (stepHistoryBackward()) {
         e.preventDefault()
@@ -725,7 +699,7 @@ export function ChatInput({
       !e.altKey &&
       e.key === "ArrowDown" &&
       historyIndex > -1 &&
-      isCaretOnLastLine(e.currentTarget)
+      !input.slice(cursorPos).includes("\n")
     ) {
       if (stepHistoryForward()) {
         e.preventDefault()
@@ -739,9 +713,9 @@ export function ChatInput({
     }
   }
 
-  const handleInputChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
-    setInput(e.target.value)
-    setCursorPos(e.target.selectionStart ?? e.target.value.length)
+  const handleInputChange = (value: string, cursor: number) => {
+    setInput(value)
+    setCursorPos(cursor)
     if (validationMessage) setValidationMessage(null)
     if (historyIndex !== -1) {
       setHistoryIndex(-1)
@@ -749,7 +723,7 @@ export function ChatInput({
     }
   }
 
-  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+  const handlePaste = (e: ClipboardEvent) => {
     const pastedFiles = Array.from(e.clipboardData?.files ?? [])
     if (pastedFiles.length > 0) {
       e.preventDefault()
@@ -957,22 +931,18 @@ export function ChatInput({
                   onClearAll={() => void handleClearAllFiles()}
                 />
 
-                <textarea
-                  ref={textareaRef}
+                <ComposerPromptEditor
+                  key={activeDraftKey}
+                  ref={promptEditorRef}
                   value={input}
                   onChange={handleInputChange}
+                  onCursorChange={setCursorPos}
                   onKeyDown={handleKeyDown}
                   onPaste={handlePaste}
-                  onSelect={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
-                  onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
                   placeholder={placeholder}
-                  rows={2}
                   disabled={hasPendingQuestions}
-                  aria-label="Message"
-                  className={cn(
-                    "block w-full min-h-[52px] max-h-[208px] resize-none overflow-y-auto bg-transparent text-sm leading-relaxed text-foreground outline-none",
-                    "placeholder:text-muted-foreground/70 disabled:cursor-not-allowed disabled:opacity-60"
-                  )}
+                  ariaLabel="Message"
+                  className="min-h-[52px] max-h-[208px] text-sm leading-relaxed"
                 />
               </div>
 

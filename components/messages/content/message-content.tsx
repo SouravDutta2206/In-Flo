@@ -29,6 +29,8 @@ import {
   openWorkspaceFileResolved,
   stripWorkspacePrefix,
 } from "@/lib/workspace-file-open"
+import { AssistantQuoteLink } from "@/components/messages/assistant-quote-navigation"
+import { parseAssistantQuoteHref } from "@/lib/assistant-quote"
 
 interface MessageContentProps {
   content: string
@@ -40,6 +42,8 @@ interface MessageContentProps {
   hideSourcesFooter?: boolean
   compact?: boolean
   className?: string
+  assistantQuoteSourceId?: string
+  assistantQuoteSection?: string
 }
 
 const KNOWN_FILE_EXT =
@@ -198,6 +202,8 @@ export function MessageContent({
   hideSourcesFooter = false,
   compact = false,
   className,
+  assistantQuoteSourceId,
+  assistantQuoteSection,
 }: MessageContentProps) {
   const { activeSpace, currentThread, projects, settings } = useChat()
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
@@ -299,6 +305,9 @@ export function MessageContent({
         )
       },
       a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+        const assistantQuote = isUser ? parseAssistantQuoteHref(href) : null
+        if (assistantQuote) return <AssistantQuoteLink quote={assistantQuote} />
+
         if (href?.startsWith("citation:")) {
           const id = href.replace("citation:", "")
           const source = sources?.[id]
@@ -338,7 +347,7 @@ export function MessageContent({
         )
       },
     }),
-    [sources, activeSpace, resolveDisplayPath, openWorkspaceFile]
+    [sources, activeSpace, isUser, resolveDisplayPath, openWorkspaceFile]
   )
 
   const normalizedContent = useMemo(
@@ -349,6 +358,8 @@ export function MessageContent({
   return (
     <div
       data-streaming={isStreaming ? "true" : undefined}
+      data-assistant-quote-source={assistantQuoteSourceId}
+      data-assistant-quote-section={assistantQuoteSection}
       className={cn(
         "chat-markdown",
         compact && "chat-markdown-sm",

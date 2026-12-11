@@ -1,8 +1,8 @@
 "use client"
 
-import { useState, useEffect, useRef, type ChangeEvent, type KeyboardEvent } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
+import { ComposerPromptEditor } from "@/components/input-box/composer-prompt-editor"
 
 interface EditMessageInputProps {
   initialContent: string
@@ -22,22 +22,13 @@ export function EditMessageInput({
 }: EditMessageInputProps) {
   const [editText, setEditText] = useState(initialContent)
 
-  // Ensure textarea focuses when the component mounts (edit mode starts)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => {
-    textareaRef.current?.focus()
-    textareaRef.current?.select()
-    // Initial resize on mount
-    handleInput();
-  }, [])
-
   const handleSave = () => {
     const trimmed = editText.trim()
     if (!trimmed || trimmed === initialContent) return
     onSave(messageId, trimmed)
   }
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       handleSave()
@@ -49,28 +40,15 @@ export function EditMessageInput({
     }
   }
 
-  // Auto-resize the textarea height to fit content
-  const handleInput = () => {
-    const textarea = textareaRef.current
-    if (!textarea) return
-    textarea.style.height = 'auto'
-    textarea.style.height = `${textarea.scrollHeight}px`
-  }
-
-  const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
-    setEditText(e.target.value)
-  }
-
   return (
     <div className="space-y-2 w-full">
-      <Textarea
-        ref={textareaRef}
+      <ComposerPromptEditor
         value={editText}
-        onChange={handleChange}
-        onInput={handleInput}
+        onChange={setEditText}
         onKeyDown={handleKeyDown}
-        className="w-full resize-none overflow-y-auto bg-muted border-0 focus-visible:ring-0 focus-visible:ring-offset-0 p-2 rounded-xl max-h-40"
-        rows={2}
+        autoFocus="all"
+        ariaLabel="Edit message"
+        className="min-h-16 max-h-40 rounded-xl bg-muted p-2 text-sm"
       />
       <div className="flex justify-end space-x-2">
         <Button
@@ -91,4 +69,4 @@ export function EditMessageInput({
       </div>
     </div>
   )
-} 
+}

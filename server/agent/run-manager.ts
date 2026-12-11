@@ -35,6 +35,7 @@ import {
 } from "@/server/agent/backend"
 import { RunEventBus, type BufferedRunEvent, type LiveRun } from "@/server/agent/run-event-bus"
 import { cancelRun as cancelRuntimeRun, steerRun, unregisterRun } from "@/server/agent/runtime-store"
+import { expandAssistantQuotes } from "@/lib/assistant-quote"
 import { KeyedMutex } from "@/server/lib/async-lock"
 import type {
   AgentMessage,
@@ -325,12 +326,13 @@ class RunManager {
               .catch((err) => { console.warn("[In-Flo RunManager] Pre-turn checkpoint skipped:", err); return null })
           : Promise.resolve(null)
 
-      let promptText = params.userContent
+      const userPrompt = expandAssistantQuotes(params.userContent)
+      let promptText = userPrompt
       let inlineContextLength = 0
       if (!ephemeral && this.handoffHooks) {
         preparedHandoff = await this.handoffHooks.prepareForTurn({
           threadId, runId: liveRun.runId, runOrdinal, targetAgentId: agentId, targetBackend: liveRun.backend,
-          targetModelId: params.modelId, userContent: params.userContent, attachedFiles: params.attachedFiles, workspacePath: params.workspacePath,
+          targetModelId: params.modelId, userContent: userPrompt, attachedFiles: params.attachedFiles, workspacePath: params.workspacePath,
         })
         promptText = preparedHandoff.promptText
         inlineContextLength = preparedHandoff.inlineContextLength
@@ -346,7 +348,7 @@ class RunManager {
           ? (newNativeSessionId: string) =>
               this.handoffHooks!.buildResumeFallback({
                 threadId, runId: liveRun.runId, runOrdinal, targetAgentId: agentId,
-                targetModelId: params.modelId, newNativeSessionId, userContent: params.userContent, attachedFiles: params.attachedFiles,
+                targetModelId: params.modelId, newNativeSessionId, userContent: userPrompt, attachedFiles: params.attachedFiles,
               })
           : undefined,
         userMessageId, assistantMessageId,

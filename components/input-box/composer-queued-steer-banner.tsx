@@ -3,6 +3,7 @@
 import * as React from "react"
 import { CornerDownRight, Pencil, X } from "lucide-react"
 import { ComposerBanner } from "./composer-surface"
+import { assistantQuotesForPreview } from "@/lib/assistant-quote"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import type { QueuedSteerMessage } from "@/types/agent"
 
@@ -13,7 +14,7 @@ interface ComposerQueuedSteerBannerProps {
 }
 
 function formatSteerPreview(content: string): string {
-  const compact = content.trim().replace(/\s+/g, " ")
+  const compact = assistantQuotesForPreview(content).trim().replace(/\s+/g, " ")
   if (compact.length <= 120) return compact
   return `${compact.slice(0, 120).trimEnd()}…`
 }
@@ -108,7 +109,7 @@ export function ComposerQueuedSteerBanner({
                 >
                   <span
                     className="min-w-0 flex-1 truncate text-foreground/85"
-                    title={item.content}
+                    title={assistantQuotesForPreview(item.content)}
                   >
                     {formatSteerPreview(item.content)}
                   </span>
