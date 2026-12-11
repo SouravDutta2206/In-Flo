@@ -1,104 +1,51 @@
-import {
-  getExternalAgent,
-  listExternalAgents,
-  updateExternalAgent,
-} from "@/server/db"
-import { normalizeConfigOptions } from "@/server/agent/acp/acp-backend"
+import { getExternalAgent, listExternalAgents, updateExternalAgent } from "@/server/db"
 import { verifyAcpSession } from "@/server/agent/acp/acp-connection"
+import { normalizeConfigOptions, parseAcpCapabilities } from "@/server/agent/acp/config-options"
 import { buildDriverLaunchSpec } from "@/server/agent/acp/process-manager"
 import { execCrossPlatform } from "@/server/agent/acp/process-utils"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
-import {
-  buildAgentProcessEnv,
-  refreshSystemPathCache,
-  resolveExecutablePath,
-} from "@/server/agent/auth/env-hygiene"
-import type {
-  AcpConfigOption,
-  AgentCapabilities,
-  ExternalAgentConfig,
-} from "@/types/agent"
+import { buildAgentProcessEnv, refreshSystemPathCache, resolveExecutablePath } from "@/server/agent/auth/env-hygiene"
+import type { ExternalAgentConfig } from "@/types/agent"
 
-async function detectBinaryVersion(
-  command: string,
-  env: NodeJS.ProcessEnv,
-  versionArgs = ["--version"]
+async function detectFirstBinary(
+  candidates: string[],
+  env: NodeJS.ProcessEnv
 ): Promise<{ detected: boolean; version: string | null }> {
-  const resolved = resolveExecutablePath(command, env)
-  if (!resolved) return { detected: false, version: null }
-
-  try {
-    const { stdout, stderr } = await execCrossPlatform(resolved, versionArgs, {
-      env,
-      timeoutMs: 3_000,
-    })
-    const firstLine = (stdout || stderr || "")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find(Boolean)
-    return {
-      detected: true,
-      version: firstLine ? firstLine.slice(0, 80) : null,
+  for (const cmd of candidates) {
+    const resolved = resolveExecutablePath(cmd, env)
+    if (!resolved) continue
+    try {
+      const { stdout, stderr } = await execCrossPlatform(resolved, ["--version"], { env, timeoutMs: 3_000 })
+      const firstLine = (stdout || stderr || "").split(/\r?\n/).map((l) => l.trim()).find(Boolean)
+      return { detected: true, version: firstLine ? firstLine.slice(0, 80) : null }
+    } catch {
+      return { detected: true, version: null }
     }
-  } catch {
-    return { detected: true, version: null }
   }
+  return { detected: false, version: null }
 }
 
-/**
- * Fast, side-effect-free passive probe: checks binary presence/version and driver passive auth status.
- * NEVER spawns an ACP session or triggers login popups.
- */
+function getPassiveBinaryCandidates(agent: ExternalAgentConfig): string[] {
+  if (agent.command !== "npx") return [agent.command]
+  if (agent.authDriver === "claude") return ["claude", "claude-agent-acp"]
+  if (agent.authDriver === "codex_cli" || agent.authDriver === "codex_chatgpt") return ["codex", "codex-acp"]
+  const pkgArg = agent.args.find((a) => !a.startsWith("-"))
+  const pkgBin = pkgArg ? pkgArg.replace(/^@[^/]+\//, "").replace(/@[^@]+$/, "") : null
+  return pkgBin ? [pkgBin] : []
+}
+
 export async function probeExternalAgentPassive(
   agentId: string,
   opts?: { skipPathRefresh?: boolean }
 ): Promise<ExternalAgentConfig | null> {
   const agent = getExternalAgent(agentId)
   if (!agent) return null
-
-  if (!opts?.skipPathRefresh) {
-    await refreshSystemPathCache()
-  }
+  if (!opts?.skipPathRefresh) await refreshSystemPathCache()
 
   const env = buildAgentProcessEnv(agent)
-  let detected = false
-  let version: string | null = null
-
-  if (agent.command === "npx") {
-    // `npx` alone only means Node.js is installed — check for the actual agent CLI or ACP binary.
-    if (agent.authDriver === "claude") {
-      const claudeRes = await detectBinaryVersion("claude", env)
-      const acpRes = claudeRes.detected ? null : await detectBinaryVersion("claude-agent-acp", env)
-      const hit = claudeRes.detected ? claudeRes : acpRes
-      detected = Boolean(hit?.detected)
-      version = hit?.version ?? null
-    } else if (agent.authDriver === "codex_cli" || agent.authDriver === "codex_chatgpt") {
-      const codexRes = await detectBinaryVersion("codex", env)
-      const acpRes = codexRes.detected ? null : await detectBinaryVersion("codex-acp", env)
-      const hit = codexRes.detected ? codexRes : acpRes
-      detected = Boolean(hit?.detected)
-      version = hit?.version ?? null
-    } else {
-      const pkgArg = agent.args.find((a) => !a.startsWith("-"))
-      const pkgBin = pkgArg ? pkgArg.replace(/^@[^/]+\//, "").replace(/@[^@]+$/, "") : null
-      if (pkgBin) {
-        const res = await detectBinaryVersion(pkgBin, env)
-        detected = res.detected
-        version = res.version
-      }
-    }
-  } else {
-    const res = await detectBinaryVersion(agent.command, env)
-    detected = res.detected
-    version = res.version
-  }
-
+  const { detected, version } = await detectFirstBinary(getPassiveBinaryCandidates(agent), env)
   let authStatus = agent.authStatus ?? null
-  try {
-    authStatus = await getAgentAuthService().probePassiveStatus(agentId)
-  } catch {
-    // keep previous status
-  }
+  try { authStatus = await getAgentAuthService().probePassiveStatus(agentId) } catch { /* keep previous */ }
 
   return updateExternalAgent(agentId, {
     binaryDetected: detected,
@@ -110,30 +57,19 @@ export async function probeExternalAgentPassive(
 
 export async function probeAllExternalAgentsPassive(): Promise<ExternalAgentConfig[]> {
   await refreshSystemPathCache({ force: true })
-  const all = listExternalAgents()
   const updated = await Promise.all(
-    all.map((a) => probeExternalAgentPassive(a.id, { skipPathRefresh: true }).catch(() => a))
+    listExternalAgents().map((a) => probeExternalAgentPassive(a.id, { skipPathRefresh: true }).catch(() => a))
   )
   return updated.filter((x): x is ExternalAgentConfig => x !== null)
 }
 
-/**
- * Explicit active probe ("Test & Fetch Models"): spawns the ACP process in a temporary workspace,
- * sends `initialize` + `session/new` (deleting the session afterward if advertised), caches
- * advertised capabilities and configOptions (models/modes/effort), and tears down cleanly.
- */
-export async function probeExternalAgentActive(agentId: string): Promise<{
-  agent: ExternalAgentConfig
-  ok: boolean
-  error?: string
-}> {
+export async function probeExternalAgentActive(
+  agentId: string,
+  opts?: { skipPassive?: boolean }
+): Promise<{ agent: ExternalAgentConfig; ok: boolean; error?: string }> {
   const agent = getExternalAgent(agentId)
-  if (!agent) {
-    throw new Error(`External agent "${agentId}" not found`)
-  }
-
-  // First refresh passive binary/auth info
-  await probeExternalAgentPassive(agentId)
+  if (!agent) throw new Error(`External agent "${agentId}" not found`)
+  if (!opts?.skipPassive) await probeExternalAgentPassive(agentId)
   const freshAgent = getExternalAgent(agentId) || agent
 
   const launchSpec = buildDriverLaunchSpec(freshAgent)
@@ -153,47 +89,25 @@ export async function probeExternalAgentActive(agentId: string): Promise<{
       initTimeoutMs: launchSpec.initTimeoutMs,
       sessionTimeoutMs: 45_000,
       clientName: "In-Flo-Active-Probe",
-      clientCapabilities: {
-        fs: { readTextFile: true, writeTextFile: true },
-        terminal: true,
-      },
+      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
     })
 
-    const capsRaw = (initRes.agentCapabilities || {}) as Record<string, unknown>
-    const sessionCaps = (capsRaw.sessionCapabilities || {}) as Record<string, unknown>
-    const configOptions: AcpConfigOption[] = normalizeConfigOptions(sessionRes)
+    const configOptions = normalizeConfigOptions(sessionRes)
     const modeOpt = configOptions.find((o) => o.category === "mode" || o.id === "mode")
     const modelOpt = configOptions.find((o) => o.category === "model" || o.id === "model")
-
-    const capabilities: AgentCapabilities = {
-      supportsPersistentSession: true,
-      supportsNativeResume: Boolean(sessionCaps.resume),
-      supportsSessionLoad: Boolean(capsRaw.loadSession),
-      supportsMidTurnSteer: true,
-      supportsModelSwitchInSession: true,
-      supportsModeSwitchInSession: true,
-      supportsNativeHistoryInjection: false,
-      supportsNativeRollback: false,
-      supportedPermissionModes: modeOpt ? modeOpt.options.map((o) => o.value) : [],
-    }
-
-    const defaultModel = freshAgent.defaultModel || modelOpt?.currentValue || null
     const updated = updateExternalAgent(agentId, {
       binaryDetected: true,
-      capabilities,
-      advertisedConfigOptions:
-        configOptions.length > 0 ? configOptions : freshAgent.advertisedConfigOptions,
-      defaultModel,
+      capabilities: parseAcpCapabilities(initRes, modeOpt ? modeOpt.options.map((o) => o.value) : []),
+      advertisedConfigOptions: configOptions.length > 0 ? configOptions : freshAgent.advertisedConfigOptions,
+      defaultModel: freshAgent.defaultModel || modelOpt?.currentValue || null,
       lastProbedAt: new Date().toISOString(),
     })!
-
     return { agent: updated, ok: true }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
     return {
       agent: getExternalAgent(agentId) || freshAgent,
       ok: false,
-      error: msg,
+      error: err instanceof Error ? err.message : String(err),
     }
   }
 }

@@ -92,19 +92,6 @@ export interface AgentLoopTurnUpdate {
   thinkingLevel?: ThinkingLevel
 }
 
-export interface PrepareRequestContext {
-  context: AgentContext
-  model: Model<any>
-  thinkingLevel: ThinkingLevel
-}
-
-export type AgentRequestUpdate = Omit<AgentLoopTurnUpdate, "messages">
-
-export type PrepareRequest = (
-  request: PrepareRequestContext,
-  signal?: AbortSignal
-) => AgentRequestUpdate | void | Promise<AgentRequestUpdate | undefined> | Promise<void>
-
 export interface PrepareNextTurnContext extends AgentTurnContext {}
 
 export interface AgentLoopConfig extends SimpleStreamOptions {
@@ -116,12 +103,10 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
   ) => Promise<AgentMessage[]>
   getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined
   finishTurn?: FinishTurn
-  prepareRequest?: PrepareRequest
   prepareNextTurn?: (
     context: PrepareNextTurnContext
   ) => AgentLoopTurnUpdate | undefined | Promise<AgentLoopTurnUpdate | undefined>
   getSteeringMessages?: () => Promise<AgentMessage[]>
-  getFollowUpMessages?: () => Promise<AgentMessage[]>
   toolExecution?: ToolExecutionMode
   beforeToolCall?: (
     context: BeforeToolCallContext,
@@ -251,26 +236,18 @@ export interface AgentOptions {
   streamFn: StreamFn
   getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined
   onPayload?: SimpleStreamOptions["onPayload"]
-  onResponse?: SimpleStreamOptions["onResponse"]
-  onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"]
   beforeToolCall?: AgentLoopConfig["beforeToolCall"]
   afterToolCall?: AgentLoopConfig["afterToolCall"]
   finishTurn?: FinishTurn
-  prepareRequest?: PrepareRequest
-  prepareNextTurn?: (
-    signal?: AbortSignal
-  ) => AgentLoopTurnUpdate | undefined | Promise<AgentLoopTurnUpdate | undefined>
   prepareNextTurnWithContext?: (
     context: PrepareNextTurnContext,
     signal?: AbortSignal
   ) => AgentLoopTurnUpdate | undefined | Promise<AgentLoopTurnUpdate | undefined>
   steeringMode?: QueueMode
-  followUpMode?: QueueMode
   sessionId?: string
   cacheRetention?: CacheRetention
   thinkingBudgets?: ThinkingBudgets
   transport?: Transport
-  maxRetryDelayMs?: number
   toolExecution?: ToolExecutionMode
   identity?: ClientIdentity
 }

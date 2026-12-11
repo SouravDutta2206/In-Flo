@@ -100,34 +100,12 @@ export interface TurnExecutionResult {
   fallbackHandoffId?: string | null
 }
 
-export interface HistoricalContextPayload {
-  coverageHeader: string
-  messages: Array<{
-    role: "user" | "assistant"
-    kind: string
-    messageId: string
-    runOrdinal: number
-    text: string
-  }>
-}
-
 export interface AgentBackend {
   readonly id: string
   readonly kind: AgentKind
   getCapabilities(): Promise<AgentCapabilities>
   startTurn(input: TurnStartInput): Promise<TurnExecutionResult>
-  steerTurn?(
-    runId: string,
-    input: { steerId?: string; content: string; files?: UploadedFileContext[] }
-  ): Promise<{ steerId: string; createdAt: string }>
-  removeSteer?(runId: string, steerId: string): boolean
   cancelTurn(runId: string): Promise<void>
-  /** Optional: native structured history injection (e.g., future Codex thread/inject_items). */
-  injectHistory?(
-    threadId: string,
-    nativeSessionId: string,
-    payload: HistoricalContextPayload
-  ): Promise<boolean>
   /** Optional: native conversation rollback (returns false if unsupported). */
   rollbackSession?(threadId: string, targetRunOrdinal: number): Promise<boolean>
   /** Close any live child process held for a thread (e.g., on delete, rollback, or shutdown). */

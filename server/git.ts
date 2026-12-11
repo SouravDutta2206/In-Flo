@@ -1,12 +1,16 @@
 import { execFile } from "node:child_process"
-import fs from "node:fs"
+import fsp from "node:fs/promises"
+import path from "node:path"
 import { promisify } from "node:util"
+import { mapConcurrent } from "@/server/lib/async-lock"
 import { resolveWorkspacePath } from "@/server/tools/workspace-guard"
 import type { ProjectGitInfo } from "@/types/agent"
 
-const execFileAsync = promisify(execFile)
+export type { ProjectGitInfo }
 
+const execFileAsync = promisify(execFile)
 const MAX_UNTRACKED_STAT_BYTES = 256 * 1024
+const UNTRACKED_LINE_CONCURRENCY = 8
 
 export interface WorkspaceGitSummary {
   isGitRepo: boolean
@@ -25,238 +29,216 @@ export interface WorkspaceGitSummary {
   removed: number
 }
 
+export interface WorkspaceBranchInfo { current: string | null; local: string[]; remote: string[] }
+
+interface FileChange {
+  path: string
+  status: "modified" | "added" | "deleted" | "renamed" | "untracked"
+  added: number
+  removed: number
+  binary: boolean
+}
+
 export async function runGitCommand(
   cwd: string,
   args: string[],
-  timeout = 10_000
+  timeoutOrOpts: number | { timeout?: number; env?: NodeJS.ProcessEnv; maxBuffer?: number } = 10_000
 ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  const opts = typeof timeoutOrOpts === "number" ? { timeout: timeoutOrOpts } : timeoutOrOpts
   try {
     const { stdout, stderr } = await execFileAsync("git", args, {
-      cwd,
-      timeout,
-      windowsHide: true,
-      maxBuffer: 4 * 1024 * 1024,
+      cwd, timeout: opts.timeout ?? 10_000, env: opts.env, windowsHide: true, maxBuffer: opts.maxBuffer ?? 4 * 1024 * 1024,
     })
     return { ok: true, stdout, stderr }
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; message?: string }
-    return {
-      ok: false,
-      stdout: e.stdout || "",
-      stderr: e.stderr || e.message || "Git command failed",
-    }
+    return { ok: false, stdout: e.stdout || "", stderr: e.stderr || e.message || "Git command failed" }
   }
 }
 
-function unquoteGitPath(raw: string): string {
-  let p = raw.trim()
-  if (p.includes(" -> ")) {
-    p = p.split(" -> ").pop()!.trim()
-  }
-  if (p.startsWith('"') && p.endsWith('"')) {
-    p = p.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\")
-  }
-  return p
-}
-
-export function quickCountFileLines(absPath: string): { lines: number; binary: boolean } {
+async function quickCountFileLines(absPath: string): Promise<{ lines: number; binary: boolean }> {
   try {
-    const stat = fs.statSync(absPath)
+    const stat = await fsp.stat(absPath)
     if (!stat.isFile() || stat.size === 0) return { lines: 0, binary: false }
     if (stat.size > MAX_UNTRACKED_STAT_BYTES) {
-      const fd = fs.openSync(absPath, "r")
+      const fh = await fsp.open(absPath, "r")
       try {
         const sample = Buffer.alloc(4096)
-        const bytesRead = fs.readSync(fd, sample, 0, 4096, 0)
-        if (sample.subarray(0, bytesRead).includes(0)) {
-          return { lines: 0, binary: true }
-        }
-        return { lines: Math.max(1, Math.round(stat.size / 42)), binary: false }
-      } finally {
-        fs.closeSync(fd)
-      }
+        const { bytesRead } = await fh.read(sample, 0, 4096, 0)
+        return sample.subarray(0, bytesRead).includes(0)
+          ? { lines: 0, binary: true }
+          : { lines: Math.max(1, Math.round(stat.size / 42)), binary: false }
+      } finally { await fh.close() }
     }
-    const buf = fs.readFileSync(absPath)
-    if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) {
-      return { lines: 0, binary: true }
-    }
+    const buf = await fsp.readFile(absPath)
+    if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) return { lines: 0, binary: true }
     let lines = 0
-    for (let i = 0; i < buf.length; i++) {
-      if (buf[i] === 10) lines++
-    }
-    if (buf[buf.length - 1] !== 10) lines++
-    return { lines, binary: false }
-  } catch {
-    return { lines: 0, binary: false }
-  }
+    for (let pos = 0; (pos = buf.indexOf(10, pos)) !== -1; pos++) lines++
+    return { lines: lines + (buf.length > 0 && buf[buf.length - 1] !== 10 ? 1 : 0), binary: false }
+  } catch { return { lines: 0, binary: false } }
 }
 
-/**
- * Single source of truth for Git status + accurate tracked & untracked line totals.
- * Shared across /api/workspace/git, /api/projects, Header Diff button, and ThreadDetailsPanel.
- */
-export async function getWorkspaceGitSummary(rootPath: string): Promise<WorkspaceGitSummary> {
-  const empty: WorkspaceGitSummary = {
-    isGitRepo: false,
-    branch: null,
-    upstream: null,
-    hasRemote: false,
-    dirty: false,
-    ahead: 0,
-    behind: 0,
-    stagedCount: 0,
-    unstagedCount: 0,
-    untrackedCount: 0,
-    stashCount: 0,
-    changedFiles: 0,
-    added: 0,
-    removed: 0,
+type LineStats = Pick<FileChange, "added" | "removed" | "binary">
+const emptyLineStats: LineStats = { added: 0, removed: 0, binary: false }
+
+function parseGitNumstat(stdout: string): Map<string, LineStats> {
+  const stats = new Map<string, LineStats>()
+  const records = stdout.split("\0")
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]
+    const firstTab = record.indexOf("\t")
+    const secondTab = record.indexOf("\t", firstTab + 1)
+    if (firstTab < 0 || secondTab < 0) continue
+    // In -z mode a rename has an empty path field, followed by old and new paths.
+    const filePath = record.slice(secondTab + 1) || records[i += 2]
+    const added = record.slice(0, firstTab)
+    const removed = record.slice(firstTab + 1, secondTab)
+    if (filePath) {
+      stats.set(filePath, {
+        added: Number.parseInt(added, 10) || 0,
+        removed: Number.parseInt(removed, 10) || 0,
+        binary: added === "-" && removed === "-",
+      })
+    }
   }
+  return stats
+}
 
-  if (!rootPath || !fs.existsSync(rootPath)) {
-    return empty
+function nthFieldTail(line: string, spaces: number): string {
+  let pos = 0
+  for (let i = 0; i < spaces; i++) {
+    const next = line.indexOf(" ", pos)
+    if (next === -1) return ""
+    pos = next + 1
   }
+  return line.slice(pos)
+}
 
-  const branchRes = await runGitCommand(rootPath, ["rev-parse", "--abbrev-ref", "HEAD"], 3000)
-  if (!branchRes.ok || !branchRes.stdout.trim()) {
-    return empty
+function parseGitStatusV2(stdout: string) {
+  let branch: string | null = null, upstream: string | null = null
+  let isInitial = false, ahead = 0, behind = 0, stashCount = 0
+  let stagedCount = 0, unstagedCount = 0, untrackedCount = 0
+  const changes = new Map<string, FileChange["status"]>()
+  const records = stdout.split("\0")
+  for (let i = 0; i < records.length; i++) {
+    const line = records[i]
+    if (!line) continue
+    if (line.startsWith("# ")) {
+      if (line.startsWith("# branch.oid ")) isInitial = line.slice(13).trim() === "(initial)"
+      else if (line.startsWith("# branch.head ")) { const h = line.slice(14).trim(); branch = h === "(detached)" ? "HEAD" : h || null }
+      else if (line.startsWith("# branch.upstream ")) upstream = line.slice(18).trim() || null
+      else if (line.startsWith("# branch.ab ")) {
+        const [a, b] = line.slice(12).trim().split(/\s+/)
+        ahead = Math.abs(Number.parseInt(a || "0", 10)) || 0
+        behind = Math.abs(Number.parseInt(b || "0", 10)) || 0
+      } else if (line.startsWith("# stash ")) stashCount = Number.parseInt(line.slice(8).trim(), 10) || 0
+    } else if (line.startsWith("? ")) {
+      const filePath = line.slice(2)
+      if (changes.has(filePath)) continue
+      changes.set(filePath, "untracked")
+      untrackedCount++
+    } else if ((line.startsWith("1 ") || line.startsWith("2 ") || line.startsWith("u ")) && line.length >= 4) {
+      const [tag, , x, y] = line
+      const filePath = nthFieldTail(line, tag === "1" ? 8 : tag === "2" ? 9 : 10)
+      if (tag === "2") i++ // Skip the original path of a rename or copy.
+      if (!filePath || changes.has(filePath)) continue
+      const xy = x + y
+      const status = xy.includes("A") ? "added" : xy.includes("D") ? "deleted" : xy.includes("R") ? "renamed" : "modified"
+      changes.set(filePath, status)
+      if (x !== ".") stagedCount++
+      if (y !== ".") unstagedCount++
+    }
   }
+  return { branch, isInitial, upstream, ahead, behind, stashCount, stagedCount, unstagedCount, untrackedCount, changes }
+}
 
-  const branch = branchRes.stdout.trim()
+export async function getWorkspaceChanges(
+  rootPath: string,
+  { includeRemotes = false, ignoreWhitespace = true, timeout = 5000 }: {
+    includeRemotes?: boolean
+    ignoreWhitespace?: boolean
+    timeout?: number
+  } = {}
+) {
+  if (!rootPath || !(await fsp.stat(rootPath).then((s) => s.isDirectory(), () => false))) return null
+  const args = ["status", "--porcelain=v2", "-z", "--branch", "-uall"]
+  if (includeRemotes) args.push("--show-stash")
+  const gitOptions = { timeout, maxBuffer: 8 * 1024 * 1024 }
+  const statusRes = await runGitCommand(rootPath, args, gitOptions)
+  if (!statusRes.ok) return null
 
-  const [statusRes, numstatRes, upstreamRes, revListRes, remotesRes, stashRes] = await Promise.all([
-    runGitCommand(rootPath, ["status", "--porcelain=v1", "-uall"], 5000),
-    runGitCommand(rootPath, ["diff", "--numstat", "-w", "HEAD"], 5000),
-    runGitCommand(rootPath, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], 2500),
-    runGitCommand(rootPath, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"], 2500),
-    runGitCommand(rootPath, ["remote"], 2500),
-    runGitCommand(rootPath, ["stash", "list"], 2500),
-  ])
-
-  let stagedCount = 0
-  let unstagedCount = 0
-  let untrackedCount = 0
-  let untrackedAdded = 0
-  const files = new Set<string>()
-
-  if (statusRes.ok && statusRes.stdout) {
-    for (const line of statusRes.stdout.split(/\r?\n/)) {
-      if (!line || line.length < 4) continue
-      const x = line[0]
-      const y = line[1]
-      const fp = unquoteGitPath(line.slice(3))
-      if (!fp) continue
-      files.add(fp)
-      if (x === "?" && y === "?") {
-        untrackedCount++
-        try {
-          const abs = resolveWorkspacePath(rootPath, fp)
-          const counted = quickCountFileLines(abs)
-          if (!counted.binary) untrackedAdded += counted.lines
-        } catch {
-          // ignore
-        }
-      } else {
-        if (x !== " " && x !== "?") stagedCount++
-        if (y !== " " && y !== "?") unstagedCount++
+  const parsed = parseGitStatusV2(statusRes.stdout)
+  const files: FileChange[] = Array.from(parsed.changes, ([path, status]) => ({ path, status, ...emptyLineStats }))
+  const untracked = files.filter((file) => file.status === "untracked")
+  const numstatArgs = ["diff", "--numstat", "-z", ...(ignoreWhitespace ? ["-w"] : []), parsed.isInitial ? "--cached" : "HEAD"]
+  const [numstatRes, remotesRes] = await Promise.all([
+    files.length > untracked.length ? runGitCommand(rootPath, numstatArgs, gitOptions) : null,
+    includeRemotes ? runGitCommand(rootPath, ["remote"], 2500) : null,
+    mapConcurrent(untracked, UNTRACKED_LINE_CONCURRENCY, async (file) => {
+      try {
+        const { lines, binary } = await quickCountFileLines(resolveWorkspacePath(rootPath, file.path))
+        file.added = lines
+        file.binary = binary
+      } catch {
+        // Untracked entries can disappear or point outside the workspace.
       }
-    }
-  }
-
-  let added = untrackedAdded
+    }),
+  ])
+  const stats = parseGitNumstat(numstatRes?.ok ? numstatRes.stdout : "")
+  let added = 0
   let removed = 0
-  if (numstatRes.ok && numstatRes.stdout) {
-    for (const line of numstatRes.stdout.split(/\r?\n/)) {
-      if (!line) continue
-      const [a, r] = line.split("\t")
-      const aNum = Number.parseInt(a, 10)
-      const rNum = Number.parseInt(r, 10)
-      if (Number.isFinite(aNum)) added += aNum
-      if (Number.isFinite(rNum)) removed += rNum
-    }
+  for (const file of files) {
+    if (file.status !== "untracked") Object.assign(file, stats.get(file.path))
+    added += file.added
+    removed += file.removed
   }
-
-  let behind = 0
-  let ahead = 0
-  if (revListRes.ok && revListRes.stdout.trim()) {
-    const parts = revListRes.stdout.trim().split(/\s+/)
-    behind = Number.parseInt(parts[0] || "0", 10) || 0
-    ahead = Number.parseInt(parts[1] || "0", 10) || 0
-  }
-
-  const upstream = upstreamRes.ok && upstreamRes.stdout.trim() ? upstreamRes.stdout.trim() : null
-  const hasRemote = Boolean(remotesRes.ok && remotesRes.stdout.trim().length > 0)
-  const stashCount =
-    stashRes.ok && stashRes.stdout.trim()
-      ? stashRes.stdout.trim().split(/\r?\n/).filter(Boolean).length
-      : 0
-
-  return {
-    isGitRepo: true,
-    branch,
-    upstream,
-    hasRemote,
-    dirty: files.size > 0,
-    ahead,
-    behind,
-    stagedCount,
-    unstagedCount,
-    untrackedCount,
-    stashCount,
-    changedFiles: files.size,
-    added,
-    removed,
-  }
+  return { parsed, files, added, removed, hasRemote: Boolean(remotesRes?.ok && remotesRes.stdout.trim()) }
 }
 
-export async function listWorkspaceBranches(rootPath: string): Promise<{
-  current: string | null
-  local: string[]
-  remote: string[]
-}> {
-  const [localRes, remoteRes] = await Promise.all([
-    runGitCommand(
-      rootPath,
-      ["for-each-ref", "--sort=-committerdate", "--format=%(HEAD)\t%(refname:short)", "refs/heads"],
-      4000
-    ),
-    runGitCommand(
-      rootPath,
-      ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"],
-      4000
-    ),
-  ])
+const inFlightSummaries = new Map<string, Promise<WorkspaceGitSummary>>()
+const emptySummary = (): WorkspaceGitSummary => ({
+  isGitRepo: false, branch: null, upstream: null, hasRemote: false, dirty: false,
+  ahead: 0, behind: 0, stagedCount: 0, unstagedCount: 0, untrackedCount: 0,
+  stashCount: 0, changedFiles: 0, added: 0, removed: 0,
+})
 
-  let current: string | null = null
-  const local: string[] = []
-  if (localRes.ok && localRes.stdout) {
-    for (const line of localRes.stdout.split(/\r?\n/)) {
-      if (!line) continue
-      const [head, name] = line.split("\t")
-      if (!name) continue
-      if (head === "*") current = name
-      local.push(name)
-    }
-  }
-
-  const remote: string[] = []
-  if (remoteRes.ok && remoteRes.stdout) {
-    for (const line of remoteRes.stdout.split(/\r?\n/)) {
-      const name = line.trim()
-      if (!name || name.endsWith("/HEAD")) continue
-      remote.push(name)
-    }
-  }
-
-  return { current, local, remote }
+export async function getWorkspaceGitSummary(rootPath: string): Promise<WorkspaceGitSummary> {
+  if (!rootPath) return emptySummary()
+  const norm = path.resolve(rootPath), key = process.platform === "win32" ? norm.toLowerCase() : norm
+  const existing = inFlightSummaries.get(key)
+  if (existing) return existing
+  const promise = getWorkspaceChanges(rootPath, { includeRemotes: true })
+    .then((res): WorkspaceGitSummary => !res ? emptySummary() : {
+      isGitRepo: true, branch: res.parsed.branch, upstream: res.parsed.upstream, hasRemote: res.hasRemote,
+      dirty: res.files.length > 0, ahead: res.parsed.ahead, behind: res.parsed.behind, stagedCount: res.parsed.stagedCount,
+      unstagedCount: res.parsed.unstagedCount, untrackedCount: res.parsed.untrackedCount,
+      stashCount: res.parsed.stashCount, changedFiles: res.files.length, added: res.added, removed: res.removed,
+    })
+    .finally(() => { inFlightSummaries.delete(key) })
+  inFlightSummaries.set(key, promise)
+  return promise
 }
 
 export async function getProjectGitInfo(rootPath: string): Promise<ProjectGitInfo> {
-  const summary = await getWorkspaceGitSummary(rootPath)
-  return {
-    branch: summary.branch,
-    dirty: summary.dirty,
-    added: summary.added,
-    removed: summary.removed,
+  const res = await getWorkspaceChanges(rootPath, { timeout: 4000 })
+  return res
+    ? { branch: res.parsed.branch, dirty: res.files.length > 0, added: res.added, removed: res.removed }
+    : { branch: null, dirty: false, added: 0, removed: 0 }
+}
+
+export async function listWorkspaceBranches(rootPath: string): Promise<WorkspaceBranchInfo> {
+  const [localRes, remoteRes] = await Promise.all([
+    runGitCommand(rootPath, ["for-each-ref", "--sort=-committerdate", "--format=%(HEAD)\t%(refname:short)", "refs/heads"], 4000),
+    runGitCommand(rootPath, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"], 4000),
+  ])
+  let current: string | null = null
+  const local: string[] = []
+  for (const line of (localRes.ok ? localRes.stdout : "").split(/\r?\n/)) {
+    const [head, name] = line.split("\t")
+    if (!name) continue
+    if (head === "*") current = name
+    local.push(name)
   }
+  const remote = (remoteRes.ok ? remoteRes.stdout : "").split(/\r?\n/).map((l) => l.trim()).filter((n) => n && !n.endsWith("/HEAD"))
+  return { current, local, remote }
 }

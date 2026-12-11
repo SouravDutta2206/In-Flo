@@ -1,35 +1,22 @@
 import { NextRequest, NextResponse } from "next/server"
-import { indexChatAttachment, isSupportedDocumentFilename } from "@/server/rag/documents"
+import { jsonError, parseDocumentUpload } from "@/server/http/route-helpers"
+import { indexChatAttachment } from "@/server/rag/documents"
 
 export const runtime = "nodejs"
 
 export async function POST(req: NextRequest) {
   try {
-    const formData = await req.formData()
-    const file = formData.get("file")
-    const threadId = formData.get("threadId")
+    const upload = await parseDocumentUpload(req)
+    if (!upload.ok) return upload.response
 
-    if (!(file instanceof File)) {
-      return NextResponse.json({ error: "File is required" }, { status: 400 })
-    }
-    if (!isSupportedDocumentFilename(file.name)) {
-      return NextResponse.json(
-        { error: "Unsupported file type. Supported: PDF, Markdown, TXT, JSON, CSV, and code files." },
-        { status: 400 }
-      )
-    }
-
-    const buffer = Buffer.from(await file.arrayBuffer())
+    const threadId = upload.formData.get("threadId")
     const indexed = await indexChatAttachment(
-      file.name,
-      buffer,
+      upload.filename,
+      upload.buffer,
       typeof threadId === "string" && threadId ? threadId : null
     )
     return NextResponse.json(indexed)
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to process file" },
-      { status: 500 }
-    )
+    return jsonError(err, "Failed to process file", 500)
   }
 }

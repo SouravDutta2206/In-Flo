@@ -14,50 +14,26 @@ export interface HybridProviderFamily {
 
 export const HYBRID_PROVIDER_FAMILIES: readonly HybridProviderFamily[] = [
   {
-    familyId: "gemini",
-    displayName: "Google Gemini",
-    apiProvider: "gemini",
-    apiKeyEnvVar: "GEMINI_API_KEY",
-    stripEnvVarsInAccountMode: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-    agentId: "acp:antigravity",
-    authDrivers: ["antigravity"],
-    apiKeyAuthMethodId: "gemini-api-key",
-    defaultAccountAuthMethodId: "oauth-personal",
-    acpSubheading: "Antigravity — ACP",
-    apiSubheading: "Gemini API",
+    familyId: "gemini", displayName: "Google Gemini", apiProvider: "gemini", apiKeyEnvVar: "GEMINI_API_KEY",
+    stripEnvVarsInAccountMode: ["GEMINI_API_KEY", "GOOGLE_API_KEY"], agentId: "acp:antigravity",
+    authDrivers: ["antigravity"], apiKeyAuthMethodId: "gemini-api-key", defaultAccountAuthMethodId: "oauth-personal",
+    acpSubheading: "Antigravity — ACP", apiSubheading: "Gemini API",
   },
   {
-    familyId: "openai",
-    displayName: "OpenAI",
-    apiProvider: "openai",
-    apiKeyEnvVar: "OPENAI_API_KEY",
-    stripEnvVarsInAccountMode: ["OPENAI_API_KEY"],
-    agentId: "acp:codex",
-    authDrivers: ["codex_chatgpt", "codex_cli"],
-    apiKeyAuthMethodId: "apiKey",
-    defaultAccountAuthMethodId: "chatgpt",
-    acpSubheading: "Codex — ACP",
-    apiSubheading: "OpenAI API",
+    familyId: "openai", displayName: "OpenAI", apiProvider: "openai", apiKeyEnvVar: "OPENAI_API_KEY",
+    stripEnvVarsInAccountMode: ["OPENAI_API_KEY"], agentId: "acp:codex",
+    authDrivers: ["codex_chatgpt", "codex_cli"], apiKeyAuthMethodId: "apiKey", defaultAccountAuthMethodId: "chatgpt",
+    acpSubheading: "Codex — ACP", apiSubheading: "OpenAI API",
   },
   {
-    familyId: "anthropic",
-    displayName: "Anthropic",
-    apiProvider: "anthropic",
-    apiKeyEnvVar: "ANTHROPIC_API_KEY",
-    stripEnvVarsInAccountMode: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
-    agentId: "acp:claude",
-    authDrivers: ["claude"],
-    apiKeyAuthMethodId: "api_key",
-    defaultAccountAuthMethodId: "claudeai",
-    acpSubheading: "Claude Code — ACP",
-    apiSubheading: "Claude API",
+    familyId: "anthropic", displayName: "Anthropic", apiProvider: "anthropic", apiKeyEnvVar: "ANTHROPIC_API_KEY",
+    stripEnvVarsInAccountMode: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], agentId: "acp:claude",
+    authDrivers: ["claude"], apiKeyAuthMethodId: "api_key", defaultAccountAuthMethodId: "claudeai",
+    acpSubheading: "Claude Code — ACP", apiSubheading: "Claude API",
   },
 ] as const
 
-export const OPENCODE_SHARED_API_KEY_MAP: ReadonlyArray<{
-  readonly apiProvider: string
-  readonly envVar: string
-}> = [
+export const OPENCODE_SHARED_API_KEY_MAP: ReadonlyArray<{ readonly apiProvider: string; readonly envVar: string }> = [
   { apiProvider: "openai", envVar: "OPENAI_API_KEY" },
   { apiProvider: "anthropic", envVar: "ANTHROPIC_API_KEY" },
   { apiProvider: "gemini", envVar: "GEMINI_API_KEY" },
@@ -67,76 +43,39 @@ export const OPENCODE_SHARED_API_KEY_MAP: ReadonlyArray<{
 
 export const OPENCODE_SHARED_KEYS_METHOD_ID = "opencode-shared-api-keys"
 
-export function getHybridFamilyById(familyId: string): HybridProviderFamily | null {
-  const lower = familyId.trim().toLowerCase()
-  return HYBRID_PROVIDER_FAMILIES.find((f) => f.familyId === lower) ?? null
-}
+const HYBRID_FAMILY_BY_ID = new Map<string, HybridProviderFamily>(HYBRID_PROVIDER_FAMILIES.map((f) => [f.familyId, f]))
 
-export function getHybridFamilyForApiProvider(apiProvider: string): HybridProviderFamily | null {
-  const lower = apiProvider.trim().toLowerCase()
-  return HYBRID_PROVIDER_FAMILIES.find((f) => f.apiProvider === lower) ?? null
-}
+export const getHybridFamilyById = (familyId: string): HybridProviderFamily | null =>
+  HYBRID_FAMILY_BY_ID.get(familyId.trim().toLowerCase()) ?? null
 
-export function getHybridFamilyForAgent(
-  agentIdOrDriver: string,
-  authDriver?: string
-): HybridProviderFamily | null {
+export const getHybridFamilyForApiProvider = (apiProvider: string): HybridProviderFamily | null =>
+  getHybridFamilyById(apiProvider)
+
+export function getHybridFamilyForAgent(agentIdOrDriver: string, authDriver?: string): HybridProviderFamily | null {
   const lowerId = agentIdOrDriver.trim().toLowerCase()
   const lowerDriver = authDriver?.trim().toLowerCase()
-  return (
-    HYBRID_PROVIDER_FAMILIES.find(
-      (f) =>
-        f.agentId === lowerId ||
-        f.authDrivers.includes(lowerId) ||
-        (lowerDriver ? f.authDrivers.includes(lowerDriver) : false)
-    ) ?? null
-  )
+  return HYBRID_PROVIDER_FAMILIES.find(
+    (f) => f.agentId === lowerId || f.authDrivers.includes(lowerId) || Boolean(lowerDriver && f.authDrivers.includes(lowerDriver))
+  ) ?? null
 }
 
-/**
- * Maps any built-in provider ID or external ACP agent ID to its unified Model Selector tab ID.
- * Linked ACP agents map to their parent API provider tab (`gemini`, `openai`, `anthropic`).
- */
-export function getFamilyIdForProvider(
-  providerOrAgentId: string,
-  authDriver?: string
-): string {
-  const family =
-    getHybridFamilyForApiProvider(providerOrAgentId) ??
-    getHybridFamilyForAgent(providerOrAgentId, authDriver)
+export function getFamilyIdForProvider(providerOrAgentId: string, authDriver?: string): string {
+  const family = getHybridFamilyForApiProvider(providerOrAgentId) ?? getHybridFamilyForAgent(providerOrAgentId, authDriver)
   if (family) return family.familyId
-  return providerOrAgentId.startsWith("acp:")
-    ? providerOrAgentId
-    : providerOrAgentId.trim().toLowerCase()
+  return providerOrAgentId.startsWith("acp:") ? providerOrAgentId : providerOrAgentId.trim().toLowerCase()
 }
 
-export function isHybridApiKeyMethod(
-  family: HybridProviderFamily,
-  authMethodId?: string | null
-): boolean {
-  if (!authMethodId) return false
-  return authMethodId === family.apiKeyAuthMethodId
-}
+export const isHybridApiKeyMethod = (family: HybridProviderFamily, authMethodId?: string | null): boolean =>
+  Boolean(authMethodId && authMethodId === family.apiKeyAuthMethodId)
 
 export function getApiSubheading(providerId: string, fallbackDisplayName?: string): string {
-  const family = getHybridFamilyForApiProvider(providerId)
-  if (family) return family.apiSubheading
-  return fallbackDisplayName ? `${fallbackDisplayName} Models` : `${providerId} Models`
+  return getHybridFamilyForApiProvider(providerId)?.apiSubheading ?? `${fallbackDisplayName || providerId} Models`
 }
 
 export function getAcpSubheading(agentId: string, agentName: string, authDriver?: string): string {
-  const family = getHybridFamilyForAgent(agentId, authDriver)
-  if (family) return family.acpSubheading
-  return `${agentName} — ACP`
+  return getHybridFamilyForAgent(agentId, authDriver)?.acpSubheading ?? `${agentName} — ACP`
 }
 
-/**
- * Formats an ACP agent's advertised model option label for display.
- * OpenCode returns labels prefixed with the upstream provider name (e.g.
- * `"OpenCode API / Big Pickle"`, `"DeepSeek / DeepSeek V4 Pro"`). Strip that
- * leading `"<Provider> / "` prefix so the primary title shows just the model
- * name while the full `provider/model` ID remains shown underneath.
- */
 export function formatAcpModelDisplayName(
   rawName: string | undefined,
   modelId: string,
@@ -144,18 +83,15 @@ export function formatAcpModelDisplayName(
   authDriver?: string
 ): string {
   const trimmed = (rawName || "").trim()
+  const lowerAgent = agentIdOrDriver?.trim().toLowerCase()
   const isOpenCode =
-    authDriver?.trim().toLowerCase() === "opencode" ||
-    agentIdOrDriver?.trim().toLowerCase() === "opencode" ||
-    agentIdOrDriver?.trim().toLowerCase() === "acp:opencode"
-
+    authDriver?.trim().toLowerCase() === "opencode" || lowerAgent === "opencode" || lowerAgent === "acp:opencode"
   if (isOpenCode && trimmed) {
-    const separatorIdx = trimmed.indexOf(" / ")
-    if (separatorIdx !== -1) {
-      const bareName = trimmed.slice(separatorIdx + 3).trim()
-      if (bareName) return bareName
+    const idx = trimmed.indexOf(" / ")
+    if (idx !== -1) {
+      const bare = trimmed.slice(idx + 3).trim()
+      if (bare) return bare
     }
   }
-
   return trimmed || modelId
 }

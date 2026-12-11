@@ -1,97 +1,45 @@
-import { execFile } from "node:child_process"
-import fs from "node:fs"
-import path from "node:path"
-import { promisify } from "node:util"
+import fsp from "node:fs/promises"
 import { NextRequest, NextResponse } from "next/server"
-import { ensureValidWorkspace, resolveWorkspacePath } from "@/server/tools/workspace-guard"
-import { quickCountFileLines } from "@/server/git"
-
-const execFileAsync = promisify(execFile)
+import { getWorkspaceChanges, runGitCommand } from "@/server/git"
+import { jsonError } from "@/server/http/route-helpers"
+import { ensureValidWorkspace, resolveDefaultWorkspaceRoot, resolveWorkspacePath } from "@/server/tools/workspace-guard"
 
 export const runtime = "nodejs"
 
-export interface DiffFileSummary {
-  path: string
-  status: "modified" | "added" | "deleted" | "renamed" | "untracked"
-  added: number
-  removed: number
-  binary?: boolean
+const MAX_PATCH_BYTES = 512 * 1024
+const MAX_FULL_PATCH_BYTES = 4 * 1024 * 1024
+const GIT_DIFF_TIMEOUT_MS = 6_000
+const GIT_PATCH_MAX_BUFFER = MAX_FULL_PATCH_BYTES + 1024 * 1024
+
+async function runGitStdout(cwd: string, args: string[], maxBuffer = 8 * 1024 * 1024): Promise<string | null> {
+  const res = await runGitCommand(cwd, args, { timeout: GIT_DIFF_TIMEOUT_MS, maxBuffer })
+  return res.ok ? res.stdout : null
 }
 
-const MAX_PATCH_BYTES = 512 * 1024 // 512KB cap per file unless ?full=1
-const MAX_FULL_PATCH_BYTES = 4 * 1024 * 1024 // 4MB hard safety cap
-
-async function runGit(
-  cwd: string,
-  args: string[],
-  maxBuffer = 8 * 1024 * 1024
-): Promise<string | null> {
+async function synthesizeUntrackedPatch(root: string, relPath: string, maxBytes: number) {
   try {
-    const { stdout } = await execFileAsync("git", args, {
-      cwd,
-      timeout: 6000,
-      windowsHide: true,
-      maxBuffer,
-    })
-    return stdout
-  } catch {
-    return null
-  }
-}
-
-function unquoteGitPath(raw: string): string {
-  let p = raw.trim()
-  if (p.includes(" -> ")) {
-    p = p.split(" -> ").pop()!.trim()
-  }
-  if (p.startsWith('"') && p.endsWith('"')) {
-    p = p.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\")
-  }
-  return p
-}
-
-function synthesizeUntrackedPatch(
-  root: string,
-  relPath: string,
-  maxBytes: number
-): { patch: string; truncated: boolean; binary: boolean } {
-  let abs: string
-  try {
-    abs = resolveWorkspacePath(root, relPath)
-  } catch {
-    return { patch: "", truncated: false, binary: false }
-  }
-
-  try {
-    const stat = fs.statSync(abs)
+    const abs = resolveWorkspacePath(root, relPath)
+    const stat = await fsp.stat(abs)
     if (!stat.isFile()) return { patch: "", truncated: false, binary: false }
-    const truncated = stat.size > maxBytes
+
     const readSize = Math.min(stat.size, maxBytes)
-    const fd = fs.openSync(abs, "r")
-    const buf = Buffer.alloc(readSize)
-    try {
-      fs.readSync(fd, buf, 0, readSize, 0)
-    } finally {
-      fs.closeSync(fd)
+    const fh = await fsp.open(abs, "r")
+    const buf = Buffer.allocUnsafe(readSize)
+    let bytesRead = 0
+    try { bytesRead = (await fh.read(buf, 0, readSize, 0)).bytesRead } finally { await fh.close() }
+
+    const slice = buf.subarray(0, bytesRead)
+    if (slice.subarray(0, Math.min(slice.length, 4096)).includes(0)) {
+      return { patch: "", truncated: false, binary: true }
     }
 
-    if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) {
-      return {
-        patch: "",
-        truncated: false,
-        binary: true,
-      }
-    }
-
-    const text = buf.toString("utf-8")
+    const text = slice.toString("utf-8")
     const lines = text.length === 0 ? [] : text.split(/\r?\n/)
-    if (lines.length > 0 && text.endsWith("\n")) {
-      lines.pop()
-    }
+    if (lines.length > 0 && text.endsWith("\n")) lines.pop()
     const body = lines.map((l) => `+${l}`).join("\n")
     return {
       patch: `diff --git a/${relPath} b/${relPath}\nnew file\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}`,
-      truncated,
+      truncated: stat.size > maxBytes,
       binary: false,
     }
   } catch {
@@ -99,189 +47,54 @@ function synthesizeUntrackedPatch(
   }
 }
 
-/**
- * Single-file lazy diff endpoint:
- *   GET /api/workspace/diff?root=...&file=<relPath>&status=<status>&full=0|1
- */
-async function handleSingleFilePatch(
-  root: string,
-  filePath: string,
-  status: string,
-  full: boolean,
-  ignoreWhitespace: boolean
-) {
+async function handleSingleFilePatch(root: string, filePath: string, status: string, full: boolean, ignoreWs: boolean) {
   const byteCap = full ? MAX_FULL_PATCH_BYTES : MAX_PATCH_BYTES
-
   if (status === "untracked") {
-    const res = synthesizeUntrackedPatch(root, filePath, byteCap)
-    return NextResponse.json({
-      path: filePath,
-      patch: res.patch,
-      truncated: res.truncated,
-      binary: res.binary,
-    })
+    return NextResponse.json({ path: filePath, ...(await synthesizeUntrackedPatch(root, filePath, byteCap)) })
   }
 
-  const diffArgs = ["diff", "HEAD", "--no-color", "--unified=3"]
-  if (ignoreWhitespace) diffArgs.push("-w")
-  diffArgs.push("--", filePath)
+  const diffArgs = (ref: "HEAD" | "--cached") => [
+    "diff", ref, "--no-color", "--unified=3", ...(ignoreWs ? ["-w"] : []), "--", filePath,
+  ]
+  const rawPatch =
+    (await runGitStdout(root, diffArgs("HEAD"), GIT_PATCH_MAX_BUFFER)) ??
+    (await runGitStdout(root, diffArgs("--cached"), GIT_PATCH_MAX_BUFFER)) ??
+    ""
 
-  const rawPatch = await runGit(
-    root,
-    diffArgs,
-    MAX_FULL_PATCH_BYTES + 1024 * 1024
-  )
-
-  if (rawPatch === null) {
-    // Fallback if repo has no HEAD commit yet
-    const cachedArgs = ["diff", "--cached", "--no-color", "--unified=3"]
-    if (ignoreWhitespace) cachedArgs.push("-w")
-    cachedArgs.push("--", filePath)
-    const cached = await runGit(
-      root,
-      cachedArgs,
-      MAX_FULL_PATCH_BYTES + 1024 * 1024
-    )
-    const text = cached || ""
-    const truncated = text.length > byteCap
-    return NextResponse.json({
-      path: filePath,
-      patch: truncated ? text.slice(0, byteCap) : text,
-      truncated,
-      binary: /^Binary files /m.test(text),
-    })
-  }
-
-  const binary = /^Binary files /m.test(rawPatch)
   const truncated = rawPatch.length > byteCap
-  const patch = truncated ? rawPatch.slice(0, byteCap) : rawPatch
-
   return NextResponse.json({
     path: filePath,
-    patch,
+    patch: truncated ? rawPatch.slice(0, byteCap) : rawPatch,
     truncated,
-    binary,
+    binary: /^Binary files /m.test(rawPatch),
   })
 }
 
 export async function GET(req: NextRequest) {
-  const rawRoot = req.nextUrl.searchParams.get("root") || process.env.INFLO_DEFAULT_WORKSPACE || process.cwd()
-  const singleFile = req.nextUrl.searchParams.get("file")
-  const singleStatus = req.nextUrl.searchParams.get("status") || "modified"
-  const full = req.nextUrl.searchParams.get("full") === "1"
-  const ignoreWhitespace = req.nextUrl.searchParams.get("ignoreWhitespace") !== "0"
+  const sp = req.nextUrl.searchParams
+  const rawRoot = resolveDefaultWorkspaceRoot(sp.get("root"))
+  const singleFile = sp.get("file")
+  const singleStatus = sp.get("status") || "modified"
+  const full = sp.get("full") === "1"
+  const ignoreWhitespace = sp.get("ignoreWhitespace") !== "0"
 
   try {
     const root = ensureValidWorkspace(rawRoot)
+    if (singleFile) return await handleSingleFilePatch(root, singleFile, singleStatus, full, ignoreWhitespace)
 
-    // Fast path: fetch patch for a single requested file on demand
-    if (singleFile) {
-      return await handleSingleFilePatch(root, singleFile, singleStatus, full, ignoreWhitespace)
-    }
-
-    const branchOut = await runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"])
-    if (branchOut === null) {
-      return NextResponse.json({
-        isGitRepo: false,
-        branch: null,
-        files: [],
-        totalAdded: 0,
-        totalRemoved: 0,
-      })
-    }
-
-    const branch = branchOut.trim()
-
-    // Metadata ONLY: git status + git diff --numstat (milliseconds even on 50k+ line diffs)
-    const numstatArgs = ["diff", "--numstat"]
-    if (ignoreWhitespace) numstatArgs.push("-w")
-    numstatArgs.push("HEAD")
-
-    const [statusOut, numstatOut] = await Promise.all([
-      runGit(root, ["status", "--porcelain=v1", "-uall"]),
-      runGit(root, numstatArgs),
-    ])
-
-    const statsByPath = new Map<string, { added: number; removed: number; binary: boolean }>()
-    if (numstatOut) {
-      for (const line of numstatOut.split(/\r?\n/)) {
-        if (!line) continue
-        const parts = line.split("\t")
-        if (parts.length < 3) continue
-        const [a, r] = parts
-        const filePath = unquoteGitPath(parts.slice(2).join("\t"))
-        if (a === "-" && r === "-") {
-          statsByPath.set(filePath, { added: 0, removed: 0, binary: true })
-        } else {
-          statsByPath.set(filePath, {
-            added: Number.parseInt(a, 10) || 0,
-            removed: Number.parseInt(r, 10) || 0,
-            binary: false,
-          })
-        }
-      }
-    }
-
-    const files: DiffFileSummary[] = []
-    const seen = new Set<string>()
-
-    if (statusOut) {
-      for (const rawLine of statusOut.split(/\r?\n/)) {
-        if (!rawLine || rawLine.length < 4) continue
-        const xy = rawLine.slice(0, 2)
-        const filePath = unquoteGitPath(rawLine.slice(3))
-        if (!filePath || seen.has(filePath)) continue
-        seen.add(filePath)
-
-        let status: DiffFileSummary["status"] = "modified"
-        if (xy === "??") status = "untracked"
-        else if (xy.includes("A")) status = "added"
-        else if (xy.includes("D")) status = "deleted"
-        else if (xy.includes("R")) status = "renamed"
-
-        if (status === "untracked") {
-          let added = 0
-          let binary = false
-          try {
-            const abs = resolveWorkspacePath(root, filePath)
-            const counted = quickCountFileLines(abs)
-            added = counted.lines
-            binary = counted.binary
-          } catch {
-            // ignore
-          }
-          files.push({ path: filePath, status, added, removed: 0, binary })
-        } else {
-          const st = statsByPath.get(filePath)
-          files.push({
-            path: filePath,
-            status,
-            added: st?.added ?? 0,
-            removed: st?.removed ?? 0,
-            binary: st?.binary ?? false,
-          })
-        }
-      }
-    }
-
-    let totalAdded = 0
-    let totalRemoved = 0
-    for (const f of files) {
-      totalAdded += f.added
-      totalRemoved += f.removed
+    const changes = await getWorkspaceChanges(root, { ignoreWhitespace, timeout: GIT_DIFF_TIMEOUT_MS })
+    if (!changes) {
+      return NextResponse.json({ isGitRepo: false, branch: null, files: [], totalAdded: 0, totalRemoved: 0 })
     }
 
     return NextResponse.json({
       isGitRepo: true,
-      branch,
-      files,
-      totalAdded,
-      totalRemoved,
+      branch: changes.parsed.branch,
+      files: changes.files,
+      totalAdded: changes.added,
+      totalRemoved: changes.removed,
     })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to compute git diff" },
-      { status: 400 }
-    )
+    return jsonError(err, "Failed to compute git diff", 400)
   }
 }

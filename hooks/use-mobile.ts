@@ -2,27 +2,18 @@
 
 import { useState, useEffect } from "react"
 
-/**
- * Returns true on viewport widths below the mobile breakpoint (768px).
- */
+const MOBILE_MEDIA_QUERY = "(max-width: 767px)"
+
 export const useMobile = () => {
   const [isMobile, setIsMobile] = useState(false)
 
   useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth < 768) // Adjust breakpoint as needed
-    }
-
-    // Set initial value
-    handleResize()
-
-    // Add event listener
-    window.addEventListener("resize", handleResize)
-
-    // Remove event listener on cleanup
-    return () => window.removeEventListener("resize", handleResize)
+    const mql = window.matchMedia(MOBILE_MEDIA_QUERY)
+    const onChange = () => setIsMobile(mql.matches)
+    onChange()
+    mql.addEventListener("change", onChange)
+    return () => mql.removeEventListener("change", onChange)
   }, [])
 
   return isMobile
 }
-

@@ -1,307 +1,185 @@
-import fs from "node:fs"
+import type fs from "node:fs"
+import fsp from "node:fs/promises"
 import path from "node:path"
 import { NextRequest, NextResponse } from "next/server"
 import { scoreQueryMatch } from "@/lib/filesystem-browse"
-import {
-  ensureValidWorkspace,
-  IGNORED_DIRS,
-  resolveWorkspacePath,
-  toRelativePath,
-} from "@/server/tools/workspace-guard"
+import { jsonError } from "@/server/http/route-helpers"
+import { ensureValidWorkspace, IGNORED_DIRS, resolveDefaultWorkspaceRoot, resolveWorkspacePath, toRelativePath } from "@/server/tools/workspace-guard"
 
 export const runtime = "nodejs"
 
 export interface WorkspaceTreeEntry {
-  name: string
-  relativePath: string
-  type: "dir" | "file"
-  size?: number
-  ext?: string
-  ignored?: boolean
+  name: string; relativePath: string; type: "dir" | "file"; size?: number; ext?: string; ignored?: boolean
+}
+interface IndexedEntry { name: string; lowerName: string; relativePath: string; lowerPath: string; type: "dir" | "file"; ext?: string }
+interface CachedWorkspaceIndex { entries: IndexedEntry[]; truncated: boolean; expiresAt: number }
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
+const IGNORED_FILES = new Set([".DS_Store", "Thumbs.db", "desktop.ini", "tsconfig.tsbuildinfo"])
+const CACHE_TTL_MS = 5_000
+const MAX_CACHED_ROOTS = 16
+const MAX_VISITED = 12_000
+
+const gitignoreCache = new Map<string, { names: Set<string>; expiresAt: number }>()
+const indexCache = new Map<string, CachedWorkspaceIndex>()
+
+function cacheSet<V>(cache: Map<string, V>, key: string, value: V): V {
+  cache.set(key, value)
+  while (cache.size > MAX_CACHED_ROOTS) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+  return value
 }
 
-const collator = new Intl.Collator(undefined, {
-  numeric: true,
-  sensitivity: "base",
-})
+async function readSimpleGitignoreNames(root: string): Promise<Set<string>> {
+  const now = Date.now()
+  const cached = gitignoreCache.get(root)
+  if (cached && now < cached.expiresAt) return cached.names
 
-const IGNORED_FILES = new Set([
-  ".DS_Store",
-  "Thumbs.db",
-  "desktop.ini",
-  "tsconfig.tsbuildinfo",
-])
-
-function readSimpleGitignoreNames(root: string): Set<string> {
   const names = new Set<string>()
   try {
-    const gitignorePath = path.join(root, ".gitignore")
-    if (!fs.existsSync(gitignorePath)) return names
-    const raw = fs.readFileSync(gitignorePath, "utf-8")
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim()
-      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("!")) continue
-      const cleaned = trimmed.replace(/^\/+/, "").replace(/\/+$/, "")
-      if (!cleaned || cleaned.includes("*") || cleaned.includes("/")) continue
-      names.add(cleaned)
+    for (const line of (await fsp.readFile(path.join(root, ".gitignore"), "utf-8")).split(/\r?\n/)) {
+      const t = line.trim()
+      if (!t || t.startsWith("#") || t.startsWith("!")) continue
+      const cleaned = t.replace(/^\/+/, "").replace(/\/+$/, "")
+      if (cleaned && !cleaned.includes("*") && !cleaned.includes("/")) names.add(cleaned)
     }
-  } catch {
-    // ignore
-  }
-  return names
+  } catch {}
+  return cacheSet(gitignoreCache, root, { names, expiresAt: now + CACHE_TTL_MS }).names
 }
 
-function isIgnoredEntry(
-  name: string,
-  isDir: boolean,
-  gitignoreNames: Set<string>
-): boolean {
-  if (isDir && IGNORED_DIRS.has(name)) return true
-  if (!isDir && IGNORED_FILES.has(name)) return true
-  if (gitignoreNames.has(name)) return true
-  return false
-}
+const isIgnored = (name: string, isDir: boolean, gitignore: Set<string>) =>
+  (isDir ? IGNORED_DIRS.has(name) : IGNORED_FILES.has(name)) || gitignore.has(name)
+const fileExt = (name: string) => path.extname(name).toLowerCase().replace(/^\./, "")
 
-function listDirectory(
-  root: string,
-  dirAbs: string,
-  includeIgnored: boolean,
-  gitignoreNames: Set<string>
-): WorkspaceTreeEntry[] {
-  const raw = fs.readdirSync(dirAbs, { withFileTypes: true })
-  const entries: WorkspaceTreeEntry[] = []
+async function listDirectory(root: string, dirAbs: string, includeIgnored: boolean, gitignore: Set<string>): Promise<WorkspaceTreeEntry[]> {
+  const raw = await fsp.readdir(dirAbs, { withFileTypes: true })
+  const dirs: WorkspaceTreeEntry[] = []
+  const fileTasks: Array<{ name: string; abs: string; rel: string; ignored: boolean }> = []
 
-  for (const dirent of raw) {
-    if (dirent.name === ".git") continue
-    const isDir = dirent.isDirectory()
-    const isFile = dirent.isFile()
-    if (!isDir && !isFile) continue
-
-    const ignored = isIgnoredEntry(dirent.name, isDir, gitignoreNames)
+  for (const d of raw) {
+    if (d.name === ".git") continue
+    const isDir = d.isDirectory()
+    if (!isDir && !d.isFile()) continue
+    const ignored = isIgnored(d.name, isDir, gitignore)
     if (ignored && !includeIgnored) continue
-
-    const abs = path.join(dirAbs, dirent.name)
+    const abs = path.join(dirAbs, d.name)
     const rel = toRelativePath(root, abs)
-
-    if (isDir) {
-      entries.push({
-        name: dirent.name,
-        relativePath: rel,
-        type: "dir",
-        ...(ignored ? { ignored: true } : {}),
-      })
-    } else {
-      let size = 0
-      try {
-        size = fs.statSync(abs).size
-      } catch {
-        // ignore
-      }
-      entries.push({
-        name: dirent.name,
-        relativePath: rel,
-        type: "file",
-        size,
-        ext: path.extname(dirent.name).toLowerCase().replace(/^\./, ""),
-        ...(ignored ? { ignored: true } : {}),
-      })
-    }
+    if (isDir) dirs.push({ name: d.name, relativePath: rel, type: "dir", ...(ignored ? { ignored: true } : {}) })
+    else fileTasks.push({ name: d.name, abs, rel, ignored })
   }
 
-  entries.sort((a, b) => {
-    if (a.type !== b.type) return a.type === "dir" ? -1 : 1
-    return collator.compare(a.name, b.name)
-  })
-
-  return entries
+  const files = await Promise.all(
+    fileTasks.map(async ({ name, abs, rel, ignored }): Promise<WorkspaceTreeEntry> => {
+      let size = 0
+      try { size = (await fsp.stat(abs)).size } catch {}
+      return { name, relativePath: rel, type: "file", size, ext: fileExt(name), ...(ignored ? { ignored: true } : {}) }
+    })
+  )
+  return [...dirs, ...files].sort((a, b) => (a.type !== b.type ? (a.type === "dir" ? -1 : 1) : collator.compare(a.name, b.name)))
 }
 
-/** Lower score is better; null means no match. */
-function scoreWorkspaceMatch(name: string, relativePath: string, lowerQuery: string): number | null {
-  const nameScore = scoreQueryMatch({
-    value: name.toLowerCase(),
-    query: lowerQuery,
-    exactBase: 0,
-    prefixBase: 1000,
-    boundaryBase: 2000,
-    includesBase: 3000,
-    fuzzyBase: 4000,
-    boundaryMarkers: [" ", "-", "_", "."],
-  })
-  const pathScore = scoreQueryMatch({
-    value: relativePath.toLowerCase(),
-    query: lowerQuery,
-    exactBase: 500,
-    prefixBase: 1500,
-    boundaryBase: 2500,
-    includesBase: 3500,
-    fuzzyBase: 4500,
-    boundaryMarkers: ["/", " ", "-", "_", "."],
-  })
+function scoreWorkspaceMatch(lowerName: string, lowerPath: string, lowerQuery: string): number | null {
+  const nameScore = scoreQueryMatch({ value: lowerName, query: lowerQuery, exactBase: 0, prefixBase: 1000, boundaryBase: 2000, includesBase: 3000, fuzzyBase: 4000, boundaryMarkers: [" ", "-", "_", "."] })
+  const pathScore = scoreQueryMatch({ value: lowerPath, query: lowerQuery, exactBase: 500, prefixBase: 1500, boundaryBase: 2500, includesBase: 3500, fuzzyBase: 4500, boundaryMarkers: ["/", " ", "-", "_", "."] })
   if (nameScore === null) return pathScore
-  if (pathScore === null) return nameScore
-  return Math.min(nameScore, pathScore)
+  return pathScore === null ? nameScore : Math.min(nameScore, pathScore)
 }
 
-function searchWorkspaceFiles(
-  root: string,
-  query: string,
-  options: { maxResults?: number; filesOnly?: boolean } = {}
-): { entries: WorkspaceTreeEntry[]; truncated: boolean } {
-  const maxResults = options.maxResults ?? 200
-  const filesOnly = options.filesOnly ?? false
-  const q = query.trim().toLowerCase()
-  const gitignoreNames = readSimpleGitignoreNames(root)
+async function getWorkspaceIndex(root: string): Promise<CachedWorkspaceIndex> {
+  const cached = indexCache.get(root)
+  if (cached && Date.now() < cached.expiresAt) return cached
 
-  const scored: Array<{ entry: WorkspaceTreeEntry; score: number }> = []
-  const queue: string[] = [root]
-  const MAX_VISITED = 12_000
+  const gitignore = await readSimpleGitignoreNames(root)
+  const entries: IndexedEntry[] = []
+  const queue = [root]
+  let head = 0
   let visited = 0
   let truncated = false
 
-  while (queue.length > 0) {
-    if (visited >= MAX_VISITED) {
-      truncated = true
-      break
-    }
-    const dir = queue.shift()!
-    let entries: fs.Dirent[]
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      continue
-    }
+  bfsLoop: while (head < queue.length) {
+    if (visited >= MAX_VISITED) { truncated = true; break }
+    const dir = queue[head++]!
+    let dirents: fs.Dirent[]
+    try { dirents = await fsp.readdir(dir, { withFileTypes: true }) } catch { continue }
 
-    for (const dirent of entries) {
-      if (dirent.name === ".git") continue
-      visited++
-      if (visited >= MAX_VISITED) {
-        truncated = true
-        break
-      }
-
-      if (dirent.isDirectory()) {
-        if (IGNORED_DIRS.has(dirent.name) || gitignoreNames.has(dirent.name)) continue
-        const abs = path.join(dir, dirent.name)
-        const rel = toRelativePath(root, abs)
-        if (!filesOnly && q) {
-          const score = scoreWorkspaceMatch(dirent.name, rel, q)
-          if (score !== null) {
-            scored.push({
-              entry: { name: dirent.name, relativePath: rel, type: "dir" },
-              score: score + 100,
-            })
-          }
-        }
-        queue.push(abs)
-      } else if (dirent.isFile()) {
-        if (IGNORED_FILES.has(dirent.name) || gitignoreNames.has(dirent.name)) continue
-        const abs = path.join(dir, dirent.name)
-        const rel = toRelativePath(root, abs)
-        if (!q) {
-          scored.push({
-            entry: {
-              name: dirent.name,
-              relativePath: rel,
-              type: "file",
-              ext: path.extname(dirent.name).toLowerCase().replace(/^\./, ""),
-            },
-            score: 0,
-          })
-          if (scored.length >= maxResults * 2) {
-            truncated = true
-            break
-          }
-        } else {
-          const score = scoreWorkspaceMatch(dirent.name, rel, q)
-          if (score !== null) {
-            scored.push({
-              entry: {
-                name: dirent.name,
-                relativePath: rel,
-                type: "file",
-                ext: path.extname(dirent.name).toLowerCase().replace(/^\./, ""),
-              },
-              score,
-            })
-          }
-        }
-      }
+    for (const d of dirents) {
+      if (d.name === ".git") continue
+      if (++visited >= MAX_VISITED) { truncated = true; break bfsLoop }
+      const isDir = d.isDirectory()
+      if ((!isDir && !d.isFile()) || isIgnored(d.name, isDir, gitignore)) continue
+      const abs = path.join(dir, d.name)
+      const rel = toRelativePath(root, abs)
+      entries.push({
+        name: d.name, lowerName: d.name.toLowerCase(), relativePath: rel, lowerPath: rel.toLowerCase(),
+        type: isDir ? "dir" : "file", ...(isDir ? {} : { ext: fileExt(d.name) }),
+      })
+      if (isDir) queue.push(abs)
     }
   }
+  return cacheSet(indexCache, root, { entries, truncated, expiresAt: Date.now() + CACHE_TTL_MS })
+}
 
-  if (q) {
-    scored.sort((a, b) => {
-      if (a.score !== b.score) return a.score - b.score
-      if (a.entry.type !== b.entry.type) return a.entry.type === "file" ? -1 : 1
-      return collator.compare(a.entry.relativePath, b.entry.relativePath)
-    })
+async function searchWorkspaceFiles(root: string, query: string, maxResults = 200, filesOnly = false) {
+  const q = query.trim().toLowerCase()
+  const index = await getWorkspaceIndex(root)
+  const scored: Array<{ item: IndexedEntry; score: number }> = []
+  let truncated = index.truncated
+
+  if (!q) {
+    for (const item of index.entries) {
+      if (item.type !== "file") continue
+      scored.push({ item, score: 0 })
+      if (scored.length >= maxResults * 2) { truncated = true; break }
+    }
+    scored.sort((a, b) => collator.compare(a.item.relativePath, b.item.relativePath))
   } else {
-    scored.sort((a, b) => collator.compare(a.entry.relativePath, b.entry.relativePath))
-  }
-
-  if (scored.length > maxResults) {
-    truncated = true
-  }
-
-  const sliced = scored.slice(0, maxResults).map((item) => {
-    if (item.entry.type === "file" && item.entry.size === undefined) {
-      try {
-        item.entry.size = fs.statSync(path.join(root, item.entry.relativePath)).size
-      } catch {
-        // ignore
-      }
+    for (const item of index.entries) {
+      if (filesOnly && item.type !== "file") continue
+      const score = scoreWorkspaceMatch(item.lowerName, item.lowerPath, q)
+      if (score !== null) scored.push({ item, score: item.type === "dir" ? score + 100 : score })
     }
-    return item.entry
-  })
+    scored.sort((a, b) => a.score - b.score || (a.item.type !== b.item.type ? (a.item.type === "file" ? -1 : 1) : collator.compare(a.item.relativePath, b.item.relativePath)))
+  }
 
-  return { entries: sliced, truncated }
+  if (scored.length > maxResults) truncated = true
+  const entries = await Promise.all(
+    scored.slice(0, maxResults).map(async ({ item }): Promise<WorkspaceTreeEntry> => {
+      if (item.type === "dir") return { name: item.name, relativePath: item.relativePath, type: "dir" }
+      let size: number | undefined
+      try { size = (await fsp.stat(path.join(root, item.relativePath))).size } catch {}
+      return { name: item.name, relativePath: item.relativePath, type: "file", ext: item.ext, ...(size !== undefined ? { size } : {}) }
+    })
+  )
+  return { entries, truncated }
 }
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = req.nextUrl
-  const rawRoot = searchParams.get("root") || process.env.INFLO_DEFAULT_WORKSPACE || process.cwd()
-  const relPath = searchParams.get("path") || "."
-  const query = searchParams.get("q") || ""
-  const mode = searchParams.get("mode") || "list"
-  const includeIgnored = searchParams.get("includeIgnored") !== "0"
-  const limitParam = Number.parseInt(searchParams.get("limit") || "", 10)
+  const sp = req.nextUrl.searchParams
+  const rawRoot = resolveDefaultWorkspaceRoot(sp.get("root"))
+  const relPath = sp.get("path") || "."
+  const query = sp.get("q") || ""
+  const mode = sp.get("mode") || "list"
+  const includeIgnored = sp.get("includeIgnored") !== "0"
+  const limitParam = Number.parseInt(sp.get("limit") || "", 10)
   const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 500) : 200
 
   try {
     const root = ensureValidWorkspace(rawRoot)
-
     if (mode === "index" || query.trim()) {
-      const { entries, truncated } = searchWorkspaceFiles(root, query, {
-        maxResults: limit,
-        filesOnly: mode === "index",
-      })
-      return NextResponse.json({
-        root,
-        relativePath: ".",
-        query,
-        entries,
-        truncated,
-      })
+      const { entries, truncated } = await searchWorkspaceFiles(root, query, limit, mode === "index")
+      return NextResponse.json({ root, relativePath: ".", query, entries, truncated })
     }
-
     const targetAbs = resolveWorkspacePath(root, relPath)
-    if (!fs.existsSync(targetAbs) || !fs.statSync(targetAbs).isDirectory()) {
-      return NextResponse.json({ error: "Directory not found" }, { status: 404 })
-    }
+    try {
+      if (!(await fsp.stat(targetAbs)).isDirectory()) return NextResponse.json({ error: "Directory not found" }, { status: 404 })
+    } catch { return NextResponse.json({ error: "Directory not found" }, { status: 404 }) }
 
-    const gitignoreNames = readSimpleGitignoreNames(root)
-    const entries = listDirectory(root, targetAbs, includeIgnored, gitignoreNames)
-    return NextResponse.json({
-      root,
-      relativePath: toRelativePath(root, targetAbs),
-      entries,
-      truncated: false,
-    })
+    const entries = await listDirectory(root, targetAbs, includeIgnored, await readSimpleGitignoreNames(root))
+    return NextResponse.json({ root, relativePath: toRelativePath(root, targetAbs), entries, truncated: false })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to read workspace tree" },
-      { status: 400 }
-    )
+    return jsonError(err, "Failed to read workspace tree", 400)
   }
 }

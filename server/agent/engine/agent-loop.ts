@@ -1,5 +1,4 @@
 import {
-  EventStream,
   PI_ATTRIBUTION,
   getCurrentTools,
   getToolStateChanges,
@@ -32,69 +31,6 @@ export const DEFAULT_AGENT_IDENTITY: ClientIdentity = {
 }
 
 export type AgentEventEmit = (event: AgentEvent) => void | Promise<void>
-
-function createAgentStream(): EventStream<AgentEvent, AgentMessage[]> {
-  return new EventStream<AgentEvent, AgentMessage[]>(
-    (event) => event.type === "agent_end",
-    (event) => (event.type === "agent_end" ? event.messages : [])
-  )
-}
-
-/**
- * Start an agent loop with new prompt messages and return an async EventStream.
- */
-export function agentLoop(
-  prompts: AgentMessage[],
-  context: AgentContext,
-  config: AgentLoopConfig,
-  signal: AbortSignal | undefined,
-  streamFn: StreamFn
-): EventStream<AgentEvent, AgentMessage[]> {
-  const stream = createAgentStream()
-  void runAgentLoop(
-    prompts,
-    context,
-    config,
-    async (event) => {
-      stream.push(event)
-    },
-    signal,
-    streamFn
-  ).then((messages) => {
-    stream.end(messages)
-  })
-  return stream
-}
-
-/**
- * Continue an agent loop from the current context without adding a new message.
- */
-export function agentLoopContinue(
-  context: AgentContext,
-  config: AgentLoopConfig,
-  signal: AbortSignal | undefined,
-  streamFn: StreamFn
-): EventStream<AgentEvent, AgentMessage[]> {
-  if (context.messages.length === 0) {
-    throw new Error("Cannot continue: no messages in context")
-  }
-  if (context.messages[context.messages.length - 1].role === "assistant") {
-    throw new Error("Cannot continue from message role: assistant")
-  }
-  const stream = createAgentStream()
-  void runAgentLoopContinue(
-    context,
-    config,
-    async (event) => {
-      stream.push(event)
-    },
-    signal,
-    streamFn
-  ).then((messages) => {
-    stream.end(messages)
-  })
-  return stream
-}
 
 export async function runAgentLoop(
   prompts: AgentMessage[],
@@ -152,148 +88,104 @@ async function runLoop(
   let currentContext = initialContext
   let config = initialConfig
   let lastCompletedTurn: AgentTurnContext | undefined
-  let explicitContinuation = false
-
   let pendingMessages = (await config.getSteeringMessages?.()) || []
+  let continueLoop = true
 
-  while (true) {
-    let hasMoreToolCalls = true
+  while (continueLoop) {
+    continueLoop = false
+    let preparedMessages: AgentMessage[] = []
 
-    while (hasMoreToolCalls || pendingMessages.length > 0) {
-      let preparedMessages: AgentMessage[] = []
-
-      if (lastCompletedTurn) {
-        const nextTurnSnapshot = await config.prepareNextTurn?.(lastCompletedTurn)
-        if (nextTurnSnapshot) {
-          currentContext = nextTurnSnapshot.context ?? currentContext
-          preparedMessages = nextTurnSnapshot.messages ?? []
-          config = {
-            ...config,
-            model: nextTurnSnapshot.model ?? config.model,
-            reasoning:
-              nextTurnSnapshot.thinkingLevel === undefined
-                ? config.reasoning
-                : nextTurnSnapshot.thinkingLevel === "off"
-                  ? undefined
-                  : nextTurnSnapshot.thinkingLevel,
-          }
-        }
-        if (pendingMessages.length === 0) {
-          pendingMessages = (await config.getSteeringMessages?.()) || []
-        }
-        await emit({ type: "turn_start" })
-      }
-
-      for (const message of declareToolChanges(currentContext, [
-        ...preparedMessages,
-        ...pendingMessages,
-      ])) {
-        await emit({ type: "message_start", message })
-        await emit({ type: "message_end", message })
-        currentContext.messages.push(message)
-        newMessages.push(message)
-      }
-      pendingMessages = []
-
-      const requestUpdate = await config.prepareRequest?.(
-        {
-          context: currentContext,
-          model: config.model,
-          thinkingLevel: config.reasoning ?? "off",
-        },
-        signal
-      )
-      if (requestUpdate) {
-        currentContext = requestUpdate.context ?? currentContext
+    if (lastCompletedTurn) {
+      const nextTurnSnapshot = await config.prepareNextTurn?.(lastCompletedTurn)
+      if (nextTurnSnapshot) {
+        currentContext = nextTurnSnapshot.context ?? currentContext
+        preparedMessages = nextTurnSnapshot.messages ?? []
         config = {
           ...config,
-          model: requestUpdate.model ?? config.model,
+          model: nextTurnSnapshot.model ?? config.model,
           reasoning:
-            requestUpdate.thinkingLevel === undefined
+            nextTurnSnapshot.thinkingLevel === undefined
               ? config.reasoning
-              : requestUpdate.thinkingLevel === "off"
+              : nextTurnSnapshot.thinkingLevel === "off"
                 ? undefined
-                : requestUpdate.thinkingLevel,
+                : nextTurnSnapshot.thinkingLevel,
         }
       }
+      if (pendingMessages.length === 0) {
+        pendingMessages = (await config.getSteeringMessages?.()) || []
+      }
+      await emit({ type: "turn_start" })
+    }
 
-      const message = await streamAssistantResponse(
-        currentContext,
-        config,
-        signal,
-        emit,
-        streamFunction
-      )
+    for (const message of declareToolChanges(currentContext, [
+      ...preparedMessages,
+      ...pendingMessages,
+    ])) {
+      await emit({ type: "message_start", message })
+      await emit({ type: "message_end", message })
+      currentContext.messages.push(message)
       newMessages.push(message)
+    }
+    pendingMessages = []
 
-      if (message.stopReason === "error" || message.stopReason === "aborted") {
-        lastCompletedTurn = {
-          message,
-          toolResults: [],
-          context: currentContext,
-          newMessages,
-        }
-        await config.finishTurn?.(lastCompletedTurn, signal)
-        await emit({ type: "turn_end", message, toolResults: [] })
-        await emit({ type: "agent_end", messages: newMessages })
-        return
-      }
+    const message = await streamAssistantResponse(
+      currentContext,
+      config,
+      signal,
+      emit,
+      streamFunction
+    )
+    newMessages.push(message)
 
-      const toolCalls = message.content.filter(
-        (c): c is AgentToolCall => c.type === "toolCall"
-      )
-      const toolResults: ToolResultMessage[] = []
-      hasMoreToolCalls = false
-
-      if (toolCalls.length > 0) {
-        const executedToolBatch =
-          message.stopReason === "length"
-            ? await failToolCallsFromTruncatedMessage(toolCalls, emit)
-            : await executeToolCalls(currentContext, message, config, signal, emit)
-
-        toolResults.push(...executedToolBatch.messages)
-        hasMoreToolCalls = !executedToolBatch.terminate
-        for (const result of toolResults) {
-          currentContext.messages.push(result)
-          newMessages.push(result)
-        }
-      }
-
+    if (message.stopReason === "error" || message.stopReason === "aborted") {
       lastCompletedTurn = {
         message,
-        toolResults,
+        toolResults: [],
         context: currentContext,
         newMessages,
       }
+      await config.finishTurn?.(lastCompletedTurn, signal)
+      await emit({ type: "turn_end", message, toolResults: [] })
+      await emit({ type: "agent_end", messages: newMessages })
+      return
+    }
 
-      const decision = await config.finishTurn?.(lastCompletedTurn, signal)
-      await emit({ type: "turn_end", message, toolResults })
+    const toolCalls = message.content.filter((c): c is AgentToolCall => c.type === "toolCall")
+    const toolResults: ToolResultMessage[] = []
+    let hasMoreToolCalls = false
 
-      if (decision?.action === "end") {
-        await emit({ type: "agent_end", messages: newMessages })
-        return
+    if (toolCalls.length > 0) {
+      const executedToolBatch =
+        message.stopReason === "length"
+          ? await failToolCallsFromTruncatedMessage(toolCalls, emit)
+          : await executeToolCalls(currentContext, message, config, signal, emit)
+
+      toolResults.push(...executedToolBatch.messages)
+      hasMoreToolCalls = !executedToolBatch.terminate
+      for (const result of toolResults) {
+        currentContext.messages.push(result)
+        newMessages.push(result)
       }
-
-      explicitContinuation = decision?.action === "continue"
-      pendingMessages = (await config.getSteeringMessages?.()) || []
-      if (hasMoreToolCalls || pendingMessages.length > 0) {
-        explicitContinuation = false
-      }
     }
 
-    const followUpMessages = (await config.getFollowUpMessages?.()) || []
-    if (followUpMessages.length > 0) {
-      explicitContinuation = false
-      pendingMessages = followUpMessages
-      continue
+    lastCompletedTurn = {
+      message,
+      toolResults,
+      context: currentContext,
+      newMessages,
     }
 
-    if (explicitContinuation) {
-      explicitContinuation = false
-      continue
+    const decision = await config.finishTurn?.(lastCompletedTurn, signal)
+    await emit({ type: "turn_end", message, toolResults })
+
+    if (decision?.action === "end") {
+      await emit({ type: "agent_end", messages: newMessages })
+      return
     }
 
-    break
+    pendingMessages = (await config.getSteeringMessages?.()) || []
+    continueLoop =
+      hasMoreToolCalls || pendingMessages.length > 0 || decision?.action === "continue"
   }
 
   await emit({ type: "agent_end", messages: newMessages })
@@ -301,10 +193,7 @@ async function runLoop(
 
 const NO_TOOL_CHANGES: ToolStateChanges = { toolsAdded: [], toolsRemoved: [] }
 
-function withToolChanges(
-  message: SystemMessage,
-  changes: ToolStateChanges
-): SystemMessage {
+function withToolChanges(message: SystemMessage, changes: ToolStateChanges): SystemMessage {
   const { toolsAdded: _added, toolsRemoved: _removed, ...rest } = message
   return {
     ...rest,
@@ -390,7 +279,7 @@ async function streamAssistantResponse(
     signal,
   })
 
-  const result = async (): Promise<AssistantMessage> =>
+  const resolveFinal = async (): Promise<AssistantMessage> =>
     Object.assign(await response.result(), {
       thinkingLevel: config.reasoning ?? "off",
     }) as AssistantMessage
@@ -398,13 +287,25 @@ async function streamAssistantResponse(
   let partialMessage: AssistantMessage | null = null
   let addedPartial = false
 
+  const finalizeStream = async (): Promise<AssistantMessage> => {
+    const finalMessage = await resolveFinal()
+    if (addedPartial) {
+      context.messages[context.messages.length - 1] = finalMessage
+    } else {
+      context.messages.push(finalMessage)
+      await emit({ type: "message_start", message: finalMessage })
+    }
+    await emit({ type: "message_end", message: finalMessage })
+    return finalMessage
+  }
+
   for await (const event of response) {
     switch (event.type) {
       case "start":
         partialMessage = event.partial
         context.messages.push(partialMessage)
         addedPartial = true
-        await emit({ type: "message_start", message: { ...partialMessage } })
+        await emit({ type: "message_start", message: partialMessage })
         break
       case "text_start":
       case "text_delta":
@@ -421,34 +322,17 @@ async function streamAssistantResponse(
           await emit({
             type: "message_update",
             assistantMessageEvent: event,
-            message: { ...partialMessage },
+            message: partialMessage,
           })
         }
         break
       case "done":
-      case "error": {
-        const finalMessage = await result()
-        if (addedPartial) {
-          context.messages[context.messages.length - 1] = finalMessage
-        } else {
-          context.messages.push(finalMessage)
-          await emit({ type: "message_start", message: { ...finalMessage } })
-        }
-        await emit({ type: "message_end", message: finalMessage })
-        return finalMessage
-      }
+      case "error":
+        return finalizeStream()
     }
   }
 
-  const finalMessage = await result()
-  if (addedPartial) {
-    context.messages[context.messages.length - 1] = finalMessage
-  } else {
-    context.messages.push(finalMessage)
-    await emit({ type: "message_start", message: { ...finalMessage } })
-  }
-  await emit({ type: "message_end", message: finalMessage })
-  return finalMessage
+  return finalizeStream()
 }
 
 async function failToolCallsFromTruncatedMessage(
@@ -492,7 +376,14 @@ async function executeToolCalls(
     (tc) => currentContext.tools?.find((t) => t.name === tc.name)?.executionMode === "sequential"
   )
   if (config.toolExecution === "sequential" || hasSequentialToolCall) {
-    return executeToolCallsSequential(currentContext, assistantMessage, toolCalls, config, signal, emit)
+    return executeToolCallsSequential(
+      currentContext,
+      assistantMessage,
+      toolCalls,
+      config,
+      signal,
+      emit
+    )
   }
   return executeToolCallsParallel(currentContext, assistantMessage, toolCalls, config, signal, emit)
 }
@@ -757,36 +648,6 @@ function emitToolExecutionUpdate(toolCall: AgentToolCall, emit: AgentEventEmit) 
       args: toolCall.arguments,
       partialResult,
     })
-}
-
-export async function runToolCall(
-  toolCall: AgentToolCall,
-  options: Pick<AgentLoopConfig, "beforeToolCall" | "afterToolCall"> & {
-    assistantMessage: AssistantMessage
-    context: AgentContext
-    tools?: AgentTool<any>[]
-    signal?: AbortSignal
-    onUpdate?: (partialResult: AgentToolResult<any>) => void | Promise<void>
-  }
-): Promise<AgentToolCallOutcome> {
-  const { assistantMessage, context, signal } = options
-  const preparation = await prepareToolCall(
-    context,
-    assistantMessage,
-    toolCall,
-    options,
-    signal,
-    options.tools
-  )
-  if (preparation.kind === "immediate") {
-    return { toolCall, result: preparation.result, isError: preparation.isError }
-  }
-  const executed = await executePreparedToolCall(
-    preparation,
-    signal,
-    options.onUpdate ?? (() => {})
-  )
-  return finalizeExecutedToolCall(context, assistantMessage, preparation, executed, options, signal)
 }
 
 async function executePreparedToolCall(

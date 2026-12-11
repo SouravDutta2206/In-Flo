@@ -26,7 +26,6 @@ import type {
   AgentState,
   AgentTool,
   FinishTurn,
-  PrepareRequest,
   QueueMode,
   StreamFn,
   ToolExecutionMode,
@@ -123,16 +122,15 @@ class PendingMessageQueue {
     return this.messages.length > 0
   }
 
-  peek(): AgentMessage[] {
-    if (this.mode === "all") return this.messages.slice()
-    const first = this.messages[0]
-    return first ? [first] : []
-  }
-
   drain(): AgentMessage[] {
-    const drained = this.peek()
-    this.messages = this.messages.slice(drained.length)
-    return drained
+    if (this.messages.length === 0) return []
+    if (this.mode === "all") {
+      const drained = this.messages
+      this.messages = []
+      return drained
+    }
+    const first = this.messages.shift()
+    return first ? [first] : []
   }
 
   clear(): void {
@@ -147,26 +145,21 @@ interface ActiveRun {
 }
 
 /**
- * Self-made stateful Agent wrapper around the low-level agent loop.
- * 1-1 feature parity with pi-agent-core's Agent plus first-class `cacheRetention` plumbing.
+ * Stateful Agent wrapper around the low-level agent loop with first-class
+ * `cacheRetention`, mid-turn steering, and tool gating.
  */
 export class Agent {
   private _state: MutableAgentState
   private listeners = new Set<AgentEventListener>()
   private steeringQueue: PendingMessageQueue
-  private followUpQueue: PendingMessageQueue
   private convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>
   private transformContext?: AgentLoopConfig["transformContext"]
   private streamFunction: StreamFn
   private getApiKey?: AgentLoopConfig["getApiKey"]
   private onPayload?: SimpleStreamOptions["onPayload"]
-  private onResponse?: SimpleStreamOptions["onResponse"]
-  private onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"]
   private beforeToolCall?: AgentLoopConfig["beforeToolCall"]
   private afterToolCall?: AgentLoopConfig["afterToolCall"]
   private finishTurn?: FinishTurn
-  private prepareRequest?: PrepareRequest
-  private prepareNextTurn?: AgentOptions["prepareNextTurn"]
   private prepareNextTurnWithContext?: AgentOptions["prepareNextTurnWithContext"]
   private activeRun?: ActiveRun
 
@@ -174,7 +167,6 @@ export class Agent {
   cacheRetention?: CacheRetention
   thinkingBudgets?: ThinkingBudgets
   transport: Transport
-  maxRetryDelayMs?: number
   toolExecution: ToolExecutionMode
   identity?: ClientIdentity
 
@@ -185,21 +177,15 @@ export class Agent {
     this.streamFunction = options.streamFn
     this.getApiKey = options.getApiKey
     this.onPayload = options.onPayload
-    this.onResponse = options.onResponse
-    this.onProviderStreamEvent = options.onProviderStreamEvent
     this.beforeToolCall = options.beforeToolCall
     this.afterToolCall = options.afterToolCall
     this.finishTurn = options.finishTurn
-    this.prepareRequest = options.prepareRequest
-    this.prepareNextTurn = options.prepareNextTurn
     this.prepareNextTurnWithContext = options.prepareNextTurnWithContext
     this.steeringQueue = new PendingMessageQueue(options.steeringMode ?? "one-at-a-time")
-    this.followUpQueue = new PendingMessageQueue(options.followUpMode ?? "one-at-a-time")
     this.sessionId = options.sessionId
     this.cacheRetention = options.cacheRetention
     this.thinkingBudgets = options.thinkingBudgets
     this.transport = options.transport ?? "auto"
-    this.maxRetryDelayMs = options.maxRetryDelayMs
     this.toolExecution = options.toolExecution ?? "parallel"
     this.identity = options.identity
   }
@@ -223,42 +209,16 @@ export class Agent {
     return this.steeringQueue.mode
   }
 
-  set followUpMode(mode: QueueMode) {
-    this.followUpQueue.mode = mode
-  }
-
-  get followUpMode(): QueueMode {
-    return this.followUpQueue.mode
-  }
-
   steer(message: AgentMessage): void {
     this.steeringQueue.enqueue(message)
-  }
-
-  followUp(message: AgentMessage): void {
-    this.followUpQueue.enqueue(message)
   }
 
   clearSteeringQueue(): void {
     this.steeringQueue.clear()
   }
 
-  clearFollowUpQueue(): void {
-    this.followUpQueue.clear()
-  }
-
-  clearAllQueues(): void {
-    this.clearSteeringQueue()
-    this.clearFollowUpQueue()
-  }
-
   hasQueuedMessages(): boolean {
-    return this.steeringQueue.hasItems() || this.followUpQueue.hasItems()
-  }
-
-  peekQueuedMessages(): AgentMessage[] {
-    const steering = this.steeringQueue.peek()
-    return steering.length > 0 ? steering : this.followUpQueue.peek()
+    return this.steeringQueue.hasItems()
   }
 
   get signal(): AbortSignal | undefined {
@@ -281,9 +241,8 @@ export class Agent {
     this._state.messages = baseline ? [baseline] : []
     this._state.isStreaming = false
     this._state.streamingMessage = undefined
-    this._state.pendingToolCalls = new Set()
+    this._state.pendingToolCalls.clear()
     this._state.errorMessage = undefined
-    this.clearFollowUpQueue()
     this.clearSteeringQueue()
   }
 
@@ -293,7 +252,7 @@ export class Agent {
   ): Promise<void> {
     if (this.activeRun) {
       throw new Error(
-        "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."
+        "Agent is already processing a prompt. Use steer() to queue messages, or wait for completion."
       )
     }
     const messages = this.normalizePromptInput(input, images)
@@ -312,11 +271,6 @@ export class Agent {
       const queuedSteering = this.steeringQueue.drain()
       if (queuedSteering.length > 0) {
         await this.runPromptMessages(queuedSteering, { skipInitialSteeringPoll: true })
-        return
-      }
-      const queuedFollowUps = this.followUpQueue.drain()
-      if (queuedFollowUps.length > 0) {
-        await this.runPromptMessages(queuedFollowUps)
         return
       }
       throw new Error("Cannot continue from message role: assistant")
@@ -382,26 +336,16 @@ export class Agent {
       sessionId: this.sessionId,
       cacheRetention: this.cacheRetention,
       onPayload: this.onPayload,
-      onResponse: this.onResponse,
-      onProviderStreamEvent: this.onProviderStreamEvent,
       transport: this.transport,
       thinkingBudgets: this.thinkingBudgets,
-      maxRetryDelayMs: this.maxRetryDelayMs,
       identity: this.identity,
       toolExecution: this.toolExecution,
       beforeToolCall: this.beforeToolCall,
       afterToolCall: this.afterToolCall,
       finishTurn: this.finishTurn,
-      prepareRequest: this.prepareRequest,
-      prepareNextTurn:
-        this.prepareNextTurnWithContext || this.prepareNextTurn
-          ? async (context) => {
-              if (this.prepareNextTurnWithContext) {
-                return await this.prepareNextTurnWithContext(context, this.signal)
-              }
-              return await this.prepareNextTurn?.(this.signal)
-            }
-          : undefined,
+      prepareNextTurn: this.prepareNextTurnWithContext
+        ? (context) => this.prepareNextTurnWithContext!(context, this.signal)
+        : undefined,
       convertToLlm: this.convertToLlm,
       transformContext: this.transformContext,
       getApiKey: this.getApiKey,
@@ -412,7 +356,6 @@ export class Agent {
         }
         return this.steeringQueue.drain()
       },
-      getFollowUpMessages: async () => this.followUpQueue.drain(),
     }
   }
 
@@ -460,7 +403,7 @@ export class Agent {
   private finishRun(): void {
     this._state.isStreaming = false
     this._state.streamingMessage = undefined
-    this._state.pendingToolCalls = new Set()
+    this._state.pendingToolCalls.clear()
     this.activeRun?.resolve()
     this.activeRun = undefined
   }
@@ -468,8 +411,6 @@ export class Agent {
   private async processEvents(event: AgentEvent): Promise<void> {
     switch (event.type) {
       case "message_start":
-        this._state.streamingMessage = event.message
-        break
       case "message_update":
         this._state.streamingMessage = event.message
         break
@@ -477,18 +418,12 @@ export class Agent {
         this._state.streamingMessage = undefined
         this._state.messages.push(event.message)
         break
-      case "tool_execution_start": {
-        const pendingToolCalls = new Set(this._state.pendingToolCalls)
-        pendingToolCalls.add(event.toolCallId)
-        this._state.pendingToolCalls = pendingToolCalls
+      case "tool_execution_start":
+        this._state.pendingToolCalls.add(event.toolCallId)
         break
-      }
-      case "tool_execution_end": {
-        const pendingToolCalls = new Set(this._state.pendingToolCalls)
-        pendingToolCalls.delete(event.toolCallId)
-        this._state.pendingToolCalls = pendingToolCalls
+      case "tool_execution_end":
+        this._state.pendingToolCalls.delete(event.toolCallId)
         break
-      }
       case "turn_end":
         if (event.message.role === "assistant" && event.message.errorMessage) {
           this._state.errorMessage = event.message.errorMessage

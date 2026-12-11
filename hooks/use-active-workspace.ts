@@ -19,71 +19,41 @@ export function resolveActiveWorkspace(input: {
   includeOutsideCodeSpace?: boolean
 }): ActiveWorkspaceState {
   const isEphemeral = Boolean(input.currentThread?.ephemeral)
-  const allowed =
-    !isEphemeral && (input.includeOutsideCodeSpace === true || input.activeSpace === "code")
-
-  if (!allowed) {
-    return {
-      activeProject: null,
-      workspaceRoot: null,
-      projectName: "Workspace",
-      isEphemeral,
-    }
+  if (isEphemeral || (input.includeOutsideCodeSpace !== true && input.activeSpace !== "code")) {
+    return { activeProject: null, workspaceRoot: null, projectName: "Workspace", isEphemeral }
   }
 
-  let activeProject: Project | null = null
-  if (input.currentThread?.projectId) {
-    activeProject = input.projects.find((p) => p.id === input.currentThread?.projectId) ?? null
-  }
-  if (!activeProject && input.currentThread?.workspacePath) {
-    const lower = input.currentThread.workspacePath.toLowerCase()
-    activeProject = input.projects.find((p) => p.rootPath.toLowerCase() === lower) ?? null
-  }
-  if (!activeProject && !input.currentThread?.workspacePath) {
-    activeProject = input.projects[0] ?? null
-  }
-
-  const workspaceRoot =
-    input.currentThread?.workspacePath ||
-    activeProject?.rootPath ||
-    input.defaultWorkspace ||
+  const thread = input.currentThread
+  const activeProject =
+    (thread?.projectId && input.projects.find((p) => p.id === thread.projectId)) ||
+    (thread?.workspacePath && input.projects.find((p) => p.rootPath.toLowerCase() === thread.workspacePath!.toLowerCase())) ||
+    (!thread?.workspacePath ? input.projects[0] : null) ||
     null
 
+  const workspaceRoot = thread?.workspacePath || activeProject?.rootPath || input.defaultWorkspace || null
   const projectName =
-    activeProject?.name ||
-    (workspaceRoot
-      ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot
-      : "Workspace")
+    activeProject?.name || (workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot : "Workspace")
 
-  return {
-    activeProject,
-    workspaceRoot,
-    projectName,
-    isEphemeral,
-  }
+  return { activeProject, workspaceRoot, projectName, isEphemeral }
 }
 
-export function useActiveWorkspace(options?: {
-  includeOutsideCodeSpace?: boolean
-}): ActiveWorkspaceState {
+export function useActiveWorkspace(options?: { includeOutsideCodeSpace?: boolean }): ActiveWorkspaceState {
   const { activeSpace, currentThread, projects, settings } = useChat()
   const includeOutsideCodeSpace = options?.includeOutsideCodeSpace === true
+  const hasThread = currentThread != null
+  const projectId = currentThread?.projectId ?? null
+  const workspacePath = currentThread?.workspacePath ?? null
+  const ephemeral = currentThread?.ephemeral
 
   return useMemo(
     () =>
       resolveActiveWorkspace({
         activeSpace,
-        currentThread,
+        currentThread: hasThread ? { projectId, workspacePath, ephemeral } : null,
         projects,
         defaultWorkspace: settings.defaultWorkspace,
         includeOutsideCodeSpace,
       }),
-    [
-      activeSpace,
-      currentThread,
-      projects,
-      settings.defaultWorkspace,
-      includeOutsideCodeSpace,
-    ]
+    [activeSpace, hasThread, projectId, workspacePath, ephemeral, projects, settings.defaultWorkspace, includeOutsideCodeSpace]
   )
 }

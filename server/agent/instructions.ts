@@ -6,10 +6,8 @@ import type {
 } from "@/types/agent"
 
 /**
- * Keep Codex developer_instructions safely below Codex's 4,000-byte per-entry cap,
- * and keep overall In-Flo injected instruction overhead tight across all harnesses.
+ * Keep overall In-Flo injected instruction overhead tight across all harnesses.
  */
-export const INFLO_CODEX_INSTRUCTIONS_MAX_BYTES = 3_600
 export const INFLO_BUILTIN_PROMPT_MAX_BYTES = 8_000
 export const INFLO_ACP_INSTRUCTIONS_MAX_BYTES = 3_000
 
@@ -241,23 +239,6 @@ export function supportsStandardAcpSystemPrompt(
   const sessionCaps = (caps as Record<string, unknown>).sessionCapabilities
   if (!sessionCaps || typeof sessionCaps !== "object") return false
   return Boolean((sessionCaps as Record<string, unknown>).systemPrompt)
-}
-
-/**
- * Build CLI-specific Codex `-c developer_instructions=...` launch arguments.
- * Keeps the payload strictly below Codex's 4,000-byte entry cap.
- */
-export function buildCodexDeveloperInstructionArgs(opts: {
-  workspacePath?: string | null
-}): string[] {
-  const text = buildAcpAgentInstructions({
-    harness: "Codex",
-    workspacePath: opts.workspacePath,
-  })
-  if (utf8ByteLength(text) > INFLO_CODEX_INSTRUCTIONS_MAX_BYTES) {
-    return []
-  }
-  return ["-c", `developer_instructions=${JSON.stringify(text)}`]
 }
 
 /**

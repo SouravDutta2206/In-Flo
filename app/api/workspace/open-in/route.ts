@@ -1,450 +1,262 @@
 import fs from "node:fs"
-import os from "node:os"
+import fsp from "node:fs/promises"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import { spawn, type SpawnOptions } from "node:child_process"
 import { NextRequest, NextResponse } from "next/server"
+import { runtimeHomedir, runtimePathJoin, runtimeTmpdir } from "@/server/agent/auth/env-hygiene"
+import { jsonError } from "@/server/http/route-helpers"
 import { ensureValidWorkspace, resolveWorkspacePath } from "@/server/tools/workspace-guard"
 
 export const runtime = "nodejs"
 
 export type EditorId =
-  | "cursor"
-  | "antigravity"
-  | "vscode"
-  | "vscode-insiders"
-  | "windsurf"
-  | "vscodium"
-  | "zed"
-  | "trae"
-  | "kiro"
-  | "idea"
-  | "webstorm"
-  | "pycharm"
-  | "goland"
-  | "rustrover"
-  | "clion"
-  | "rider"
-  | "phpstorm"
-  | "explorer"
+  | "cursor" | "antigravity" | "vscode" | "vscode-insiders" | "windsurf" | "vscodium"
+  | "zed" | "trae" | "kiro" | "idea" | "webstorm" | "pycharm" | "goland"
+  | "rustrover" | "clion" | "rider" | "phpstorm" | "explorer"
 
-export interface DetectedEditor {
-  id: EditorId
-  label: string
-  command: string
-}
+export interface DetectedEditor { id: EditorId; label: string; command: string }
 
+type LaunchStyle = "goto" | "direct-path" | "line-column"
+type RawSpec = readonly [Exclude<EditorId, "explorer">, string, readonly string[], LaunchStyle, (readonly string[])?, (readonly string[])?]
 interface EditorSpec {
   id: Exclude<EditorId, "explorer">
   label: string
   commands: readonly string[]
-  launchStyle: "goto" | "direct-path" | "line-column"
+  launchStyle: LaunchStyle
   winInstallNames?: readonly string[]
   macAppNames?: readonly string[]
 }
 
-const EDITOR_SPECS: readonly EditorSpec[] = [
-  {
-    id: "cursor",
-    label: "Cursor",
-    commands: ["cursor"],
-    launchStyle: "goto",
-    winInstallNames: ["cursor", "Cursor"],
-    macAppNames: ["Cursor"],
-  },
-  {
-    id: "antigravity",
-    label: "Antigravity",
-    commands: ["antigravity-ide", "agy-ide", "antigravity"],
-    launchStyle: "goto",
-    winInstallNames: ["Antigravity", "Antigravity IDE"],
-    macAppNames: ["Antigravity IDE", "Antigravity"],
-  },
-  {
-    id: "vscode",
-    label: "VS Code",
-    commands: ["code"],
-    launchStyle: "goto",
-    winInstallNames: ["Microsoft VS Code"],
-    macAppNames: ["Visual Studio Code"],
-  },
-  {
-    id: "vscode-insiders",
-    label: "VS Code Insiders",
-    commands: ["code-insiders"],
-    launchStyle: "goto",
-    winInstallNames: ["Microsoft VS Code Insiders"],
-    macAppNames: ["Visual Studio Code - Insiders"],
-  },
-  {
-    id: "windsurf",
-    label: "Windsurf",
-    commands: ["windsurf"],
-    launchStyle: "goto",
-    winInstallNames: ["Windsurf"],
-    macAppNames: ["Windsurf"],
-  },
-  {
-    id: "vscodium",
-    label: "VSCodium",
-    commands: ["codium"],
-    launchStyle: "goto",
-    winInstallNames: ["VSCodium"],
-    macAppNames: ["VSCodium"],
-  },
-  {
-    id: "zed",
-    label: "Zed",
-    commands: ["zed", "zeditor"],
-    launchStyle: "direct-path",
-    winInstallNames: ["Zed"],
-    macAppNames: ["Zed"],
-  },
-  {
-    id: "trae",
-    label: "Trae",
-    commands: ["trae"],
-    launchStyle: "goto",
-    winInstallNames: ["Trae"],
-    macAppNames: ["Trae"],
-  },
-  {
-    id: "kiro",
-    label: "Kiro",
-    commands: ["kiro"],
-    launchStyle: "goto",
-    winInstallNames: ["Kiro"],
-    macAppNames: ["Kiro"],
-  },
-  {
-    id: "idea",
-    label: "IntelliJ IDEA",
-    commands: ["idea"],
-    launchStyle: "line-column",
-    winInstallNames: ["IntelliJ IDEA", "IntelliJ IDEA Community Edition", "IntelliJ IDEA Ultimate"],
-    macAppNames: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
-  },
-  {
-    id: "webstorm",
-    label: "WebStorm",
-    commands: ["webstorm"],
-    launchStyle: "line-column",
-    winInstallNames: ["WebStorm"],
-    macAppNames: ["WebStorm"],
-  },
-  {
-    id: "pycharm",
-    label: "PyCharm",
-    commands: ["pycharm"],
-    launchStyle: "line-column",
-    winInstallNames: ["PyCharm", "PyCharm Community Edition"],
-    macAppNames: ["PyCharm", "PyCharm CE"],
-  },
-  {
-    id: "goland",
-    label: "GoLand",
-    commands: ["goland"],
-    launchStyle: "line-column",
-    winInstallNames: ["GoLand"],
-    macAppNames: ["GoLand"],
-  },
-  {
-    id: "rustrover",
-    label: "RustRover",
-    commands: ["rustrover"],
-    launchStyle: "line-column",
-    winInstallNames: ["RustRover"],
-    macAppNames: ["RustRover"],
-  },
-  {
-    id: "clion",
-    label: "CLion",
-    commands: ["clion"],
-    launchStyle: "line-column",
-    winInstallNames: ["CLion"],
-    macAppNames: ["CLion"],
-  },
-  {
-    id: "rider",
-    label: "Rider",
-    commands: ["rider"],
-    launchStyle: "line-column",
-    winInstallNames: ["JetBrains Rider", "Rider"],
-    macAppNames: ["Rider", "JetBrains Rider"],
-  },
-  {
-    id: "phpstorm",
-    label: "PhpStorm",
-    commands: ["phpstorm"],
-    launchStyle: "line-column",
-    winInstallNames: ["PhpStorm"],
-    macAppNames: ["PhpStorm"],
-  },
+const RAW_SPECS: readonly RawSpec[] = [
+  ["cursor", "Cursor", ["cursor"], "goto", ["cursor", "Cursor"]],
+  ["antigravity", "Antigravity", ["antigravity-ide", "agy-ide", "antigravity"], "goto", ["Antigravity", "Antigravity IDE"], ["Antigravity IDE", "Antigravity"]],
+  ["vscode", "VS Code", ["code"], "goto", ["Microsoft VS Code"], ["Visual Studio Code"]],
+  ["vscode-insiders", "VS Code Insiders", ["code-insiders"], "goto", ["Microsoft VS Code Insiders"], ["Visual Studio Code - Insiders"]],
+  ["windsurf", "Windsurf", ["windsurf"], "goto"],
+  ["vscodium", "VSCodium", ["codium"], "goto"],
+  ["zed", "Zed", ["zed", "zeditor"], "direct-path"],
+  ["trae", "Trae", ["trae"], "goto"],
+  ["kiro", "Kiro", ["kiro"], "goto"],
+  ["idea", "IntelliJ IDEA", ["idea"], "line-column", ["IntelliJ IDEA", "IntelliJ IDEA Community Edition", "IntelliJ IDEA Ultimate"], ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"]],
+  ["webstorm", "WebStorm", ["webstorm"], "line-column"],
+  ["pycharm", "PyCharm", ["pycharm"], "line-column", ["PyCharm", "PyCharm Community Edition"], ["PyCharm", "PyCharm CE"]],
+  ["goland", "GoLand", ["goland"], "line-column"],
+  ["rustrover", "RustRover", ["rustrover"], "line-column"],
+  ["clion", "CLion", ["clion"], "line-column"],
+  ["rider", "Rider", ["rider"], "line-column", ["JetBrains Rider", "Rider"], ["Rider", "JetBrains Rider"]],
+  ["phpstorm", "PhpStorm", ["phpstorm"], "line-column"],
 ]
 
-function isExecutableFile(filePath: string): boolean {
+const EDITOR_SPECS: readonly EditorSpec[] = RAW_SPECS.map(([id, label, commands, launchStyle, winInstallNames, macAppNames]) => ({
+  id, label, commands, launchStyle, winInstallNames, macAppNames,
+}))
+const EDITOR_SPEC_BY_ID = new Map(EDITOR_SPECS.map((s) => [s.id, s]))
+const EDITOR_CACHE_TTL_MS = 5 * 60 * 1000
+const IS_WIN = process.platform === "win32"
+
+interface DiscoveryCache { editors: DetectedEditor[]; executables: Map<EditorId, string>; expiresAt: number }
+interface DiscoveryContext { pathDirs: Array<{ dir: string; files: Set<string> }>; winPathExts: string[]; winRoots: string[]; winDirListings: Map<string, string[]> }
+
+let discoveryCache: DiscoveryCache | null = null
+let discoveryInFlight: Promise<DiscoveryCache> | null = null
+
+async function isExecutableFile(filePath: string): Promise<boolean> {
   try {
-    const stat = fs.statSync(filePath)
-    if (!stat.isFile()) return false
-    if (process.platform !== "win32") {
-      fs.accessSync(filePath, fs.constants.X_OK)
-    }
+    if (!(await fsp.stat(filePath)).isFile()) return false
+    if (!IS_WIN) await fsp.access(filePath, fs.constants.X_OK)
     return true
-  } catch {
-    return false
+  } catch { return false }
+}
+
+async function firstExecutable(candidates: Iterable<string>): Promise<string | null> {
+  for (const c of candidates) if (await isExecutableFile(c)) return c
+  return null
+}
+
+const readDirNamesSafe = (dir: string) => fsp.readdir(dir).catch(() => [] as string[])
+
+async function createDiscoveryContext(): Promise<DiscoveryContext> {
+  const seen = new Set<string>()
+  const rawPathDirs: string[] = []
+  for (const part of (process.env.PATH || process.env.Path || process.env.path || "").split(IS_WIN ? ";" : ":")) {
+    const cleaned = part.trim().replace(/^"(.*)"$/, "$1")
+    const key = IS_WIN ? cleaned.toLowerCase() : cleaned
+    if (cleaned && !seen.has(key)) { seen.add(key); rawPathDirs.push(cleaned) }
   }
+
+  const winPathExts = IS_WIN
+    ? Array.from(new Set([...(process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").map((e) => e.trim().toLowerCase()).filter(Boolean), ".cmd", ".exe", ".bat"]))
+    : []
+  const winRoots = IS_WIN
+    ? [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs"), process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.ProgramW6432].filter((v): v is string => Boolean(v))
+    : []
+  const winScanDirs = IS_WIN ? Array.from(new Set(winRoots.flatMap((r) => [r, path.join(r, "JetBrains")]))) : []
+
+  const [pathListings, winListings] = await Promise.all([
+    Promise.all(rawPathDirs.map(async (dir) => {
+      const names = await readDirNamesSafe(dir)
+      return { dir, files: new Set(IS_WIN ? names.map((n) => n.toLowerCase()) : names) }
+    })),
+    Promise.all(winScanDirs.map(async (dir) => [dir, await readDirNamesSafe(dir)] as const)),
+  ])
+  return { pathDirs: pathListings.filter((e) => e.files.size > 0), winPathExts, winRoots, winDirListings: new Map(winListings) }
 }
 
-function getPathEntries(): string[] {
-  const raw = process.env.PATH || process.env.Path || process.env.path || ""
-  const sep = process.platform === "win32" ? ";" : ":"
-  return raw
-    .split(sep)
-    .map((p) => p.trim().replace(/^"(.*)"$/, "$1"))
-    .filter(Boolean)
-}
-
-function getWindowsPathExts(): string[] {
-  const raw = process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD"
-  const exts = raw
-    .split(";")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean)
-  for (const required of [".cmd", ".exe", ".bat"]) {
-    if (!exts.includes(required)) exts.push(required)
-  }
-  return exts
-}
-
-function findOnPath(command: string): string | null {
-  const dirs = getPathEntries()
-  if (process.platform === "win32") {
-    const exts = getWindowsPathExts()
-    const hasExt = /\.[a-z0-9]+$/i.test(command)
-    for (const dir of dirs) {
-      if (hasExt) {
-        const full = path.join(dir, command)
-        if (isExecutableFile(full)) return full
-      } else {
-        for (const ext of exts) {
-          const full = path.join(dir, `${command}${ext}`)
-          if (isExecutableFile(full)) return full
-        }
-      }
+async function findOnPath(command: string, ctx: DiscoveryContext): Promise<string | null> {
+  const candidates = IS_WIN
+    ? (/\.[a-z0-9]+$/i.test(command) ? [command.toLowerCase()] : ctx.winPathExts.map((ext) => `${command.toLowerCase()}${ext}`))
+    : [command]
+  for (const { dir, files } of ctx.pathDirs) {
+    for (const c of candidates) {
+      if (files.has(c) && (await isExecutableFile(path.join(dir, c)))) return path.join(dir, c)
     }
-    return null
-  }
-
-  for (const dir of dirs) {
-    const full = path.join(dir, command)
-    if (isExecutableFile(full)) return full
   }
   return null
 }
 
-function findInStandardInstallDirs(spec: EditorSpec): string | null {
-  const platform = process.platform
-  const primaryCmd = spec.commands[0]
+async function findInStandardInstallDirs(spec: EditorSpec, ctx: DiscoveryContext): Promise<string | null> {
+  const primaryCmd = spec.commands[0]!
   const isJetBrains = spec.launchStyle === "line-column"
 
-  if (platform === "win32") {
-    const roots = [
-      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Programs") : null,
-      process.env.ProgramFiles || null,
-      process.env["ProgramFiles(x86)"] || null,
-      process.env.ProgramW6432 || null,
-    ].filter((v): v is string => Boolean(v))
-
+  if (IS_WIN) {
     const names = spec.winInstallNames ?? [spec.label]
-
     if (isJetBrains) {
       if (process.env.LOCALAPPDATA) {
-        const toolbox = path.join(
-          process.env.LOCALAPPDATA,
-          "JetBrains",
-          "Toolbox",
-          "scripts",
-          `${primaryCmd}.cmd`
-        )
-        if (isExecutableFile(toolbox)) return toolbox
+        const toolbox = path.join(process.env.LOCALAPPDATA, "JetBrains", "Toolbox", "scripts", `${primaryCmd}.cmd`)
+        if (await isExecutableFile(toolbox)) return toolbox
       }
-      for (const root of roots) {
+      const candidates: string[] = []
+      for (const root of ctx.winRoots) {
         for (const dir of [root, path.join(root, "JetBrains")]) {
-          let entries: string[] = []
-          try {
-            entries = fs.readdirSync(dir)
-          } catch {
-            continue
-          }
-          for (const entry of entries) {
+          for (const entry of ctx.winDirListings.get(dir) ?? []) {
             if (names.some((n) => entry === n || entry.startsWith(`${n} `))) {
-              for (const exe of [`${primaryCmd}64.exe`, `${primaryCmd}.exe`]) {
-                const candidate = path.join(dir, entry, "bin", exe)
-                if (isExecutableFile(candidate)) return candidate
-              }
+              candidates.push(path.join(dir, entry, "bin", `${primaryCmd}64.exe`), path.join(dir, entry, "bin", `${primaryCmd}.exe`))
             }
           }
         }
       }
-      return null
+      return firstExecutable(candidates)
     }
-
-    for (const root of roots) {
-      for (const name of names) {
-        for (const cmd of spec.commands) {
-          const candidates = [
+    return firstExecutable(
+      ctx.winRoots.flatMap((root) =>
+        names.flatMap((name) =>
+          spec.commands.flatMap((cmd) => [
             path.join(root, name, "bin", `${cmd}.cmd`),
             path.join(root, name, "resources", "app", "bin", `${cmd}.cmd`),
             path.join(root, name, "bin", `${cmd}.exe`),
             path.join(root, name, `${cmd}.exe`),
-          ]
-          for (const candidate of candidates) {
-            if (isExecutableFile(candidate)) return candidate
-          }
-        }
-      }
-    }
-    return null
+          ])
+        )
+      )
+    )
   }
 
-  if (platform === "darwin") {
-    const home = os.homedir()
-    const appRoots = [path.join(home, "Applications"), "/Applications"]
+  if (process.platform === "darwin") {
     const names = spec.macAppNames ?? [spec.label]
-    for (const appRoot of appRoots) {
-      for (const name of names) {
-        const contents = path.join(appRoot, `${name}.app`, "Contents")
-        const candidates = isJetBrains
-          ? [path.join(contents, "MacOS", primaryCmd)]
-          : spec.id === "zed"
-            ? [path.join(contents, "MacOS", "cli")]
-            : [
-                ...spec.commands.map((c) => path.join(contents, "Resources", "app", "bin", c)),
-                path.join(contents, "Resources", "app", "bin", "code"),
-              ]
-        for (const candidate of candidates) {
-          if (isExecutableFile(candidate)) return candidate
+    return firstExecutable(
+      [runtimePathJoin(runtimeHomedir(), "Applications"), "/Applications"].flatMap((appRoot) =>
+        names.flatMap((name) => {
+          const c = path.join(appRoot, `${name}.app`, "Contents")
+          if (isJetBrains) return [path.join(c, "MacOS", primaryCmd)]
+          if (spec.id === "zed") return [path.join(c, "MacOS", "cli")]
+          return [...spec.commands.map((cmd) => path.join(c, "Resources", "app", "bin", cmd)), path.join(c, "Resources", "app", "bin", "code")]
+        })
+      )
+    )
+  }
+
+  const linuxDirs = [runtimePathJoin(runtimeHomedir(), ".local", "bin"), "/usr/local/bin", "/usr/bin", "/snap/bin"]
+  return firstExecutable(linuxDirs.flatMap((dir) => spec.commands.map((cmd) => path.join(dir, cmd))))
+}
+
+async function discoverEditors(forceRefresh = false): Promise<DiscoveryCache> {
+  if (!forceRefresh && discoveryCache && Date.now() < discoveryCache.expiresAt) return discoveryCache
+  if (!forceRefresh && discoveryInFlight) return discoveryInFlight
+
+  const run = (async (): Promise<DiscoveryCache> => {
+    const ctx = await createDiscoveryContext()
+    const resolved = await Promise.all(
+      EDITOR_SPECS.map(async (spec) => {
+        for (const cmd of spec.commands) {
+          const onPath = await findOnPath(cmd, ctx)
+          if (onPath) return { spec, executable: onPath }
         }
-      }
+        return { spec, executable: await findInStandardInstallDirs(spec, ctx) }
+      })
+    )
+    const editors: DetectedEditor[] = []
+    const executables = new Map<EditorId, string>()
+    for (const { spec, executable } of resolved) {
+      if (executable) { editors.push({ id: spec.id, label: spec.label, command: executable }); executables.set(spec.id, executable) }
     }
-    return null
-  }
+    const expCmd = IS_WIN ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open"
+    const expLabel = IS_WIN ? "File Explorer" : process.platform === "darwin" ? "Finder" : "File Manager"
+    editors.push({ id: "explorer", label: expLabel, command: expCmd })
+    executables.set("explorer", expCmd)
+    return (discoveryCache = { editors, executables, expiresAt: Date.now() + EDITOR_CACHE_TTL_MS })
+  })()
 
-  // Linux fallback dirs
-  const home = os.homedir()
-  const linuxDirs = [path.join(home, ".local", "bin"), "/usr/local/bin", "/usr/bin", "/snap/bin"]
-  for (const dir of linuxDirs) {
-    for (const cmd of spec.commands) {
-      const candidate = path.join(dir, cmd)
-      if (isExecutableFile(candidate)) return candidate
-    }
-  }
-  return null
-}
-
-function resolveEditorExecutable(spec: EditorSpec): string | null {
-  for (const cmd of spec.commands) {
-    const onPath = findOnPath(cmd)
-    if (onPath) return onPath
-  }
-  return findInStandardInstallDirs(spec)
-}
-
-function explorerLabel(): string {
-  if (process.platform === "win32") return "File Explorer"
-  if (process.platform === "darwin") return "Finder"
-  return "File Manager"
+  discoveryInFlight = run
+  try { return await run } finally { if (discoveryInFlight === run) discoveryInFlight = null }
 }
 
 function cleanSpawnEnv(): NodeJS.ProcessEnv {
-  // Match T3 Code: strip ELECTRON_RUN_AS_NODE so launched Electron IDEs don't run as Node and exit
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   return env
 }
 
-function awaitDetachedSpawn(createChild: () => ChildProcess): Promise<void> {
+function spawnDetached(command: string, args: string[], opts: SpawnOptions): Promise<void> {
   return new Promise((resolve, reject) => {
-    let child: ChildProcess
     try {
-      child = createChild()
-    } catch (err) {
-      reject(err)
-      return
-    }
-    child.once("error", (err) => reject(err))
-    child.once("spawn", () => {
-      child.unref()
-      resolve()
-    })
+      const child = spawn(command, args, { detached: true, stdio: "ignore", ...opts })
+      child.once("error", reject)
+      child.once("spawn", () => { child.unref(); resolve() })
+    } catch (err) { reject(err) }
   })
 }
 
-function quoteCmdArg(arg: string): string {
-  // Quote for cmd.exe /s /c ""exe" "arg1" "arg2""
-  return `"${arg.replace(/"/g, '""')}"`
+async function launchExplorer(targetAbs: string, isFile: boolean, reveal: boolean, env: NodeJS.ProcessEnv): Promise<void> {
+  if (IS_WIN) {
+    const exe = path.join(process.env.SYSTEMROOT || process.env.windir || "C:\\Windows", "explorer.exe")
+    const winTarget = targetAbs.replace(/\//g, "\\")
+    if (reveal && isFile) return spawnDetached(exe, [`/select,"${winTarget}"`], { env, windowsVerbatimArguments: true })
+    return spawnDetached(exe, [isFile ? path.dirname(winTarget) : winTarget], { env })
+  }
+  const folder = isFile ? path.dirname(targetAbs) : targetAbs
+  return process.platform === "darwin"
+    ? spawnDetached("open", reveal && isFile ? ["-R", targetAbs] : [folder], { env })
+    : spawnDetached("xdg-open", [folder], { env })
 }
 
-function buildEditorArgs(
-  spec: EditorSpec,
-  targetAbs: string,
-  root: string,
-  isFile: boolean,
-  line: number | null
-): string[] {
+async function launchEditorExecutable(executable: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+  if (IS_WIN && /\.(?:cmd|bat)$/i.test(executable)) {
+    const quote = (a: string) => `"${a.replace(/"/g, '""')}"`
+    const cmdLine = `"${[quote(executable), ...args.map(quote)].join(" ")}"`
+    return spawnDetached(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", cmdLine], { env, windowsHide: true, windowsVerbatimArguments: true })
+  }
+  return spawnDetached(executable, args, { env, windowsHide: true })
+}
+
+function buildEditorArgs(spec: EditorSpec, targetAbs: string, root: string, isFile: boolean, line: number | null): string[] {
   const positioned = isFile && line !== null ? `${targetAbs}:${line}` : targetAbs
-  switch (spec.launchStyle) {
-    case "direct-path":
-      return [positioned]
-    case "goto":
-      if (!isFile) return ["--new-window", targetAbs]
-      return line !== null ? ["--goto", positioned] : [targetAbs]
-    case "line-column":
-      if (isFile && line !== null) {
-        return [root, "--line", String(line), targetAbs]
-      }
-      return [targetAbs]
-  }
+  if (spec.launchStyle === "direct-path") return [positioned]
+  if (spec.launchStyle === "goto") return !isFile ? ["--new-window", targetAbs] : line !== null ? ["--goto", positioned] : [targetAbs]
+  return isFile && line !== null ? [root, "--line", String(line), targetAbs] : [targetAbs]
 }
 
-export async function GET() {
-  const editors: DetectedEditor[] = []
-
-  for (const spec of EDITOR_SPECS) {
-    const resolved = resolveEditorExecutable(spec)
-    if (resolved) {
-      editors.push({
-        id: spec.id,
-        label: spec.label,
-        command: resolved,
-      })
-    }
+async function resolveEditorForLaunch(editorId: string): Promise<{ spec: EditorSpec; executable: string } | { response: NextResponse }> {
+  const spec = EDITOR_SPEC_BY_ID.get(editorId as EditorSpec["id"])
+  if (!spec) return { response: NextResponse.json({ error: `Unsupported editor: ${editorId}` }, { status: 400 }) }
+  const executable = (await discoverEditors()).executables.get(spec.id)
+  if (!executable) {
+    return { response: NextResponse.json({ error: `${spec.label} is not installed or could not be found.` }, { status: 404 }) }
   }
-
-  editors.push({
-    id: "explorer",
-    label: explorerLabel(),
-    command:
-      process.platform === "win32"
-        ? "explorer.exe"
-        : process.platform === "darwin"
-          ? "open"
-          : "xdg-open",
-  })
-
-  return NextResponse.json({ editors })
+  return { spec, executable }
 }
 
-function ensureScratchDirectory(): string {
-  const scratchDir = path.join(os.tmpdir(), "in-flo-scratch")
-  fs.mkdirSync(scratchDir, { recursive: true })
-  return scratchDir
-}
-
-function buildEmptyEditorArgs(spec: EditorSpec): string[] {
-  if (spec.launchStyle === "goto") {
-    return ["--new-window"]
-  }
-  return []
+export async function GET(req: NextRequest) {
+  return NextResponse.json({ editors: (await discoverEditors(req.nextUrl.searchParams.get("refresh") === "1")).editors })
 }
 
 export async function POST(req: NextRequest) {
@@ -455,171 +267,40 @@ export async function POST(req: NextRequest) {
     const relPath = typeof body.path === "string" ? body.path.trim() : ""
     const editorId = typeof body.editor === "string" ? body.editor : "explorer"
     const reveal = body.reveal === true
-    const line =
-      typeof body.line === "number" && Number.isFinite(body.line) && body.line > 0
-        ? Math.trunc(body.line)
-        : null
-
+    const line = typeof body.line === "number" && Number.isFinite(body.line) && body.line > 0 ? Math.trunc(body.line) : null
     const env = cleanSpawnEnv()
 
     if (scratch) {
       if (editorId === "explorer") {
-        const scratchDir = ensureScratchDirectory()
-        if (process.platform === "win32") {
-          const systemRoot = process.env.SYSTEMROOT || process.env.windir || "C:\\Windows"
-          const explorerExe = path.join(systemRoot, "explorer.exe")
-          const winTarget = scratchDir.replace(/\//g, "\\")
-          await awaitDetachedSpawn(() =>
-            spawn(explorerExe, [winTarget], {
-              detached: true,
-              stdio: "ignore",
-              env,
-            })
-          )
-        } else if (process.platform === "darwin") {
-          await awaitDetachedSpawn(() =>
-            spawn("open", [scratchDir], { detached: true, stdio: "ignore", env })
-          )
-        } else {
-          await awaitDetachedSpawn(() =>
-            spawn("xdg-open", [scratchDir], { detached: true, stdio: "ignore", env })
-          )
-        }
+        const scratchDir = runtimePathJoin(runtimeTmpdir(), "in-flo-scratch")
+        await fsp.mkdir(scratchDir, { recursive: true })
+        await launchExplorer(scratchDir, false, false, env)
         return NextResponse.json({ status: "opened", editor: "explorer", scratch: true, target: scratchDir })
       }
-
-      const spec = EDITOR_SPECS.find((e) => e.id === editorId)
-      if (!spec) {
-        return NextResponse.json({ error: `Unsupported editor: ${editorId}` }, { status: 400 })
-      }
-      const executable = resolveEditorExecutable(spec)
-      if (!executable) {
-        return NextResponse.json(
-          { error: `${spec.label} is not installed or could not be found.` },
-          { status: 404 }
-        )
-      }
-      const args = buildEmptyEditorArgs(spec)
-      if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)) {
-        const comspec = process.env.ComSpec || "cmd.exe"
-        const cmdLine = `"${[quoteCmdArg(executable), ...args.map(quoteCmdArg)].join(" ")}"`
-        await awaitDetachedSpawn(() =>
-          spawn(comspec, ["/d", "/s", "/c", cmdLine], {
-            detached: true,
-            stdio: "ignore",
-            env,
-            windowsHide: true,
-            windowsVerbatimArguments: true,
-          })
-        )
-      } else {
-        await awaitDetachedSpawn(() =>
-          spawn(executable, args, {
-            detached: true,
-            stdio: "ignore",
-            env,
-            windowsHide: true,
-          })
-        )
-      }
-      return NextResponse.json({ status: "opened", editor: spec.id, scratch: true })
+      const resolved = await resolveEditorForLaunch(editorId)
+      if ("response" in resolved) return resolved.response
+      await launchEditorExecutable(resolved.executable, resolved.spec.launchStyle === "goto" ? ["--new-window"] : [], env)
+      return NextResponse.json({ status: "opened", editor: resolved.spec.id, scratch: true })
     }
 
-    if (!rawRoot) {
-      return NextResponse.json({ error: "Workspace path is required" }, { status: 400 })
-    }
+    if (!rawRoot) return NextResponse.json({ error: "Workspace path is required" }, { status: 400 })
     const root = ensureValidWorkspace(rawRoot)
     const targetAbs = relPath ? resolveWorkspacePath(root, relPath) : root
-    if (!fs.existsSync(targetAbs)) {
+    let targetStat: fs.Stats
+    try { targetStat = await fsp.stat(targetAbs) } catch {
       return NextResponse.json({ error: `Target does not exist: ${targetAbs}` }, { status: 404 })
     }
-
-    const isFile = fs.statSync(targetAbs).isFile()
+    const isFile = targetStat.isFile()
 
     if (editorId === "explorer") {
-      if (process.platform === "win32") {
-        const systemRoot = process.env.SYSTEMROOT || process.env.windir || "C:\\Windows"
-        const explorerExe = path.join(systemRoot, "explorer.exe")
-        const winTarget = targetAbs.replace(/\//g, "\\")
-        if (reveal && isFile) {
-          // Match T3 Code revealWindowsItem: verbatim /select,"<path>" so Node doesn't break Explorer parsing
-          await awaitDetachedSpawn(() =>
-            spawn(explorerExe, [`/select,"${winTarget}"`], {
-              detached: true,
-              stdio: "ignore",
-              env,
-              windowsVerbatimArguments: true,
-            })
-          )
-        } else {
-          const folderTarget = isFile ? path.dirname(winTarget) : winTarget
-          await awaitDetachedSpawn(() =>
-            spawn(explorerExe, [folderTarget], {
-              detached: true,
-              stdio: "ignore",
-              env,
-            })
-          )
-        }
-      } else if (process.platform === "darwin") {
-        const args = reveal && isFile ? ["-R", targetAbs] : [isFile ? path.dirname(targetAbs) : targetAbs]
-        await awaitDetachedSpawn(() =>
-          spawn("open", args, { detached: true, stdio: "ignore", env })
-        )
-      } else {
-        const folderTarget = isFile ? path.dirname(targetAbs) : targetAbs
-        await awaitDetachedSpawn(() =>
-          spawn("xdg-open", [folderTarget], { detached: true, stdio: "ignore", env })
-        )
-      }
-
+      await launchExplorer(targetAbs, isFile, reveal, env)
       return NextResponse.json({ status: "opened", editor: "explorer", root, target: targetAbs })
     }
-
-    const spec = EDITOR_SPECS.find((e) => e.id === editorId)
-    if (!spec) {
-      return NextResponse.json({ error: `Unsupported editor: ${editorId}` }, { status: 400 })
-    }
-
-    const executable = resolveEditorExecutable(spec)
-    if (!executable) {
-      return NextResponse.json(
-        { error: `${spec.label} is not installed or could not be found.` },
-        { status: 404 }
-      )
-    }
-
-    const args = buildEditorArgs(spec, targetAbs, root, isFile, line)
-
-    if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)) {
-      // Safe cmd.exe invocation for .cmd/.bat shims: handles spaces in both exe path & target path!
-      const comspec = process.env.ComSpec || "cmd.exe"
-      const cmdLine = `"${[quoteCmdArg(executable), ...args.map(quoteCmdArg)].join(" ")}"`
-      await awaitDetachedSpawn(() =>
-        spawn(comspec, ["/d", "/s", "/c", cmdLine], {
-          detached: true,
-          stdio: "ignore",
-          env,
-          windowsHide: true,
-          windowsVerbatimArguments: true,
-        })
-      )
-    } else {
-      await awaitDetachedSpawn(() =>
-        spawn(executable, args, {
-          detached: true,
-          stdio: "ignore",
-          env,
-          windowsHide: true,
-        })
-      )
-    }
-
-    return NextResponse.json({ status: "opened", editor: spec.id, root, target: targetAbs })
+    const resolved = await resolveEditorForLaunch(editorId)
+    if ("response" in resolved) return resolved.response
+    await launchEditorExecutable(resolved.executable, buildEditorArgs(resolved.spec, targetAbs, root, isFile, line), env)
+    return NextResponse.json({ status: "opened", editor: resolved.spec.id, root, target: targetAbs })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to open in editor" },
-      { status: 500 }
-    )
+    return jsonError(err, "Failed to open in editor", 500)
   }
 }

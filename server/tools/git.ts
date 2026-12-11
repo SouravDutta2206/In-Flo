@@ -1,82 +1,47 @@
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
 import { Type } from "typebox"
 import type { AgentTool } from "@/server/agent/engine"
-import { ensureValidWorkspace } from "@/server/tools/workspace-guard"
+import { runGitCommand } from "@/server/git"
+import { ensureValidWorkspace, resolveWorkspacePath, toRelativePath } from "@/server/tools/workspace-guard"
+import { clampInt, defineTool, textResult, truncateOutput } from "@/server/tools/helpers"
 
-const execFileAsync = promisify(execFile)
+const GIT_READ_OPTS = { timeout: 5000, maxBuffer: 2 * 1024 * 1024 } as const
 
-async function runGitRead(cwd: string, args: string[]): Promise<string> {
-  try {
-    const { stdout, stderr } = await execFileAsync("git", args, {
-      cwd,
-      timeout: 5000,
-      windowsHide: true,
-      maxBuffer: 2 * 1024 * 1024,
-    })
-    return (stdout || stderr || "").trim()
-  } catch (err) {
-    const e = err as { stderr?: string; message?: string }
-    return `Git error: ${e.stderr || e.message || "command failed"}`
-  }
+async function execGitRead(cwd: string, args: string[], emptyFallback: string, maxChars?: number) {
+  const res = await runGitCommand(cwd, args, GIT_READ_OPTS)
+  if (!res.ok) return textResult(`Git error: ${(res.stderr || res.stdout || "command failed").trim()}`, {}, true)
+  const out = (res.stdout || res.stderr || "").trim()
+  return textResult((maxChars !== undefined ? truncateOutput(out, maxChars, "\n... [truncated]") : out) || emptyFallback)
 }
 
 export function createGitReadTools(workspaceRoot: string): AgentTool<any>[] {
   const root = ensureValidWorkspace(workspaceRoot)
-
-  const gitStatusTool: AgentTool<any> = {
-    name: "git_status",
-    label: "Git Status",
-    description: "Inspect the current Git branch and working-tree status (read-only).",
-    parameters: Type.Object({}),
-    async execute() {
-      const out = await runGitRead(root, ["status", "-sb"])
-      return {
-        content: [{ type: "text", text: out || "Working tree clean." }],
-        details: {},
-      }
-    },
-  }
-
-  const gitDiffTool: AgentTool<any> = {
-    name: "git_diff",
-    label: "Git Diff",
-    description: "Inspect uncommitted Git diff for the workspace or a specific file (read-only).",
-    parameters: Type.Object({
-      path: Type.Optional(Type.String({ description: "Optional relative file path." })),
-      staged: Type.Optional(Type.Boolean({ description: "If true, inspect staged diff (--cached)." })),
+  return [
+    defineTool({
+      name: "git_status", label: "Git Status",
+      description: "Inspect the current Git branch and working-tree status (read-only).",
+      parameters: Type.Object({}),
+      execute: () => execGitRead(root, ["status", "-sb"], "Working tree clean."),
     }),
-    async execute(_toolCallId, params) {
-      const args = ["diff", "--no-color"]
-      if (params.staged) args.push("--cached")
-      if (typeof params.path === "string" && params.path.trim()) {
-        args.push("--", params.path.trim())
-      }
-      const raw = await runGitRead(root, args)
-      const clipped = raw.length > 16000 ? `${raw.slice(0, 16000)}\n... [truncated]` : raw
-      return {
-        content: [{ type: "text", text: clipped || "No diff." }],
-        details: {},
-      }
-    },
-  }
-
-  const gitLogTool: AgentTool<any> = {
-    name: "git_log",
-    label: "Git Log",
-    description: "Inspect recent Git commit history (read-only).",
-    parameters: Type.Object({
-      limit: Type.Optional(Type.Number({ description: "Number of commits (default 15)." })),
+    defineTool({
+      name: "git_diff", label: "Git Diff",
+      description: "Inspect uncommitted Git diff for the workspace or a specific file (read-only).",
+      parameters: Type.Object({
+        path: Type.Optional(Type.String({ description: "Optional relative file path." })),
+        staged: Type.Optional(Type.Boolean({ description: "If true, inspect staged diff (--cached)." })),
+      }),
+      execute: (_id, params) => {
+        const args = ["diff", "--no-color", ...(params.staged ? ["--cached"] : [])]
+        if (typeof params.path === "string" && params.path.trim()) {
+          args.push("--", toRelativePath(root, resolveWorkspacePath(root, params.path.trim())))
+        }
+        return execGitRead(root, args, "No diff.", 16_000)
+      },
     }),
-    async execute(_toolCallId, params) {
-      const limit = typeof params.limit === "number" ? Math.min(Math.max(params.limit, 1), 50) : 15
-      const out = await runGitRead(root, ["log", "--oneline", `-n`, String(limit)])
-      return {
-        content: [{ type: "text", text: out || "No commits found." }],
-        details: {},
-      }
-    },
-  }
-
-  return [gitStatusTool, gitDiffTool, gitLogTool]
+    defineTool({
+      name: "git_log", label: "Git Log",
+      description: "Inspect recent Git commit history (read-only).",
+      parameters: Type.Object({ limit: Type.Optional(Type.Number({ description: "Number of commits (default 15)." })) }),
+      execute: (_id, params) => execGitRead(root, ["log", "--oneline", "-n", String(clampInt(params.limit, 15, 1, 50))], "No commits found."),
+    }),
+  ]
 }

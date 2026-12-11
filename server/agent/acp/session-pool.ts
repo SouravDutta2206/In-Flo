@@ -4,10 +4,8 @@ import type { AcpClientCallbackManager } from "@/server/agent/acp/client-callbac
 import type { ManagedAcpProcess } from "@/server/agent/acp/process-manager"
 import type { AcpConfigOption, AgentCapabilities } from "@/types/agent"
 
-/** Match T3 Code's ProviderSessionManager defaults: 2 min when resumable, 30 min otherwise. */
 export const IDLE_TIMEOUT_RESUMABLE_MS = 2 * 60_000
 export const IDLE_TIMEOUT_NON_RESUMABLE_MS = 30 * 60_000
-/** Upper bound on deferring idle release due to lingering background terminals (4 hours). */
 export const MAX_IDLE_PIN_MS = 4 * 60 * 60_000
 
 export function normalizeWorkspacePath(workspacePath: string): string {
@@ -27,15 +25,11 @@ export interface PooledAcpSession {
   nativeSessionId: string | null
   capabilities: AgentCapabilities
   initResponse: Record<string, unknown>
-  /** True when CLI launch args or `session/new` natively attached In-Flo system instructions. */
   nativeInstructionsDelivered: boolean
-  /** Last prompt-wrapped instruction payload delivered for this live session (null if none yet). */
   lastDeliveredInstructions: string | null
   advertisedAuthMethods: Set<string>
   configOptions: AcpConfigOption[]
-  /** True when the `mode` configOption was synthesized from a legacy ACP `modes` payload. */
   usesLegacyModeMethod: boolean
-  /** Incremented on every agent-pushed `config_option_update` / `current_mode_update`. */
   configOptionUpdates: number
   activeTurn: boolean
   suppressingLoadReplay: boolean
@@ -49,7 +43,7 @@ export interface PooledAcpSession {
 
 export function isPooledSessionAlive(session: PooledAcpSession): boolean {
   if (session.closed) return false
-  const child = session.process.child
+  const { child } = session.process
   return child.exitCode === null && child.signalCode === null && !child.killed
 }
 
@@ -61,9 +55,9 @@ class AcpSessionPool {
   }
 
   getIdleTimeoutMs(session: PooledAcpSession): number {
-    const canResume =
-      session.capabilities.supportsNativeResume || session.capabilities.supportsSessionLoad
-    return canResume ? IDLE_TIMEOUT_RESUMABLE_MS : IDLE_TIMEOUT_NON_RESUMABLE_MS
+    return session.capabilities.supportsNativeResume || session.capabilities.supportsSessionLoad
+      ? IDLE_TIMEOUT_RESUMABLE_MS
+      : IDLE_TIMEOUT_NON_RESUMABLE_MS
   }
 
   get(threadId: string, agentId: string): PooledAcpSession | null {
@@ -84,54 +78,29 @@ class AcpSessionPool {
 
   set(session: PooledAcpSession): void {
     const existing = this.sessions.get(session.key)
-    if (existing && existing !== session) {
-      void this.disposeEntry(existing)
-    }
+    if (existing && existing !== session) void this.disposeEntry(existing)
     this.sessions.set(session.key, session)
     this.touch(session, { providerActivity: true })
   }
 
   touch(session: PooledAcpSession, opts?: { providerActivity?: boolean }): void {
     session.lastActivityAt = Date.now()
-    if (opts?.providerActivity) {
-      session.pinnedSinceMs = null
-    }
+    if (opts?.providerActivity) session.pinnedSinceMs = null
     session.idleGeneration += 1
-    if (session.idleTimer) {
-      clearTimeout(session.idleTimer)
-      session.idleTimer = null
-    }
+    if (session.idleTimer) { clearTimeout(session.idleTimer); session.idleTimer = null }
     if (session.closed || session.activeTurn) return
 
     const expectedGen = session.idleGeneration
-    const timeoutMs = this.getIdleTimeoutMs(session)
-
     session.idleTimer = setTimeout(() => {
-      if (
-        this.sessions.get(session.key) !== session ||
-        session.closed ||
-        session.activeTurn ||
-        session.idleGeneration !== expectedGen
-      ) {
-        return
-      }
-
+      if (this.sessions.get(session.key) !== session || session.closed || session.activeTurn || session.idleGeneration !== expectedGen) return
       if (session.callbacks.hasActiveTerminals()) {
         const now = Date.now()
-        if (session.pinnedSinceMs === null) {
-          session.pinnedSinceMs = now
-        }
-        if (now - session.pinnedSinceMs < MAX_IDLE_PIN_MS) {
-          this.touch(session)
-          return
-        }
-        console.warn(
-          `[In-Flo ACP Pool] Idle pin cap (${Math.round(MAX_IDLE_PIN_MS / 60_000)}m) expired for ${session.key}; closing session.`
-        )
+        session.pinnedSinceMs ??= now
+        if (now - session.pinnedSinceMs < MAX_IDLE_PIN_MS) { this.touch(session); return }
+        console.warn(`[In-Flo ACP Pool] Idle pin cap (${Math.round(MAX_IDLE_PIN_MS / 60_000)}m) expired for ${session.key}; closing session.`)
       }
-
       void this.closeSession(session.threadId, session.agentId, session)
-    }, timeoutMs)
+    }, this.getIdleTimeoutMs(session))
     session.idleTimer.unref?.()
   }
 
@@ -139,94 +108,54 @@ class AcpSessionPool {
     session.activeTurn = active
     session.idleGeneration += 1
     session.lastActivityAt = Date.now()
-    if (session.idleTimer) {
-      clearTimeout(session.idleTimer)
-      session.idleTimer = null
-    }
-    if (active) {
-      session.pinnedSinceMs = null
-    } else if (!session.closed) {
-      this.touch(session, { providerActivity: true })
-    }
+    if (session.idleTimer) { clearTimeout(session.idleTimer); session.idleTimer = null }
+    if (active) session.pinnedSinceMs = null
+    else if (!session.closed) this.touch(session, { providerActivity: true })
   }
 
-  async closeSession(
-    threadId: string,
-    agentId: string,
-    expectedSession?: PooledAcpSession
-  ): Promise<void> {
+  async closeSession(threadId: string, agentId: string, expectedSession?: PooledAcpSession): Promise<void> {
     const key = AcpSessionPool.makeKey(threadId, agentId)
     const entry = this.sessions.get(key)
-    if (!entry) return
-    if (expectedSession && entry !== expectedSession) return
+    if (!entry || (expectedSession && entry !== expectedSession)) return
     this.sessions.delete(key)
     await this.disposeEntry(entry)
   }
 
-  async closeForThread(threadId: string): Promise<void> {
-    const prefix = `${threadId}:`
+  private async closeMatching(predicate: (entry: PooledAcpSession) => boolean): Promise<void> {
     const targets: PooledAcpSession[] = []
     for (const [key, entry] of this.sessions.entries()) {
-      if (key.startsWith(prefix)) {
-        targets.push(entry)
-        this.sessions.delete(key)
-      }
+      if (predicate(entry)) { targets.push(entry); this.sessions.delete(key) }
     }
     await Promise.all(targets.map((e) => this.disposeEntry(e)))
   }
 
-  async closeForAgentIds(agentIds: Set<string>): Promise<void> {
-    const targets: PooledAcpSession[] = []
-    for (const [key, entry] of this.sessions.entries()) {
-      if (agentIds.has(entry.agentId)) {
-        targets.push(entry)
-        this.sessions.delete(key)
-      }
-    }
-    await Promise.all(targets.map((e) => this.disposeEntry(e)))
+  closeForThread(threadId: string): Promise<void> {
+    return this.closeMatching((e) => e.threadId === threadId)
   }
 
-  async closeAll(): Promise<void> {
-    const targets = Array.from(this.sessions.values())
-    this.sessions.clear()
-    await Promise.all(targets.map((e) => this.disposeEntry(e)))
+  closeForAgentIds(agentIds: Set<string>): Promise<void> {
+    return this.closeMatching((e) => agentIds.has(e.agentId))
+  }
+
+  closeAll(): Promise<void> {
+    return this.closeMatching(() => true)
   }
 
   private async disposeEntry(entry: PooledAcpSession): Promise<void> {
     if (entry.closed) return
     entry.closed = true
     entry.idleGeneration += 1
-    if (entry.idleTimer) {
-      clearTimeout(entry.idleTimer)
-      entry.idleTimer = null
-    }
+    if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null }
     entry.onSessionUpdate = null
     entry.callbacks.setActiveTurn(null)
-    try {
-      await entry.callbacks.killAllTerminals()
-    } catch {
-      // ignore
-    }
-    try {
-      entry.connection.close()
-    } catch {
-      // ignore
-    }
-    try {
-      await entry.process.close(2500)
-    } catch {
-      // ignore
-    }
+    await entry.callbacks.killAllTerminals().catch(() => {})
+    try { entry.connection.close() } catch { /* ignore */ }
+    await entry.process.close(2500).catch(() => {})
   }
 }
 
-const globalForPool = globalThis as unknown as {
-  __infloAcpSessionPool?: AcpSessionPool
-}
+const globalForPool = globalThis as unknown as { __infloAcpSessionPool?: AcpSessionPool }
 
 export function getAcpSessionPool(): AcpSessionPool {
-  if (!globalForPool.__infloAcpSessionPool) {
-    globalForPool.__infloAcpSessionPool = new AcpSessionPool()
-  }
-  return globalForPool.__infloAcpSessionPool
+  return (globalForPool.__infloAcpSessionPool ??= new AcpSessionPool())
 }

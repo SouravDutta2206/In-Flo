@@ -2,124 +2,92 @@
 
 import { toast } from "sonner"
 import { useRightPanelStore } from "@/lib/right-panel-store"
+import { TOOL_FILE_PATH_KEYS } from "@/lib/work-summary"
 import type { AgentMessage } from "@/types/agent"
 
+const MESSAGE_PATH_PATTERN =
+  /(?:^|[\s(`"'\[])(@?(?:[a-zA-Z]:[\\/])?[a-zA-Z0-9._\-\[\]@]+(?:[\\/][a-zA-Z0-9._\-\[\]@]+)+)/g
+
 export function stripWorkspacePrefix(filePath: string, workspaceRoot: string | null): string {
-  const normalized = filePath
-    .trim()
-    .replace(/^@+/, "")
-    .replace(/^file:\/\/\/?/i, "")
-    .replace(/\\/g, "/")
-  if (!workspaceRoot) return normalized.replace(/^\.\//, "")
-  const rootNorm = workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "")
-  if (normalized.toLowerCase().startsWith(`${rootNorm.toLowerCase()}/`)) {
-    return normalized.slice(rootNorm.length + 1)
+  const normalized = filePath.trim().replace(/^@+/, "").replace(/^file:\/\/\/?/i, "").replace(/\\/g, "/")
+  if (workspaceRoot) {
+    const rootNorm = workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "")
+    if (normalized.toLowerCase().startsWith(`${rootNorm.toLowerCase()}/`)) {
+      return normalized.slice(rootNorm.length + 1)
+    }
   }
   return normalized.replace(/^\.\//, "")
 }
 
-/**
- * Extract multi-segment workspace paths mentioned in markdown text and recent thread tool calls
- * so bare filenames like `git.ts` or `route.ts` resolve unambiguously to the right file.
- */
+function collectNormalizedPath(raw: unknown, workspaceRoot: string | null, seen: Set<string>, out: string[]): void {
+  if (typeof raw !== "string") return
+  const cleaned = stripWorkspacePrefix(raw, workspaceRoot)
+    .replace(/#L\d+(?:-L?\d+)?$/i, "")
+    .replace(/:\d+(?::\d+)?$/, "")
+    .replace(/\/+$/, "")
+  if (!cleaned || cleaned === "." || cleaned.includes(" ") || /^https?:\/\//i.test(cleaned) || !cleaned.includes("/")) return
+  const key = cleaned.toLowerCase()
+  if (seen.has(key)) return
+  seen.add(key)
+  out.push(cleaned)
+}
+
+export function extractMessageTextPaths(content: string, workspaceRoot: string | null): string[] {
+  if (!content) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  MESSAGE_PATH_PATTERN.lastIndex = 0
+  for (let m: RegExpExecArray | null; (m = MESSAGE_PATH_PATTERN.exec(content)) !== null; ) {
+    collectNormalizedPath(m[1], workspaceRoot, seen, out)
+  }
+  return out
+}
+
 export function extractContextualWorkspacePaths(
   messageText: string,
   threadMessages: AgentMessage[] | undefined,
   workspaceRoot: string | null
 ): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
+  const out = extractMessageTextPaths(messageText, workspaceRoot)
+  const seen = new Set(out.map((p) => p.toLowerCase()))
 
-  const pushPath = (raw: unknown) => {
-    if (typeof raw !== "string") return
-    const cleaned = stripWorkspacePrefix(raw, workspaceRoot)
-      .replace(/#L\d+(?:-L?\d+)?$/i, "")
-      .replace(/:\d+(?::\d+)?$/, "")
-      .replace(/\/+$/, "")
-    if (!cleaned || cleaned === "." || cleaned.includes(" ") || /^https?:\/\//i.test(cleaned)) {
-      return
-    }
-    if (!cleaned.includes("/")) return
-    const key = cleaned.toLowerCase()
-    if (seen.has(key)) return
-    seen.add(key)
-    out.push(cleaned)
-  }
-
-  // 1. Paths mentioned in the current message text (inline code, markdown links, plain paths)
-  if (messageText) {
-    const pathPattern =
-      /(?:^|[\s(`"'\[])(@?(?:[a-zA-Z]:[\\/])?[a-zA-Z0-9._\-\[\]@]+(?:[\\/][a-zA-Z0-9._\-\[\]@]+)+)/g
-    let match: RegExpExecArray | null
-    while ((match = pathPattern.exec(messageText)) !== null) {
-      pushPath(match[1])
-    }
-  }
-
-  // 2. Paths touched by tool calls in this thread (most recent first)
   if (Array.isArray(threadMessages)) {
-    for (let i = threadMessages.length - 1; i >= 0; i--) {
+    for (let i = threadMessages.length - 1; i >= 0 && out.length < 60; i--) {
       const parts = threadMessages[i]?.parts
       if (!Array.isArray(parts)) continue
       for (let j = parts.length - 1; j >= 0; j--) {
         const part = parts[j]
         if (part.type !== "tool_call") continue
-        const args = part.args || {}
-        pushPath(args.path)
-        pushPath(args.filePath)
-        pushPath(args.file_path)
-        pushPath(args.file)
-        pushPath(args.targetPath)
-        pushPath(args.relativePath)
-        if (typeof part.summary === "string") {
-          pushPath(part.summary)
+        if (part.args) {
+          for (const key of TOOL_FILE_PATH_KEYS) collectNormalizedPath(part.args[key], workspaceRoot, seen, out)
         }
+        if (typeof part.summary === "string") collectNormalizedPath(part.summary, workspaceRoot, seen, out)
       }
-      if (out.length >= 60) break
     }
   }
-
   return out
 }
 
-/**
- * Find the best contextual full path for a bare filename/suffix for display/tooltip hints.
- */
 export function matchContextualPath(rawPath: string, contextPaths: string[]): string | null {
   const cleaned = rawPath.trim().replace(/^@+/, "").replace(/\\/g, "/").replace(/^\.\//, "")
   if (!cleaned) return null
   const lower = cleaned.toLowerCase()
-  for (const candidate of contextPaths) {
-    const candLower = candidate.toLowerCase()
-    if (candLower === lower || candLower.endsWith(`/${lower}`)) {
-      return candidate
-    }
-  }
-  return null
+  return contextPaths.find((c) => { const cl = c.toLowerCase(); return cl === lower || cl.endsWith(`/${lower}`) }) ?? null
 }
 
 function pickRelevantHints(cleanedPath: string, contextPaths: string[]): string[] {
   if (contextPaths.length === 0) return []
   const lower = cleanedPath.toLowerCase()
-  const directMatches: string[] = []
-  const otherPaths: string[] = []
-
+  const direct: string[] = []
+  const other: string[] = []
   for (const p of contextPaths) {
     const pLower = p.toLowerCase()
-    if (pLower === lower || pLower.endsWith(`/${lower}`)) {
-      directMatches.push(p)
-    } else if (otherPaths.length < 10) {
-      otherPaths.push(p)
-    }
+    if (pLower === lower || pLower.endsWith(`/${lower}`)) direct.push(p)
+    else if (other.length < 10) other.push(p)
   }
-
-  return [...directMatches.slice(0, 6), ...otherPaths].slice(0, 12)
+  return [...direct.slice(0, 6), ...other].slice(0, 12)
 }
 
-/**
- * Resolve a workspace file reference (exact path, partial suffix, or bare filename) against
- * the active workspace, then open it in the Right Panel File Viewer + File Explorer.
- */
 export async function openWorkspaceFileResolved(opts: {
   threadKey: string
   workspaceRoot: string | null
@@ -130,7 +98,6 @@ export async function openWorkspaceFileResolved(opts: {
   const { threadKey, workspaceRoot, rawPath, line = null, contextPaths = [] } = opts
   const cleaned = stripWorkspacePrefix(rawPath, workspaceRoot)
   if (!cleaned) return false
-
   const openFile = useRightPanelStore.getState().openFile
 
   if (!workspaceRoot) {
@@ -139,21 +106,11 @@ export async function openWorkspaceFileResolved(opts: {
   }
 
   try {
-    const params = new URLSearchParams({
-      root: workspaceRoot,
-      path: cleaned,
-      resolve: "1",
-    })
-    for (const hint of pickRelevantHints(cleaned, contextPaths)) {
-      params.append("hint", hint)
-    }
-
+    const params = new URLSearchParams({ root: workspaceRoot, path: cleaned, resolve: "1" })
+    for (const hint of pickRelevantHints(cleaned, contextPaths)) params.append("hint", hint)
     const res = await fetch(`/api/workspace/file?${params.toString()}`)
     if (res.ok) {
-      const data = (await res.json()) as {
-        found?: boolean
-        relativePath?: string | null
-      }
+      const data = (await res.json()) as { found?: boolean; relativePath?: string | null }
       if (data.found && data.relativePath) {
         openFile(threadKey, data.relativePath, { line, source: "workspace" })
         return true
@@ -161,9 +118,7 @@ export async function openWorkspaceFileResolved(opts: {
       toast.error(`File not found in workspace: ${cleaned}`)
       return false
     }
-  } catch {
-    // Fall back to direct open if resolve request fails
-  }
+  } catch {}
 
   openFile(threadKey, cleaned, { line, source: "workspace" })
   return true

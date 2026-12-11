@@ -5,42 +5,20 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-export function formatTokens(tokens: number) {
-  if (tokens >= 1000) return `${(tokens / 1000).toFixed(1)}k`
-  return tokens.toString()
+export function formatCompactCount(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`
+  return value.toString()
 }
 
-const SUPPORTED_DOC_EXTENSIONS = [
-  ".pdf",
-  ".md",
-  ".markdown",
-  ".txt",
-  ".json",
-  ".csv",
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".py",
-  ".go",
-  ".rs",
-  ".java",
-  ".c",
-  ".cpp",
-  ".h",
-  ".css",
-  ".html",
-  ".yaml",
-  ".yml",
-  ".toml",
-  ".sql",
+export const formatTokens = (tokens: number): string => formatCompactCount(tokens)
+
+export const SUPPORTED_DOC_EXTENSIONS: readonly string[] = [
+  ".pdf", ".md", ".markdown", ".txt", ".json", ".csv", ".ts", ".tsx", ".js", ".jsx",
+  ".py", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".css", ".html", ".yaml", ".yml", ".toml", ".sql",
 ]
 
 export function isSupportedDocFile(file: File): boolean {
   const lower = file.name.toLowerCase()
   return SUPPORTED_DOC_EXTENSIONS.some((ext) => lower.endsWith(ext))
-}
-
-export function isPdfFile(file: File): boolean {
-  return file.name.toLowerCase().endsWith(".pdf")
 }

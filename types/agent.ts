@@ -4,9 +4,6 @@ export type { ThinkingLevel }
 
 export type WorkspaceSpace = "chat" | "code"
 
-/** @deprecated Legacy mode kept only for backward-compatible API payloads */
-export type AgentMode = "agent" | "chat" | "research"
-
 export type ToolGroup = "web" | "documents" | "coding"
 
 export interface ProjectGitInfo {
@@ -116,7 +113,7 @@ export type MessagePart =
       omittedItems: number
     }
 
-export type AgentKind = "builtin" | "acp" | "native_claude" | "native_codex"
+export type AgentKind = "builtin" | "acp"
 
 export type CacheRetention = "short" | "long" | "none"
 

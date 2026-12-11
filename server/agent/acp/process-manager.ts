@@ -1,22 +1,13 @@
 import type { ChildProcess } from "node:child_process"
 import fs from "node:fs"
-import {
-  attachStderrTail,
-  killChildProcessTree,
-  spawnCrossPlatform,
-} from "@/server/agent/acp/process-utils"
+import { attachStderrTail, killChildProcessTree, spawnCrossPlatform } from "@/server/agent/acp/process-utils"
 import { prepareAntigravityProfile } from "@/server/agent/auth/antigravity-auth"
 import { buildClaudeEnv } from "@/server/agent/auth/claude-auth"
 import { buildCodexEnv } from "@/server/agent/auth/codex-auth"
 import { resolveCodexHomeDir } from "@/server/agent/auth/codex-home"
 import { buildOpenCodeEnv } from "@/server/agent/auth/opencode-auth"
-import {
-  buildAgentProcessEnv,
-  resolveExecutablePath,
-} from "@/server/agent/auth/env-hygiene"
+import { buildAgentProcessEnv, resolveExecutablePath } from "@/server/agent/auth/env-hygiene"
 import type { ExternalAgentConfig } from "@/types/agent"
-
-const MAX_STDERR_LINES = 200
 
 export interface ManagedAcpProcess {
   child: ChildProcess
@@ -26,109 +17,58 @@ export interface ManagedAcpProcess {
   close: (graceMs?: number) => Promise<void>
 }
 
-export function buildDriverLaunchSpec(
-  agent: ExternalAgentConfig,
-  opts?: { workspacePath?: string | null; injectInstructions?: boolean }
-): {
+export interface DriverLaunchSpec {
   command: string
   resolved: string | null
   args: string[]
   env: NodeJS.ProcessEnv
   initTimeoutMs: number
   nativeInstructionsInjected: boolean
-} {
+}
+
+export function buildDriverLaunchSpec(agent: ExternalAgentConfig): DriverLaunchSpec {
+  const isNpx = agent.command === "npx"
+  let env: NodeJS.ProcessEnv
+  let args = [...agent.args]
+  let initTimeoutMs = isNpx ? 120_000 : 30_000
+
   if (agent.authDriver === "antigravity") {
     const profile = prepareAntigravityProfile(agent)
-    const resolved = resolveExecutablePath(agent.command, profile.env)
-    return {
-      command: resolved || agent.command,
-      resolved,
-      args: [...agent.args, ...profile.argsPrefix],
-      env: profile.env,
-      initTimeoutMs: 90_000,
-      nativeInstructionsInjected: false,
-    }
-  }
-
-  if (agent.authDriver === "claude") {
-    const env = buildClaudeEnv(agent)
-    const resolved = resolveExecutablePath(agent.command, env)
-    return {
-      command: resolved || agent.command,
-      resolved,
-      args: [...agent.args],
-      env,
-      initTimeoutMs: agent.command === "npx" ? 120_000 : 45_000,
-      nativeInstructionsInjected: false,
-    }
-  }
-
-  if (agent.authDriver === "codex_cli" || agent.authDriver === "codex_chatgpt") {
+    env = profile.env
+    args = [...agent.args, ...profile.argsPrefix]
+    initTimeoutMs = 90_000
+  } else if (agent.authDriver === "claude") {
+    env = buildClaudeEnv(agent)
+    initTimeoutMs = isNpx ? 120_000 : 45_000
+  } else if (agent.authDriver === "codex_cli" || agent.authDriver === "codex_chatgpt") {
     const { codexHome, extraArgs } = resolveCodexHomeDir(agent)
-    const env = buildCodexEnv(agent, codexHome)
-    const resolved = resolveExecutablePath(agent.command, env)
-    // `@agentclientprotocol/codex-acp` wraps `codex app-server` and does not forward
-    // `-c developer_instructions=...` reliably, so leave `nativeInstructionsInjected: false`
-    // and let `acp-backend.ts` deliver `<in_flo_instructions>` via the prompt wrapper.
-    return {
-      command: resolved || agent.command,
-      resolved,
-      // Append extraArgs AFTER agent.args so `npx -y @agentclientprotocol/codex-acp` never sees `-c` before the package
-      args: [...agent.args, ...extraArgs],
-      env,
-      initTimeoutMs: agent.command === "npx" ? 120_000 : 45_000,
-      nativeInstructionsInjected: false,
-    }
+    env = buildCodexEnv(agent, codexHome)
+    args = [...agent.args, ...extraArgs]
+    initTimeoutMs = isNpx ? 120_000 : 45_000
+  } else if (agent.authDriver === "opencode") {
+    env = buildOpenCodeEnv(agent)
+  } else {
+    env = buildAgentProcessEnv(agent)
   }
 
-  if (agent.authDriver === "opencode") {
-    const env = buildOpenCodeEnv(agent)
-    const resolved = resolveExecutablePath(agent.command, env)
-    return {
-      command: resolved || agent.command,
-      resolved,
-      args: [...agent.args],
-      env,
-      initTimeoutMs: 30_000,
-      nativeInstructionsInjected: false,
-    }
-  }
-
-  const env = buildAgentProcessEnv(agent)
   const resolved = resolveExecutablePath(agent.command, env)
-  return {
-    command: resolved || agent.command,
-    resolved,
-    args: [...agent.args],
-    env,
-    initTimeoutMs: agent.command === "npx" ? 120_000 : 30_000,
-    nativeInstructionsInjected: false,
-  }
+  return { command: resolved || agent.command, resolved, args, env, initTimeoutMs, nativeInstructionsInjected: false }
 }
 
 export function spawnManagedAcpProcess(
   agent: ExternalAgentConfig,
-  workspacePath: string
+  workspacePath: string,
+  launchSpec?: DriverLaunchSpec
 ): ManagedAcpProcess {
   if (!workspacePath || !fs.existsSync(workspacePath)) {
-    throw new Error(
-      `Workspace folder does not exist: ${workspacePath || "(none)"}. Please select a valid folder.`
-    )
+    throw new Error(`Workspace folder does not exist: ${workspacePath || "(none)"}. Please select a valid folder.`)
   }
-
-  const spec = buildDriverLaunchSpec(agent, { workspacePath, injectInstructions: true })
+  const spec = launchSpec ?? buildDriverLaunchSpec(agent)
   if (!spec.resolved) {
-    throw new Error(
-      `Command "${agent.command}" for ${agent.name} was not found on PATH. Install it first or update the command path in Settings.`
-    )
+    throw new Error(`Command "${agent.command}" for ${agent.name} was not found on PATH. Install it first or update the command path in Settings.`)
   }
-  const child = spawnCrossPlatform(spec.resolved, spec.args, {
-    cwd: workspacePath,
-    env: spec.env,
-    stdio: ["pipe", "pipe", "pipe"],
-  })
-  const stderr = attachStderrTail(child, MAX_STDERR_LINES)
-
+  const child = spawnCrossPlatform(spec.resolved, spec.args, { cwd: workspacePath, env: spec.env, stdio: ["pipe", "pipe", "pipe"] })
+  const stderr = attachStderrTail(child, 200)
   let closed = false
   return {
     child,

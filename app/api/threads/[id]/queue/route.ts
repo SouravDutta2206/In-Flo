@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { getRunManager } from "@/server/agent/run-manager"
-import { enqueueMessage, isThreadQueueHeld, listQueuedMessages } from "@/server/db"
+import { enqueueMessage } from "@/server/db"
+import { queueSnapshotResponse } from "@/server/http/route-helpers"
 import type { UploadedFileContext } from "@/types/agent"
 
 export const runtime = "nodejs"
@@ -12,10 +13,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id: threadId } = await context.params
-  return NextResponse.json({
-    queued: listQueuedMessages(threadId),
-    queueHeld: isThreadQueueHeld(threadId),
-  })
+  return queueSnapshotResponse(threadId)
 }
 
 export async function POST(
@@ -39,9 +37,5 @@ export async function POST(
     targetModel: typeof body?.targetModel === "string" ? body.targetModel : null,
   })
   getRunManager().notifyQueueChanged(threadId)
-  return NextResponse.json({
-    queuedTurn,
-    queued: listQueuedMessages(threadId),
-    queueHeld: isThreadQueueHeld(threadId),
-  })
+  return queueSnapshotResponse(threadId, { queuedTurn })
 }

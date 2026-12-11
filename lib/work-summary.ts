@@ -6,15 +6,7 @@ export type TextPart = Extract<MessagePart, { type: "text" }>
 export type WorkSectionPart = ThinkingPart | ToolCallPart | TextPart
 
 export type ToolGroupAction =
-  | "read"
-  | "edit"
-  | "command"
-  | "browser"
-  | "web-search"
-  | "file-search"
-  | "code-search"
-  | "docs"
-  | "other"
+  | "read" | "edit" | "command" | "browser" | "web-search" | "file-search" | "code-search" | "docs" | "other"
 
 export interface WorkSummaryResult {
   summary: string
@@ -22,83 +14,32 @@ export interface WorkSummaryResult {
   summaryKind: ToolGroupAction | "reasoning" | "mixed"
 }
 
-/**
- * Classify a tool call into T3 Code's ToolGroupAction buckets.
- * Mirrors packages/client-runtime/src/work-log/presentation.ts.
- */
+const TOOL_ACTION_RULES: ReadonlyArray<readonly [ToolGroupAction, RegExp]> = [
+  ["read", /read|view_file|get_file|^cat$/],
+  ["edit", /write|edit|patch|replace|create_file|delete_file|str_replace/],
+  ["command", /run|exec|bash|shell|terminal|command/],
+  ["browser", /browser|preview_|playwright|puppeteer/],
+  ["web-search", /web|fetch|url|browse/],
+  ["docs", /doc|bank|rag|knowledge/],
+  ["file-search", /list|tree|ls|dir|glob|find_by_name/],
+  ["code-search", /search|grep|find/],
+]
+
 export function classifyToolAction(name: string): ToolGroupAction {
   const n = name.toLowerCase()
-  if (
-    n.includes("read") ||
-    n.includes("view_file") ||
-    n.includes("get_file") ||
-    n === "cat"
-  ) {
-    return "read"
-  }
-  if (
-    n.includes("write") ||
-    n.includes("edit") ||
-    n.includes("patch") ||
-    n.includes("replace") ||
-    n.includes("create_file") ||
-    n.includes("delete_file") ||
-    n.includes("str_replace")
-  ) {
-    return "edit"
-  }
-  if (
-    n.includes("run") ||
-    n.includes("exec") ||
-    n.includes("bash") ||
-    n.includes("shell") ||
-    n.includes("terminal") ||
-    n.includes("command")
-  ) {
-    return "command"
-  }
-  if (
-    n.includes("browser") ||
-    n.includes("preview_") ||
-    n.includes("playwright") ||
-    n.includes("puppeteer")
-  ) {
-    return "browser"
-  }
-  if (n.includes("web") || n.includes("fetch") || n.includes("url") || n.includes("browse")) {
-    return "web-search"
-  }
-  if (n.includes("doc") || n.includes("bank") || n.includes("rag") || n.includes("knowledge")) {
-    return "docs"
-  }
-  if (
-    n.includes("list") ||
-    n.includes("tree") ||
-    n.includes("ls") ||
-    n.includes("dir") ||
-    n.includes("glob") ||
-    n.includes("find_by_name")
-  ) {
-    return "file-search"
-  }
-  if (n.includes("search") || n.includes("grep") || n.includes("find")) {
-    return "code-search"
-  }
+  for (const [action, re] of TOOL_ACTION_RULES) if (re.test(n)) return action
   return "other"
 }
 
+export const TOOL_FILE_PATH_KEYS = [
+  "path", "filePath", "file_path", "file", "targetPath", "relativePath", "filename",
+] as const
+
 export function extractFilePathFromArgs(args?: Record<string, unknown>): string | null {
   if (!args) return null
-  const candidate =
-    args.path ??
-    args.filePath ??
-    args.file_path ??
-    args.file ??
-    args.targetPath ??
-    args.relativePath ??
-    args.filename
-  if (typeof candidate === "string" && candidate.trim().length > 0) {
-    return candidate.trim().replace(/\\/g, "/")
+  for (const key of TOOL_FILE_PATH_KEYS) {
+    const candidate = args[key]
+    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim().replace(/\\/g, "/")
   }
   return null
 }
@@ -106,52 +47,33 @@ export function extractFilePathFromArgs(args?: Record<string, unknown>): string 
 function toolGroupActionCount(action: ToolGroupAction, parts: readonly ToolCallPart[]): number {
   if (action !== "edit" && action !== "read") return parts.length
   const files = new Set<string>()
-  let entriesWithoutFiles = 0
+  let withoutFiles = 0
   for (const part of parts) {
-    const filePath = extractFilePathFromArgs(part.args)
-    if (!filePath) {
-      entriesWithoutFiles += 1
-    } else {
-      files.add(filePath)
-    }
+    const fp = extractFilePathFromArgs(part.args)
+    if (fp) files.add(fp)
+    else withoutFiles += 1
   }
-  return files.size + entriesWithoutFiles
+  return files.size + withoutFiles
 }
+
+const plural = (n: number, singular: string, pluralWord: string) => (n === 1 ? `1 ${singular}` : `${n} ${pluralWord}`)
 
 function toolGroupActionLabel(action: ToolGroupAction, count: number): string {
   switch (action) {
-    case "read":
-      return count === 1 ? "Read 1 file" : `Read ${count} files`
-    case "edit":
-      return count === 1 ? "Changed 1 file" : `Changed ${count} files`
-    case "command":
-      return count === 1 ? "Ran 1 command" : `Ran ${count} commands`
-    case "browser":
-      return count === 1 ? "Used browser 1 time" : `Used browser ${count} times`
-    case "web-search":
-      return count === 1 ? "Searched the web 1 time" : `Searched the web ${count} times`
-    case "file-search":
-      return "Searched files"
-    case "code-search":
-      return count === 1 ? "Searched code 1 time" : `Searched code ${count} times`
-    case "docs":
-      return count === 1 ? "Searched documents 1 time" : `Searched documents ${count} times`
-    case "other":
-      return count === 1 ? "Used 1 tool" : `Used ${count} tools`
+    case "read": return `Read ${plural(count, "file", "files")}`
+    case "edit": return `Changed ${plural(count, "file", "files")}`
+    case "command": return `Ran ${plural(count, "command", "commands")}`
+    case "browser": return `Used browser ${plural(count, "time", "times")}`
+    case "web-search": return `Searched the web ${plural(count, "time", "times")}`
+    case "file-search": return "Searched files"
+    case "code-search": return `Searched code ${plural(count, "time", "times")}`
+    case "docs": return `Searched documents ${plural(count, "time", "times")}`
+    case "other": return `Used ${plural(count, "tool", "tools")}`
   }
 }
 
-function summaryActionPriority(action: ToolGroupAction): number {
-  switch (action) {
-    case "command":
-    case "edit":
-      return 0
-    case "other":
-      return 2
-    default:
-      return 1
-  }
-}
+const summaryActionPriority = (action: ToolGroupAction) =>
+  action === "command" || action === "edit" ? 0 : action === "other" ? 2 : 1
 
 function joinClauses(items: readonly string[]): string {
   if (items.length < 2) return items[0] ?? ""
@@ -159,25 +81,12 @@ function joinClauses(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`
 }
 
-/**
- * Port of T3 Code's `summarizeToolGroup` & `toolGroupSummaryKind`
- * (packages/client-runtime/src/work-log/presentation.ts).
- *
- * Selects the top 2 highest-priority action buckets (restored to first-seen order),
- * appends "performed N other action(s)" for any remaining tool calls,
- * and joins them with Oxford-comma sentence casing:
- * e.g. "Ran 2 commands, changed 1 file, and performed 3 other actions".
- */
 export function summarizeWorkParts(parts: readonly WorkSectionPart[]): WorkSummaryResult {
   const toolParts = parts.filter((p): p is ToolCallPart => p.type === "tool_call")
-  const thinkingParts = parts.filter(
-    (p): p is ThinkingPart => p.type === "thinking" && p.text.trim().length > 0
-  )
+  const thinkingParts = parts.filter((p): p is ThinkingPart => p.type === "thinking" && p.text.trim().length > 0)
 
   if (toolParts.length === 0) {
-    if (thinkingParts.length === 0) {
-      return { summary: "", hasFailure: false, summaryKind: "other" }
-    }
+    if (thinkingParts.length === 0) return { summary: "", hasFailure: false, summaryKind: "other" }
     return {
       summary: thinkingParts.length === 1 ? "Thought" : `Thought (×${thinkingParts.length})`,
       hasFailure: false,
@@ -195,7 +104,6 @@ export function summarizeWorkParts(parts: readonly WorkSectionPart[]): WorkSumma
 
   const summaries = [...groups.entries()].map(([action, entries], index) => ({
     index,
-    action,
     count: entries.length,
     priority: summaryActionPriority(action),
     label: toolGroupActionLabel(action, toolGroupActionCount(action, entries)),
@@ -208,37 +116,21 @@ export function summarizeWorkParts(parts: readonly WorkSectionPart[]): WorkSumma
     .sort((a, b) => a.index - b.index)
 
   const labels = selected.map((g) => g.label)
-  const remainingCount = toolParts.length - selected.reduce((sum, g) => sum + g.count, 0)
-  if (remainingCount > 0) {
-    labels.push(
-      remainingCount === 1
-        ? "Performed 1 other action"
-        : `Performed ${remainingCount} other actions`
-    )
-  }
+  const remaining = toolParts.length - selected.reduce((sum, g) => sum + g.count, 0)
+  if (remaining > 0) labels.push(`Performed ${plural(remaining, "other action", "other actions")}`)
 
-  const sentenceLabels = labels.map((label, idx) =>
-    idx === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)
-  )
-
-  const summaryKind: WorkSummaryResult["summaryKind"] =
-    groups.size === 1 ? [...groups.keys()][0]! : "mixed"
-
+  const sentenceLabels = labels.map((l, idx) => (idx === 0 ? l : l.charAt(0).toLowerCase() + l.slice(1)))
   return {
     summary: joinClauses(sentenceLabels),
     hasFailure: summaries.some((g) => g.failedCount > 0),
-    summaryKind,
+    summaryKind: groups.size === 1 ? [...groups.keys()][0]! : "mixed",
   }
 }
 
-// --- Turn-fold reply retention (ported from T3 Code's turnFoldReplies.ts & orchestrationV2Timeline.ts) ---
-
 const INTERIM_NARRATION_START_RE =
   /^(?:now )?(?:let me|i(?:['’]ll| will| am|['’]m) (?:now |going to )?(?:check|read|look|inspect|run|search|edit|update|fix|test|verify|start|open|create|write|build|investigate|fetch|pull|push|commit|wait|watch|review|compare|trace|find|grep|scan|query|continue|proceed|try|clean|kill|stop)|i(?:['’]m| am) (?:now |still |currently )?(?:checking|reading|looking|inspecting|running|searching|editing|updating|fixing|testing|verifying|starting|opening|creating|writing|building|investigating|fetching|pulling|pushing|committing|waiting|watching|reviewing|comparing|tracing|finding|grepping|scanning|querying|continuing|proceeding|trying|cleaning|killing|stopping))\b/i
-
 const ANSWER_OPENER_RE =
   /^(?:now )?let me\s+(?:just |briefly )?(?:take a (?:moment|second) to )?(?:know|be (?:clear|honest|direct|upfront|explicit)|summarize|explain|clarify|recap|answer|restate|reiterate)\b/i
-
 const RICH_STRUCTURE_RE = /(?:^#{1,6}\s+\S|^```|^\|.+\|\s*$)/m
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+\.)\s+\S/gm
 const HOUSEKEEPING_TOOL_RE =
@@ -251,83 +143,49 @@ export function looksLikeInterimNarration(text: string): boolean {
   return INTERIM_NARRATION_START_RE.test(trimmed) && !ANSWER_OPENER_RE.test(trimmed)
 }
 
-function isShortInterimNarration(text: string): boolean {
-  return (
-    text.length < 320 &&
-    !text.includes("\n\n") &&
-    !RICH_STRUCTURE_RE.test(text) &&
-    !text.match(LIST_ITEM_RE) &&
-    looksLikeInterimNarration(text)
-  )
-}
+const isShortInterimNarration = (text: string) =>
+  text.length < 320 && !text.includes("\n\n") && !RICH_STRUCTURE_RE.test(text) && !text.match(LIST_ITEM_RE) && looksLikeInterimNarration(text)
 
-function isThinReply(text: string): boolean {
-  return (
-    text.length <= 260 &&
-    !RICH_STRUCTURE_RE.test(text) &&
-    (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
-  )
-}
+const isThinReply = (text: string) =>
+  text.length <= 260 && !RICH_STRUCTURE_RE.test(text) && (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
 
-/**
- * Selects indices of `text` parts that stay visible outside a collapsed turn fold:
- * - the terminal (last) non-empty text part
- * - a text part immediately preceding an `ask_user` prompt
- * - a substantive earlier answer followed only by a short sign-off (thin reply)
- *
- * All other intermediate `text` parts between tool calls fold into the turn's WorkingSection.
- */
 export function selectRetainedTextPartIndices(parts: readonly MessagePart[]): Set<number> {
   const retained = new Set<number>()
 
-  // 1. Retain text immediately before an `ask_user` part (skipping thinking)
-  for (let i = 0; i < parts.length; i += 1) {
+  for (let i = 0; i < parts.length; i++) {
     if (parts[i]?.type !== "ask_user") continue
-    for (let cursor = i - 1; cursor >= 0; cursor -= 1) {
-      const prev = parts[cursor]
+    for (let c = i - 1; c >= 0; c--) {
+      const prev = parts[c]
       if (!prev || prev.type === "thinking") continue
-      if (prev.type === "text" && prev.text.trim().length > 0) {
-        retained.add(cursor)
-      }
+      if (prev.type === "text" && prev.text.trim().length > 0) retained.add(c)
       break
     }
   }
 
-  // 2. Find terminal non-empty text part
   let terminalIdx = -1
-  for (let i = parts.length - 1; i >= 0; i -= 1) {
+  for (let i = parts.length - 1; i >= 0; i--) {
     const p = parts[i]
-    if (p?.type === "text" && p.text.trim().length > 0) {
-      terminalIdx = i
-      break
-    }
+    if (p?.type === "text" && p.text.trim().length > 0) { terminalIdx = i; break }
   }
   if (terminalIdx === -1) return retained
   retained.add(terminalIdx)
 
-  // 3. If terminal text is a short sign-off ("Done!"), retain the substantive answer before it
   const terminalText = (parts[terminalIdx] as TextPart).text.trim()
   if (!isThinReply(terminalText)) return retained
 
-  let housekeepingTools = 0
-  for (let cursor = terminalIdx - 1; cursor >= 0; cursor -= 1) {
-    const p = parts[cursor]
+  let housekeeping = 0
+  for (let c = terminalIdx - 1; c >= 0; c--) {
+    const p = parts[c]
     if (!p || p.type === "thinking") continue
     if (p.type === "text") {
       const trimmed = p.text.trim()
       if (trimmed.length < MIN_ANSWER_LENGTH) continue
-      if (trimmed.length >= terminalText.length * 1.5 && !isShortInterimNarration(trimmed)) {
-        retained.add(cursor)
-      }
+      if (trimmed.length >= terminalText.length * 1.5 && !isShortInterimNarration(trimmed)) retained.add(c)
       break
     }
-    if (p.type === "tool_call" && HOUSEKEEPING_TOOL_RE.test(p.name)) {
-      housekeepingTools += 1
-      if (housekeepingTools <= MAX_HOUSEKEEPING_TOOLS) continue
-    }
+    if (p.type === "tool_call" && HOUSEKEEPING_TOOL_RE.test(p.name) && ++housekeeping <= MAX_HOUSEKEEPING_TOOLS) continue
     break
   }
-
   return retained
 }
 
@@ -335,22 +193,8 @@ export type AssistantSegment =
   | { kind: "work"; parts: WorkSectionPart[]; key: string }
   | { kind: "part"; part: Exclude<MessagePart, { type: "thinking" | "tool_call" }>; key: string }
 
-/**
- * Group an assistant message's parts using T3 Code's turn-fold semantics:
- * - Intermediate `text` parts that appear between `thinking`/`tool_call` parts are folded
- *   into the SAME collapsible `work` segment instead of splitting it into multiple sections.
- * - The terminal `text` reply (and any retained text before `ask_user` or before a thin sign-off)
- *   stays visible outside the fold.
- * - Persistent interactive/display cards (`handoff_divider`, `plan`, `ask_user`, `research`,
- *   `html_render`) stay visible outside the fold at their chronological position.
- * - If a message has no `thinking` or `tool_call` parts at all, parts render as-is.
- */
-export function groupAssistantParts(
-  parts: readonly MessagePart[],
-  options?: { isStreaming?: boolean }
-): AssistantSegment[] {
-  const hasWork = parts.some((p) => p.type === "thinking" || p.type === "tool_call")
-  if (!hasWork) {
+export function groupAssistantParts(parts: readonly MessagePart[], options?: { isStreaming?: boolean }): AssistantSegment[] {
+  if (!parts.some((p) => p.type === "thinking" || p.type === "tool_call")) {
     return parts.map((part, idx) => ({
       kind: "part",
       part: part as Exclude<MessagePart, { type: "thinking" | "tool_call" }>,
@@ -360,31 +204,18 @@ export function groupAssistantParts(
 
   const isStreaming = options?.isStreaming ?? false
   const retainedTextIndices = selectRetainedTextPartIndices(parts)
-
-  // While streaming, if the last non-empty text part still has work after it,
-  // it's an intermediate message (the agent resumed calling tools), so fold it too.
-  // Only keep a trailing text part visible if no work has appeared after it yet.
   let lastWorkIdx = -1
-  for (let i = parts.length - 1; i >= 0; i -= 1) {
-    const p = parts[i]
-    if (p && (p.type === "thinking" || p.type === "tool_call")) {
-      lastWorkIdx = i
-      break
-    }
+  for (let i = parts.length - 1; i >= 0; i--) {
+    if (parts[i]?.type === "thinking" || parts[i]?.type === "tool_call") { lastWorkIdx = i; break }
   }
 
-  // Also check: in a settled turn, if there is a terminal text part followed ONLY by
-  // trailing tool calls, should the terminal text stay outside? Yes (retainedTextIndices has it).
-  // In a streaming turn, if a text part has work after it, it is interim narration while tools run.
   const isRetainedOutside = (idx: number): boolean => {
     if (!retainedTextIndices.has(idx)) return false
     if (isStreaming && idx < lastWorkIdx) {
-      // Still keep text right before ask_user visible
-      for (let next = idx + 1; next < parts.length; next += 1) {
+      for (let next = idx + 1; next < parts.length; next++) {
         const nextPart = parts[next]
         if (!nextPart || nextPart.type === "thinking") continue
-        if (nextPart.type === "ask_user") return true
-        break
+        return nextPart.type === "ask_user"
       }
       return false
     }
@@ -394,14 +225,9 @@ export function groupAssistantParts(
   const segments: AssistantSegment[] = []
   let currentWork: WorkSectionPart[] = []
   let workStartIdx = 0
-
   const flushWork = () => {
     if (currentWork.length > 0) {
-      segments.push({
-        kind: "work",
-        parts: currentWork,
-        key: `work-${workStartIdx}`,
-      })
+      segments.push({ kind: "work", parts: currentWork, key: `work-${workStartIdx}` })
       currentWork = []
     }
   }
@@ -412,28 +238,16 @@ export function groupAssistantParts(
       currentWork.push(part)
       return
     }
-
     if (part.type === "text") {
-      if (!part.text.trim()) {
-        // Ignore blank text chunks so they never split work groups
-        return
-      }
+      if (!part.text.trim()) return
       if (!isRetainedOutside(idx)) {
-        // Fold intermediate text message into the active/surrounding work section
-        // (only if there is work before or after it in this turn — which hasWork guarantees)
         if (currentWork.length === 0) workStartIdx = idx
         currentWork.push(part)
         return
       }
     }
-
-    // Persistent card or retained text reply: flush work before it
     flushWork()
-    segments.push({
-      kind: "part",
-      part,
-      key: `${part.type}-${idx}`,
-    })
+    segments.push({ kind: "part", part, key: `${part.type}-${idx}` })
   })
 
   flushWork()
@@ -444,23 +258,13 @@ export type ExpandedWorkChunk =
   | { kind: "tools"; parts: Array<ThinkingPart | ToolCallPart>; key: string }
   | { kind: "text"; part: TextPart; key: string }
 
-/**
- * Inside an expanded WorkingSection that contains folded intermediate text messages,
- * split the chronological stream into contiguous tool/thinking groups interleaved with
- * the intermediate text parts — matching T3 Code's expanded TurnFold view.
- */
 export function splitExpandedWorkParts(parts: readonly WorkSectionPart[]): ExpandedWorkChunk[] {
   const chunks: ExpandedWorkChunk[] = []
   let currentTools: Array<ThinkingPart | ToolCallPart> = []
   let toolsStartIdx = 0
-
   const flushTools = () => {
     if (currentTools.length > 0) {
-      chunks.push({
-        kind: "tools",
-        parts: currentTools,
-        key: `tools-${toolsStartIdx}`,
-      })
+      chunks.push({ kind: "tools", parts: currentTools, key: `tools-${toolsStartIdx}` })
       currentTools = []
     }
   }

@@ -4,10 +4,8 @@ import {
   buildAcpAgentInstructions,
   buildAcpSessionNewInstructionFields,
   buildBuiltinSystemPrompt,
-  buildCodexDeveloperInstructionArgs,
   INFLO_ACP_INSTRUCTIONS_MAX_BYTES,
   INFLO_BUILTIN_PROMPT_MAX_BYTES,
-  INFLO_CODEX_INSTRUCTIONS_MAX_BYTES,
   utf8ByteLength,
   wrapAcpPromptWithInstructions,
 } from "@/server/agent/instructions"
@@ -115,16 +113,6 @@ test("buildAcpAgentInstructions stays concise, includes In-Flo MCP tools, and ex
     utf8ByteLength(text) <= INFLO_ACP_INSTRUCTIONS_MAX_BYTES,
     `ACP instructions exceeded budget: ${utf8ByteLength(text)} > ${INFLO_ACP_INSTRUCTIONS_MAX_BYTES}`
   )
-})
-
-test("buildCodexDeveloperInstructionArgs produces valid -c arg under Codex cap", () => {
-  const args = buildCodexDeveloperInstructionArgs({ workspacePath: "D:/Projects/In-Flo" })
-  assert.equal(args.length, 2)
-  assert.equal(args[0], "-c")
-  assert.ok(args[1].startsWith("developer_instructions=\""))
-  const parsed = JSON.parse(args[1].slice("developer_instructions=".length)) as string
-  assert.match(parsed, /Codex/)
-  assert.ok(utf8ByteLength(parsed) <= INFLO_CODEX_INSTRUCTIONS_MAX_BYTES)
 })
 
 test("buildAcpSessionNewInstructionFields uses native Antigravity _meta when advertised", () => {

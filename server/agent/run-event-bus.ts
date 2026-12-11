@@ -1,0 +1,164 @@
+import {
+  countQueuedMessages, isThreadQueueHeld, listQueuedMessages, listThreadsWithQueuedMessages, updateRun,
+} from "@/server/db"
+import { BUILTIN_AGENT_ID, type AgentBackend } from "@/server/agent/backend"
+import type { AgentStartupPhase, RunEvent, RunStatus, ThreadRunStatusSummary } from "@/types/agent"
+
+export const MAX_BUFFERED_EVENTS = 2_000
+export const FINISHED_RUN_TTL_MS = 60_000
+export interface BufferedRunEvent { seq: number; event: RunEvent }
+
+export interface LiveRun {
+  runId: string; threadId: string; agentId: string; status: RunStatus
+  abortController: AbortController; backend: AgentBackend; waitingForUser: boolean
+  startupPhase: AgentStartupPhase | null; startupAgentName: string | null
+  events: BufferedRunEvent[]; nextSeq: number; settled: boolean
+  subscribers: Set<(entry: BufferedRunEvent) => void>; done: Promise<void>
+}
+
+const STARTUP_PHASE_CLEAR_EVENTS = new Set<RunEvent["type"]>([
+  "text_delta", "thinking_delta", "tool_start", "plan_update",
+  "ask_user", "run_complete", "run_error", "run_interrupted",
+])
+
+const buildStatusSummary = (
+  threadId: string,
+  activeRun: LiveRun | null,
+  queuedCount: number,
+  queueHeld: boolean,
+  fallbackAgentId?: string
+): ThreadRunStatusSummary => ({
+  threadId,
+  runId: activeRun?.runId ?? null,
+  status: activeRun ? (activeRun.waitingForUser ? "waiting_input" : activeRun.status) : "idle",
+  agentId: activeRun?.agentId ?? fallbackAgentId ?? BUILTIN_AGENT_ID,
+  waitingForUser: activeRun?.waitingForUser ?? false,
+  queuedCount,
+  queueHeld,
+  startupPhase: activeRun?.startupPhase ?? null,
+  startupAgentName: activeRun?.startupAgentName ?? null,
+})
+
+export class RunEventBus {
+  private readonly liveRunsByThread = new Map<string, LiveRun>()
+  private readonly liveRunsById = new Map<string, LiveRun>()
+  private readonly globalStatusSubscribers = new Set<(summary: ThreadRunStatusSummary) => void>()
+
+  registerRun(liveRun: LiveRun): void {
+    this.liveRunsByThread.set(liveRun.threadId, liveRun)
+    this.liveRunsById.set(liveRun.runId, liveRun)
+    this.broadcastThreadStatus(liveRun.threadId)
+  }
+
+  scheduleCleanup(liveRun: LiveRun): void {
+    setTimeout(() => {
+      if (this.liveRunsById.get(liveRun.runId) === liveRun) this.liveRunsById.delete(liveRun.runId)
+      if (this.liveRunsByThread.get(liveRun.threadId) === liveRun) this.liveRunsByThread.delete(liveRun.threadId)
+    }, FINISHED_RUN_TTL_MS).unref()
+  }
+
+  hasActiveRun(threadId: string): boolean { return Boolean(this.getActiveRunForThread(threadId)) }
+
+  getActiveRunForThread(threadId: string): LiveRun | null {
+    const run = this.liveRunsByThread.get(threadId)
+    return run && !run.settled ? run : null
+  }
+
+  getLiveRun(threadId: string, runId?: string | null): LiveRun | null {
+    if (runId) {
+      const byId = this.liveRunsById.get(runId)
+      if (byId?.threadId === threadId) return byId
+    }
+    return this.liveRunsByThread.get(threadId) ?? null
+  }
+
+  getLiveRunById(runId: string): LiveRun | null { return this.liveRunsById.get(runId) ?? null }
+
+  listActiveRuns(agentIds?: Set<string>): LiveRun[] {
+    return Array.from(this.liveRunsByThread.values()).filter(
+      (r) => !r.settled && (!agentIds || agentIds.has(r.agentId))
+    )
+  }
+
+  getGlobalStatusSnapshot(): ThreadRunStatusSummary[] {
+    const map = new Map<string, ThreadRunStatusSummary>()
+    for (const q of listThreadsWithQueuedMessages()) {
+      map.set(q.threadId, buildStatusSummary(q.threadId, null, q.queuedCount, q.queueHeld, q.activeAgentId))
+    }
+    for (const run of this.liveRunsByThread.values()) {
+      if (!run.settled) {
+        map.set(run.threadId, buildStatusSummary(run.threadId, run, countQueuedMessages(run.threadId), isThreadQueueHeld(run.threadId)))
+      }
+    }
+    return Array.from(map.values())
+  }
+
+  subscribeGlobalStatus(listener: (summary: ThreadRunStatusSummary) => void): () => void {
+    this.globalStatusSubscribers.add(listener)
+    return () => { this.globalStatusSubscribers.delete(listener) }
+  }
+
+  broadcastThreadStatus(threadId: string): void {
+    if (this.globalStatusSubscribers.size === 0) return
+    const summary = buildStatusSummary(threadId, this.getActiveRunForThread(threadId), countQueuedMessages(threadId), isThreadQueueHeld(threadId))
+    for (const sub of this.globalStatusSubscribers) {
+      try { sub(summary) } catch { /* ignore */ }
+    }
+  }
+
+  notifyWaitingForUser(runId: string, waiting: boolean): void {
+    const run = this.liveRunsById.get(runId)
+    if (!run || run.settled || run.waitingForUser === waiting) return
+    run.waitingForUser = waiting
+    run.status = waiting ? "waiting_input" : "running"
+    if (run.threadId !== "ephemeral") updateRun(runId, { status: run.status })
+    this.broadcastThreadStatus(run.threadId)
+  }
+
+  notifyQueueChanged(threadId: string): void {
+    const run = this.getActiveRunForThread(threadId)
+    if (run) this.pushEvent(run, { type: "queue_updated", queued: listQueuedMessages(threadId), queueHeld: isThreadQueueHeld(threadId) })
+    this.broadcastThreadStatus(threadId)
+  }
+
+  subscribeRunEvents(liveRun: LiveRun, afterSeq: number, listener: (entry: BufferedRunEvent) => void): () => void {
+    for (const entry of liveRun.events) {
+      if (entry.seq > afterSeq) { try { listener(entry) } catch { /* ignore */ } }
+    }
+    if (liveRun.settled) return () => {}
+    liveRun.subscribers.add(listener)
+    return () => { liveRun.subscribers.delete(listener) }
+  }
+
+  pushEvent(liveRun: LiveRun, event: RunEvent): void {
+    const seq = liveRun.nextSeq++
+    const liveEntry: BufferedRunEvent = { seq, event }
+    const last = liveRun.events[liveRun.events.length - 1]
+
+    if (last && ((last.event.type === "text_delta" && event.type === "text_delta") || (last.event.type === "thinking_delta" && event.type === "thinking_delta"))) {
+      last.seq = seq
+      last.event = { type: event.type, delta: last.event.delta + event.delta } as RunEvent
+    } else {
+      liveRun.events.push(liveEntry)
+      if (liveRun.events.length > MAX_BUFFERED_EVENTS) {
+        liveRun.events.splice(0, liveRun.events.length - MAX_BUFFERED_EVENTS)
+      }
+    }
+
+    if (event.type === "session_phase") {
+      liveRun.startupPhase = event.phase
+      liveRun.startupAgentName = event.phase ? event.agentName : null
+      this.broadcastThreadStatus(liveRun.threadId)
+    } else if (liveRun.startupPhase !== null && STARTUP_PHASE_CLEAR_EVENTS.has(event.type)) {
+      liveRun.startupPhase = liveRun.startupAgentName = null
+      this.broadcastThreadStatus(liveRun.threadId)
+    }
+
+    if (event.type === "tool_approval_required" || event.type === "ask_user") this.notifyWaitingForUser(liveRun.runId, true)
+    else if (event.type === "tool_approval_resolved" || event.type === "ask_user_answered") this.notifyWaitingForUser(liveRun.runId, false)
+
+    for (const sub of liveRun.subscribers) {
+      try { sub(liveEntry) } catch { /* ignore */ }
+    }
+  }
+}

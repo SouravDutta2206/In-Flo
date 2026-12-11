@@ -8,7 +8,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params
-  const { searchParams } = new URL(req.url)
+  const { searchParams } = req.nextUrl
   const messageId = searchParams.get("messageId")
   const action = searchParams.get("action") || "pair"
 

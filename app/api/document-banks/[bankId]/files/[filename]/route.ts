@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getDb } from "@/server/db"
+import { getDocumentFileChunks } from "@/server/db"
 import { deleteFileFromBank } from "@/server/rag/documents"
 
 export const runtime = "nodejs"
@@ -10,30 +10,19 @@ export async function GET(
 ) {
   const { bankId, filename } = await context.params
   const decoded = decodeURIComponent(filename)
-  const db = getDb()
-  const rows = db
-    .prepare(
-      `SELECT page, chunk_index, content
-       FROM document_chunks
-       WHERE bank_id = ? AND filename = ?
-       ORDER BY page ASC, chunk_index ASC`
-    )
-    .all(bankId, decoded) as unknown as Array<{
-    page: number
-    chunk_index: number
-    content: string
-  }>
+  const rows = getDocumentFileChunks(bankId, decoded)
 
   if (rows.length === 0) {
     return NextResponse.json({ error: "Document not found" }, { status: 404 })
   }
 
   const content = rows.map((r) => r.content).join("\n\n")
+  const isMarkdown = decoded.toLowerCase().endsWith(".md")
   return NextResponse.json({
-    kind: decoded.toLowerCase().endsWith(".md") ? "markdown" : "code",
+    kind: isMarkdown ? "markdown" : "code",
     name: decoded,
     relativePath: decoded,
-    language: decoded.toLowerCase().endsWith(".md") ? "markdown" : "text",
+    language: isMarkdown ? "markdown" : "text",
     chunks: rows.length,
     content,
   })

@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { BUILTIN_AGENT_ID } from "@/server/agent/backend"
-import { getRunManager, type LiveRun } from "@/server/agent/run-manager"
+import { getRunManager } from "@/server/agent/run-manager"
 import { getClientSettings, getThreadWithMessages } from "@/server/db"
+import { isValidThinkingLevel, jsonError } from "@/server/http/route-helpers"
+import { streamLiveRunSse } from "@/server/http/sse"
 import type {
   ApprovalPolicy,
   SelectedDocumentBank,
@@ -14,77 +16,6 @@ import type {
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
-
-function streamLiveRunSse(liveRun: LiveRun, afterSeq: number, signal: AbortSignal): Response {
-  const encoder = new TextEncoder()
-  const runManager = getRunManager()
-
-  const stream = new ReadableStream({
-    start(controller) {
-      let closed = false
-      let unsubscribe: (() => void) | null = null
-
-      const closeStream = () => {
-        if (closed) return
-        closed = true
-        clearInterval(keepaliveTimer)
-        unsubscribe?.()
-        unsubscribe = null
-        try {
-          controller.close()
-        } catch {
-          // ignore
-        }
-      }
-
-      const safeWrite = (chunk: string) => {
-        if (closed) return
-        try {
-          controller.enqueue(encoder.encode(chunk))
-        } catch {
-          closeStream()
-        }
-      }
-
-      const keepaliveTimer = setInterval(() => {
-        safeWrite(`: keepalive\n\n`)
-      }, 15_000)
-
-      // Client disconnecting only detaches the SSE reader — NEVER cancels the background run!
-      const onClientAbort = () => closeStream()
-      signal.addEventListener("abort", onClientAbort, { once: true })
-
-      unsubscribe = runManager.subscribeRunEvents(liveRun, afterSeq, (entry) => {
-        safeWrite(`id: ${entry.seq}\ndata: ${JSON.stringify(entry.event)}\n\n`)
-        if (
-          entry.event.type === "run_complete" ||
-          entry.event.type === "run_error" ||
-          entry.event.type === "run_interrupted"
-        ) {
-          // Allow any trailing checkpoint_ready event queued synchronously before closing
-          setTimeout(() => {
-            if (liveRun.settled) closeStream()
-          }, 50)
-        }
-      })
-
-      void liveRun.done.finally(() => {
-        // Flush any remaining buffered events then close
-        setTimeout(() => closeStream(), 30)
-      })
-    },
-  })
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-      "X-Inflo-Run-Id": liveRun.runId,
-    },
-  })
-}
 
 export async function POST(
   req: NextRequest,
@@ -130,11 +61,9 @@ export async function POST(
   }
 
   const deepResearch = Boolean(body.deepResearch) || body.mode === "research"
-  const validLevels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
-  const thinkingLevel: ThinkingLevel =
-    typeof body.thinkingLevel === "string" && validLevels.has(body.thinkingLevel)
-      ? (body.thinkingLevel as ThinkingLevel)
-      : settings.thinkingLevel || "medium"
+  const thinkingLevel: ThinkingLevel = isValidThinkingLevel(body.thinkingLevel)
+    ? body.thinkingLevel
+    : settings.thinkingLevel || "medium"
   const enabledToolGroups: ToolGroup[] = Array.isArray(body.enabledToolGroups)
     ? body.enabledToolGroups
     : settings.enabledToolGroups
@@ -203,9 +132,6 @@ export async function POST(
 
     return streamLiveRunSse(dispatchResult.liveRun, 0, req.signal)
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to start run" },
-      { status: 400 }
-    )
+    return jsonError(err, "Failed to start run", 400)
   }
 }

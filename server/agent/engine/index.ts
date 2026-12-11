@@ -1,11 +1,8 @@
 export { Agent } from "./agent"
 export {
   DEFAULT_AGENT_IDENTITY,
-  agentLoop,
-  agentLoopContinue,
   runAgentLoop,
   runAgentLoopContinue,
-  runToolCall,
   type AgentEventEmit,
 } from "./agent-loop"
 export type {
@@ -19,7 +16,6 @@ export type {
   AgentLoopTurnUpdate,
   AgentMessage,
   AgentOptions,
-  AgentRequestUpdate,
   AgentState,
   AgentTool,
   AgentToolCall,
@@ -34,8 +30,6 @@ export type {
   CustomAgentMessages,
   FinishTurn,
   PrepareNextTurnContext,
-  PrepareRequest,
-  PrepareRequestContext,
   QueueMode,
   StreamFn,
   ThinkingLevel,

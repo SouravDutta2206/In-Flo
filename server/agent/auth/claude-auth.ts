@@ -1,22 +1,18 @@
+import type { ChildProcess } from "node:child_process"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
+import { getExternalAgent, updateExternalAgent } from "@/server/db"
+import { execCrossPlatform } from "@/server/agent/acp/process-utils"
+import { AgentAuthError, BaseAgentAuthController, type AgentAuthFlowContext } from "@/server/agent/auth/auth-flow"
 import {
-  getExternalAgent,
-  updateExternalAgent,
-  updateProviderSettings,
-} from "@/server/db"
-import {
-  createLineScanner,
-  execCrossPlatform,
-  killChildProcessTree,
-  spawnCrossPlatform,
-} from "@/server/agent/acp/process-utils"
-import {
-  AgentAuthError,
-  BaseAgentAuthController,
-  type AgentAuthFlowContext,
-} from "@/server/agent/auth/auth-flow"
+  buildHybridApiKeyHandlers,
+  getAgentOrThrow,
+  isAnyExecutableInstalled,
+  makeAuthStatus,
+  makeCliNotInstalledStatus,
+  makeUnauthenticatedStatus,
+} from "@/server/agent/auth/auth-helpers"
+import { runAuthCliProcess } from "@/server/agent/auth/cli-auth-runner"
 import {
   buildAgentProcessEnv,
   resolveExecutablePath,
@@ -28,44 +24,28 @@ import {
 } from "@/server/agent/auth/env-hygiene"
 import { setAgentSecretEnvValue } from "@/server/agent/auth/secret-store"
 import { resolveSharedProviderApiKey } from "@/server/agent/auth/shared-api-keys"
-import type {
-  AgentAuthMethod,
-  AgentAuthStatus,
-  ExternalAgentConfig,
-} from "@/types/agent"
+import type { AgentAuthMethod, AgentAuthStatus, ExternalAgentConfig } from "@/types/agent"
 
 const CLAUDE_AUTH_HOST_RE = /(?:^|\.)(?:claude\.ai|claude\.com|anthropic\.com)$/i
 
 export function resolveClaudeConfigDir(agent: ExternalAgentConfig): string {
-  const configured = agent.authConfig?.homePath?.trim()
-  const raw =
-    configured || process.env.CLAUDE_CONFIG_DIR?.trim() || runtimePathJoin(runtimeHomedir(), ".claude")
+  const raw = agent.authConfig?.homePath?.trim() || process.env.CLAUDE_CONFIG_DIR?.trim() || runtimePathJoin(runtimeHomedir(), ".claude")
   const resolved = path.resolve(raw)
   const existsFn: (p: string) => boolean = fs["existsSync"]
-  try {
-    return existsFn(resolved) ? fs.realpathSync(resolved) : resolved
-  } catch {
-    return resolved
-  }
+  try { return existsFn(resolved) ? fs.realpathSync(resolved) : resolved } catch { return resolved }
 }
 
-export function buildClaudeEnv(
-  agent: ExternalAgentConfig,
-  overrideMethod?: string
-): NodeJS.ProcessEnv {
+export function buildClaudeEnv(agent: ExternalAgentConfig, overrideMethod?: string): NodeJS.ProcessEnv {
   const effectiveMethod = overrideMethod ?? agent.authMethodId ?? "claudeai"
   const overrides: Record<string, string | null> = {}
-  // Never mutate HOME (breaks macOS Keychain lookup); isolate strictly via CLAUDE_CONFIG_DIR
   if (agent.authConfig?.homePath?.trim()) {
     const dir = resolveClaudeConfigDir(agent)
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     overrides.CLAUDE_CONFIG_DIR = dir
   }
   if (effectiveMethod === "api_key") {
-    const sharedKey = resolveSharedProviderApiKey(agent)
-    overrides.ANTHROPIC_API_KEY = sharedKey || null
+    overrides.ANTHROPIC_API_KEY = resolveSharedProviderApiKey(agent) || null
   } else {
-    // Never let a saved Anthropic API key hijack Claude Pro/Max subscription auth
     overrides.ANTHROPIC_API_KEY = null
     overrides.ANTHROPIC_AUTH_TOKEN = null
   }
@@ -74,44 +54,45 @@ export function buildClaudeEnv(
 
 async function runClaudeStatusJson(
   agent: ExternalAgentConfig,
-  overrideMethod?: string
+  overrideMethod?: string,
+  prebuilt?: { env: NodeJS.ProcessEnv; claudeBin: string | null }
 ): Promise<{ loggedIn: boolean; email?: string | null; authMethod?: string }> {
-  const env = buildClaudeEnv(agent, overrideMethod)
-  const claudeBin = resolveExecutablePath("claude", env)
-  if (!claudeBin) {
-    return { loggedIn: false }
-  }
+  const env = prebuilt ? prebuilt.env : buildClaudeEnv(agent, overrideMethod)
+  const claudeBin = prebuilt ? prebuilt.claudeBin : resolveExecutablePath("claude", env)
+  if (!claudeBin) return { loggedIn: false }
   try {
-    const { stdout } = await execCrossPlatform(claudeBin, ["auth", "status", "--json"], {
-      env,
-      timeoutMs: 30_000,
-    })
-    const parsed = JSON.parse(stdout.trim()) as {
-      loggedIn?: boolean
-      email?: string
-      authMethod?: string
-    }
+    const { stdout } = await execCrossPlatform(claudeBin, ["auth", "status", "--json"], { env, timeoutMs: 30_000 })
+    const parsed = JSON.parse(stdout.trim()) as { loggedIn?: boolean; email?: string; authMethod?: string }
     return {
       loggedIn: Boolean(parsed.loggedIn),
       email: typeof parsed.email === "string" ? parsed.email : null,
       authMethod: typeof parsed.authMethod === "string" ? parsed.authMethod : undefined,
     }
-  } catch {
-    return { loggedIn: false }
-  }
+  } catch { return { loggedIn: false } }
 }
+
+const makeClaudeSignedInStatus = (status: { email?: string | null; authMethod?: string }, fallbackType = "claudeai") =>
+  makeAuthStatus("authenticated", {
+    type: status.authMethod || fallbackType,
+    label: status.email ? `Signed in as ${status.email}` : "Signed in",
+    email: status.email ?? null,
+    canAuthenticate: true,
+    canLogout: true,
+  })
+
+const claudeHybridApiKey = buildHybridApiKeyHandlers({
+  methodId: "api_key", fallbackMethodId: "claudeai", providerKey: "anthropic",
+  apiKeyEnvVar: "ANTHROPIC_API_KEY", interactionId: "claude-api-key", fieldName: "ANTHROPIC_API_KEY",
+  providerDisplayName: "Anthropic", providerArticle: "an", agentDisplayName: "Claude Code",
+  resolvePreservedStatus: async (updatedAgent) => {
+    const cliStatus = await runClaudeStatusJson(updatedAgent)
+    return cliStatus.loggedIn ? makeClaudeSignedInStatus(cliStatus) : null
+  },
+})
 
 export function createClaudeAuthController(agentId: string): BaseAgentAuthController {
   const agentSnapshot = getExternalAgent(agentId)
-  const configDir = agentSnapshot
-    ? resolveClaudeConfigDir(agentSnapshot)
-    : runtimePathJoin(runtimeHomedir(), ".claude")
-
-  const getAgentOrThrow = (): ExternalAgentConfig => {
-    const agent = getExternalAgent(agentId)
-    if (!agent) throw new AgentAuthError("Claude Code agent configuration not found.")
-    return agent
-  }
+  const configDir = agentSnapshot ? resolveClaudeConfigDir(agentSnapshot) : runtimePathJoin(runtimeHomedir(), ".claude")
 
   return new BaseAgentAuthController({
     agentId,
@@ -120,343 +101,115 @@ export function createClaudeAuthController(agentId: string): BaseAgentAuthContro
 
     probePassiveStatus: async (): Promise<AgentAuthStatus> => {
       const agent = getExternalAgent(agentId)
-      if (!agent) return { status: "unknown", checkedAt: new Date().toISOString() }
-
+      if (!agent) return makeAuthStatus("unknown")
       const env = buildClaudeEnv(agent)
-      const cliInstalled = Boolean(
-        resolveExecutablePath("claude", env) ||
-          resolveExecutablePath("claude-agent-acp", env) ||
-          (agent.command !== "npx" && resolveExecutablePath(agent.command, env))
-      )
-      if (!cliInstalled) {
-        return {
-          status: "unknown",
-          type: agent.authMethodId === "api_key" ? "api_key" : "claudeai",
-          label: "CLI not installed",
-          canAuthenticate: false,
-          canLogout: false,
-          checkedAt: new Date().toISOString(),
-        }
-      }
+      const claudeBin = resolveExecutablePath("claude", env)
+      const cliInstalled = Boolean(claudeBin) || isAnyExecutableInstalled(["claude-agent-acp", agent.command !== "npx" && agent.command], env)
+      if (!cliInstalled) return makeCliNotInstalledStatus(agent.authMethodId === "api_key" ? "api_key" : "claudeai")
+      if (agent.authMethodId === "api_key") return claudeHybridApiKey.probeStatus(agent)
 
-      if (agent.authMethodId === "api_key") {
-        const hasKey = Boolean(resolveSharedProviderApiKey(agent))
-        return {
-          status: hasKey ? "authenticated" : "unauthenticated",
-          type: "api_key",
-          label: hasKey ? "Using shared Anthropic API key" : "Save an Anthropic API key above",
-          canAuthenticate: true,
-          canLogout: hasKey,
-          checkedAt: new Date().toISOString(),
-        }
-      }
-
-      const status = await runClaudeStatusJson(agent)
-      if (status.loggedIn) {
-        return {
-          status: "authenticated",
-          type: status.authMethod || "claudeai",
-          label: status.email ? `Signed in as ${status.email}` : "Signed in",
-          email: status.email ?? null,
-          canAuthenticate: true,
-          canLogout: true,
-          checkedAt: new Date().toISOString(),
-        }
-      }
-
-      return {
-        status: "unauthenticated",
-        type: "claudeai",
-        label: "Not signed in",
-        canAuthenticate: true,
-        canLogout: false,
-        checkedAt: new Date().toISOString(),
-      }
+      const status = await runClaudeStatusJson(agent, undefined, { env, claudeBin })
+      return status.loggedIn ? makeClaudeSignedInStatus(status) : makeUnauthenticatedStatus("Not signed in", "claudeai")
     },
 
     discoverMethods: async (): Promise<AgentAuthMethod[]> => [
-      {
-        id: "claudeai",
-        name: "Claude subscription",
-        description: "Sign in with Claude Pro, Max, Team, or Enterprise.",
-        type: "agent",
-      },
-      {
-        id: "console",
-        name: "Anthropic Console",
-        description: "Sign in with an Anthropic Console API billing account.",
-        type: "agent",
-      },
-      {
-        id: "sso",
-        name: "Single sign-on (SSO)",
-        description: "Sign in via enterprise SSO.",
-        type: "agent",
-      },
-      {
-        id: "api_key",
-        name: "Anthropic API key (shared)",
-        description: "Authenticate using the shared Anthropic API key saved in Providers.",
-        type: "credentials",
-        envVarNames: ["ANTHROPIC_API_KEY"],
-      },
+      { id: "claudeai", name: "Claude subscription", description: "Sign in with Claude Pro, Max, Team, or Enterprise.", type: "agent" },
+      { id: "console", name: "Anthropic Console", description: "Sign in with an Anthropic Console API billing account.", type: "agent" },
+      { id: "sso", name: "Single sign-on (SSO)", description: "Sign in via enterprise SSO.", type: "agent" },
+      { id: "api_key", name: "Anthropic API key (shared)", description: "Authenticate using the shared Anthropic API key saved in Providers.", type: "credentials", envVarNames: ["ANTHROPIC_API_KEY"] },
     ],
 
     authenticate: async (methodId, ctx: AgentAuthFlowContext) => {
-      const agent = getAgentOrThrow()
+      const agent = getAgentOrThrow(agentId, "Claude Code")
       const method = methodId || agent.authMethodId || "claudeai"
-
-      if (method === "api_key") {
-        let key = resolveSharedProviderApiKey(agent) || ""
-        if (!key) {
-          const values = await new Promise<Record<string, string>>((resolve, reject) => {
-            const onAbort = () => reject(new AgentAuthError("Sign-in cancelled."))
-            ctx.signal.addEventListener("abort", onAbort, { once: true })
-            ctx.setInteraction(
-              {
-                type: "credentials",
-                id: "claude-api-key",
-                fields: [{ name: "ANTHROPIC_API_KEY", label: "Anthropic API key", secret: true }],
-              },
-              async (response) => {
-                if (response.type !== "credentials") return
-                ctx.signal.removeEventListener("abort", onAbort)
-                resolve(response.values)
-              }
-            )
-          })
-          key = (values.ANTHROPIC_API_KEY || "").trim()
-          if (!key) throw new AgentAuthError("Anthropic API key is required.")
-          updateProviderSettings({ provider: "anthropic", apiKey: key })
-        }
-
-        updateExternalAgent(agent.id, {
-          authMethodId: "api_key",
-          authStatus: {
-            status: "authenticated",
-            type: "api_key",
-            label: "Using shared Anthropic API key",
-            canAuthenticate: true,
-            canLogout: true,
-            checkedAt: new Date().toISOString(),
-          },
-        })
-        return "Connected to Claude Code using shared Anthropic API key."
-      }
+      if (method === "api_key") return claudeHybridApiKey.connect(agent, ctx)
 
       const env = buildClaudeEnv(agent, method)
-      const claudeBin = resolveExecutablePath("claude", env)
-      if (!claudeBin) {
-        throw new AgentAuthError(
-          "Claude Code CLI (`claude`) was not found on PATH. Install it first, then try again."
-        )
-      }
-
-      const cliMethod = method === "console" ? "console" : method === "sso" ? "sso" : "claudeai"
+      const cliMethod = method === "console" || method === "sso" ? method : "claudeai"
       const usePosixBrowserHelper = process.platform !== "win32" && ctx.callbackMode === "server"
 
       let tempDir: string | null = null
       let watcher: fs.FSWatcher | null = null
-
-      if (usePosixBrowserHelper) {
-        tempDir = fs.mkdtempSync(runtimePathJoin(runtimeTmpdir(), "inflo-claude-auth-"))
-        fs.chmodSync(tempDir, 0o700)
-        const helperPath = path.join(tempDir, "browser")
-        const urlPath = path.join(tempDir, "url")
-        fs.writeFileSync(
-          helperPath,
-          `#!/bin/sh\nprintf '%s' "$1" > "${urlPath}.partial"\nmv "${urlPath}.partial" "${urlPath}"\n`,
-          { mode: 0o700 }
-        )
-        env.BROWSER = helperPath
-      } else {
-        env.BROWSER = "true"
-      }
-
-      const child = spawnCrossPlatform(claudeBin, ["auth", "login", `--${cliMethod}`], {
-        cwd: os.tmpdir(),
-        env,
-        stdio: ["pipe", "pipe", "pipe"],
-      })
-
-      const onAbort = () => {
-        void killChildProcessTree(child, 1000)
-      }
-      ctx.signal.addEventListener("abort", onAbort, { once: true })
-
+      let spawnedChild: ChildProcess | null = null
       let publishedUrl = false
 
       const publishCapturedUrl = (rawUrl: string) => {
         if (publishedUrl) return
         const safeUrl = validateSafeAuthUrl(rawUrl, CLAUDE_AUTH_HOST_RE)
         if (!safeUrl) return
-        // Ignore docs/status links that may appear before the actual OAuth login URL
         try {
-          const parsed = new URL(safeUrl)
-          if (parsed.hostname.startsWith("docs.") || parsed.hostname.startsWith("status.")) {
-            return
-          }
-        } catch {
-          return
-        }
+          const { hostname } = new URL(safeUrl)
+          if (hostname.startsWith("docs.") || hostname.startsWith("status.")) return
+        } catch { return }
         publishedUrl = true
         ctx.setInteraction(
-          {
-            type: "browser",
-            id: "claude-login",
-            url: safeUrl,
-            requiresConsent: false,
-            acceptsCallback: !usePosixBrowserHelper,
-          },
+          { type: "browser", id: "claude-login", url: safeUrl, requiresConsent: false, acceptsCallback: !usePosixBrowserHelper },
           undefined,
           !usePosixBrowserHelper
             ? async (rawCode) => {
                 const code = rawCode.trim()
-                if (!code || /\s/.test(code) || code.length > 4096) {
-                  throw new AgentAuthError("Please enter a valid one-time sign-in code.")
-                }
-                if (child.stdin && !child.stdin.destroyed) {
-                  child.stdin.write(`${code}\n`)
-                }
+                if (!code || /\s/.test(code) || code.length > 4096) throw new AgentAuthError("Please enter a valid one-time sign-in code.")
+                if (spawnedChild?.stdin && !spawnedChild.stdin.destroyed) spawnedChild.stdin.write(`${code}\n`)
                 ctx.setMessage("Code submitted — completing Claude Code sign-in...")
               }
             : undefined
         )
       }
 
-      if (tempDir) {
-        const urlFile = path.join(tempDir, "url")
-        watcher = fs.watch(tempDir, () => {
-          try {
-            if (fs.existsSync(urlFile)) {
-              const captured = fs.readFileSync(urlFile, "utf-8").trim()
-              if (captured) publishCapturedUrl(captured)
-            }
-          } catch {
-            // ignore
-          }
-        })
-      }
-
-      const inspectLine = (rawLine: string) => {
-        if (publishedUrl) return
-        const clean = stripAnsiCodes(rawLine)
-        for (const match of clean.matchAll(/https:\/\/[^\s"'<>]+/gi)) {
-          publishCapturedUrl(match[0])
-          if (publishedUrl) return
-        }
-      }
-
-      const stdoutScanner = createLineScanner(inspectLine)
-      const stderrScanner = createLineScanner(inspectLine)
-      child.stdout?.on("data", (d: Buffer) => stdoutScanner.push(d.toString("utf-8")))
-      child.stdout?.on("end", () => stdoutScanner.flush())
-      child.stderr?.on("data", (d: Buffer) => stderrScanner.push(d.toString("utf-8")))
-      child.stderr?.on("end", () => stderrScanner.flush())
-
       try {
-        const exitCode = await new Promise<number | null>((resolve, reject) => {
-          child.once("error", (err) => reject(err))
-          child.once("close", (code) => resolve(code))
-        })
-        stdoutScanner.flush()
-        stderrScanner.flush()
-
-        if (ctx.signal.aborted) {
-          throw new AgentAuthError("Sign-in cancelled.")
-        }
-        if (exitCode !== 0) {
-          throw new AgentAuthError("Claude Code sign-in failed. Please try again.")
-        }
-
-        ctx.setVerifying("Verifying Claude Code sign-in...")
-        // Pass cliMethod explicitly so switching from api_key strips ANTHROPIC_API_KEY during verification
-        const status = await runClaudeStatusJson(agent, cliMethod)
-        if (!status.loggedIn) {
-          throw new AgentAuthError("Claude Code did not report an active sign-in after login.")
+        if (usePosixBrowserHelper) {
+          tempDir = fs.mkdtempSync(runtimePathJoin(runtimeTmpdir(), "inflo-claude-auth-"))
+          fs.chmodSync(tempDir, 0o700)
+          const helperPath = path.join(tempDir, "browser"), urlPath = path.join(tempDir, "url")
+          fs.writeFileSync(helperPath, `#!/bin/sh\nprintf '%s' "$1" > "${urlPath}.partial"\nmv "${urlPath}.partial" "${urlPath}"\n`, { mode: 0o700 })
+          env.BROWSER = helperPath
+          watcher = fs.watch(tempDir, () => {
+            try {
+              if (fs.existsSync(urlPath)) {
+                const captured = fs.readFileSync(urlPath, "utf-8").trim()
+                if (captured) publishCapturedUrl(captured)
+              }
+            } catch { /* ignore */ }
+          })
+        } else {
+          env.BROWSER = "true"
         }
 
-        updateExternalAgent(agent.id, {
-          authMethodId: cliMethod,
-          authStatus: {
-            status: "authenticated",
-            type: status.authMethod || cliMethod,
-            label: status.email ? `Signed in as ${status.email}` : "Signed in",
-            email: status.email ?? null,
-            canAuthenticate: true,
-            canLogout: true,
-            checkedAt: new Date().toISOString(),
+        const { exitCode } = await runAuthCliProcess({
+          command: "claude",
+          args: ["auth", "login", `--${cliMethod}`],
+          env, signal: ctx.signal,
+          notFoundMessage: "Claude Code CLI (`claude`) was not found on PATH. Install it first, then try again.",
+          onSpawn: (child) => { spawnedChild = child },
+          onLine: (rawLine) => {
+            if (publishedUrl) return
+            for (const match of stripAnsiCodes(rawLine).matchAll(/https:\/\/[^\s"'<>]+/gi)) {
+              publishCapturedUrl(match[0])
+              if (publishedUrl) return
+            }
           },
         })
+        if (exitCode !== 0) throw new AgentAuthError("Claude Code sign-in failed. Please try again.")
+
+        ctx.setVerifying("Verifying Claude Code sign-in...")
+        const status = await runClaudeStatusJson(agent, cliMethod)
+        if (!status.loggedIn) throw new AgentAuthError("Claude Code did not report an active sign-in after login.")
+        updateExternalAgent(agent.id, { authMethodId: cliMethod, authStatus: makeClaudeSignedInStatus(status, cliMethod) })
         return "Signed in to Claude Code."
       } finally {
-        ctx.signal.removeEventListener("abort", onAbort)
         watcher?.close()
-        if (tempDir) {
-          try {
-            fs.rmSync(tempDir, { recursive: true, force: true })
-          } catch {
-            // ignore
-          }
-        }
-        await killChildProcessTree(child, 1500)
+        if (tempDir) { try { fs.rmSync(tempDir, { recursive: true, force: true }) } catch { /* ignore */ } }
       }
     },
 
     logout: async () => {
-      const agent = getAgentOrThrow()
-      const wasApiKey = agent.authMethodId === "api_key"
+      const agent = getAgentOrThrow(agentId, "Claude Code")
+      if (agent.authMethodId === "api_key") return claudeHybridApiKey.disconnect(agent)
       setAgentSecretEnvValue(agent.id, "ANTHROPIC_API_KEY", null)
-
-      // When disconnecting shared API-key mode, preserve any existing Claude CLI subscription sign-in.
-      if (wasApiKey) {
-        const updated = updateExternalAgent(agent.id, { authMethodId: "claudeai" })!
-        const cliStatus = await runClaudeStatusJson(updated)
-        updateExternalAgent(agent.id, {
-          authStatus: cliStatus.loggedIn
-            ? {
-                status: "authenticated",
-                type: cliStatus.authMethod || "claudeai",
-                label: cliStatus.email ? `Signed in as ${cliStatus.email}` : "Signed in",
-                email: cliStatus.email ?? null,
-                canAuthenticate: true,
-                canLogout: true,
-                checkedAt: new Date().toISOString(),
-              }
-            : {
-                status: "unauthenticated",
-                type: "claudeai",
-                label: "Disconnected shared API key",
-                canAuthenticate: true,
-                canLogout: false,
-                checkedAt: new Date().toISOString(),
-              },
-        })
-        return "Disconnected Claude Code from shared Anthropic API key."
-      }
-
       const env = buildClaudeEnv(agent, "claudeai")
       const claudeBin = resolveExecutablePath("claude", env)
-      if (claudeBin) {
-        try {
-          await execCrossPlatform(claudeBin, ["auth", "logout"], {
-            env,
-            timeoutMs: 30_000,
-          })
-        } catch {
-          // continue clearing secret key
-        }
-      }
-      updateExternalAgent(agent.id, {
-        authMethodId: "claudeai",
-        authStatus: {
-          status: "unauthenticated",
-          label: "Signed out",
-          canAuthenticate: true,
-          canLogout: false,
-          checkedAt: new Date().toISOString(),
-        },
-      })
+      if (claudeBin) await execCrossPlatform(claudeBin, ["auth", "logout"], { env, timeoutMs: 30_000 }).catch(() => {})
+      updateExternalAgent(agent.id, { authMethodId: "claudeai", authStatus: makeUnauthenticatedStatus("Signed out") })
       return "Signed out of Claude Code."
     },
   })

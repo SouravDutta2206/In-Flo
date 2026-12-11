@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getRunManager } from "@/server/agent/run-manager"
-import {
-  isThreadQueueHeld,
-  listQueuedMessages,
-  removeQueuedMessage,
-  updateQueuedMessage,
-} from "@/server/db"
+import { removeQueuedMessage, updateQueuedMessage } from "@/server/db"
+import { queueSnapshotResponse } from "@/server/http/route-helpers"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -25,11 +21,7 @@ export async function PATCH(
     return NextResponse.json({ error: "Queued message not found" }, { status: 404 })
   }
   getRunManager().notifyQueueChanged(threadId)
-  return NextResponse.json({
-    queuedTurn: updated,
-    queued: listQueuedMessages(threadId),
-    queueHeld: isThreadQueueHeld(threadId),
-  })
+  return queueSnapshotResponse(threadId, { queuedTurn: updated })
 }
 
 export async function DELETE(
@@ -42,9 +34,5 @@ export async function DELETE(
     return NextResponse.json({ error: "Queued message not found" }, { status: 404 })
   }
   getRunManager().notifyQueueChanged(threadId)
-  return NextResponse.json({
-    status: "removed",
-    queued: listQueuedMessages(threadId),
-    queueHeld: isThreadQueueHeld(threadId),
-  })
+  return queueSnapshotResponse(threadId, { status: "removed" })
 }

@@ -4,7 +4,7 @@ import { clearChatAttachments, deleteChatAttachment } from "@/server/rag/documen
 export const runtime = "nodejs"
 
 export async function DELETE(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
+  const { searchParams } = req.nextUrl
   const threadId = searchParams.get("threadId")
   const fileId = searchParams.get("fileId")
 
