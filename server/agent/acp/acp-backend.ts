@@ -5,7 +5,7 @@ import { isAcpAuthRequiredError } from "@/server/agent/acp/acp-connection"
 import { applySessionConfigOption, normalizeConfigOptions } from "@/server/agent/acp/config-options"
 import { buildInfloAcpMcpServers, registerAcpMcpTurnSink, unregisterAcpMcpTurnSink } from "@/server/agent/acp/inflo-mcp-bridge"
 import { mapApprovalPolicyToAcpMode } from "@/lib/acp-mode-mapping"
-import { expandAssistantQuotes } from "@/lib/assistant-quote"
+import { expandComposerCitations } from "@/lib/composer-citation"
 import { raceWithChildError } from "@/server/agent/acp/process-utils"
 import { attachNativeAcpSession, openOrReusePooledSession } from "@/server/agent/acp/session-lifecycle"
 import { getAcpSessionPool, isPooledSessionAlive, type PooledAcpSession } from "@/server/agent/acp/session-pool"
@@ -103,7 +103,7 @@ export class AcpBackend implements AgentBackend {
         }
         const displayContent = steerInput.content.trim()
         const fileNames = Array.isArray(steerInput.files) ? steerInput.files.map((f) => f.name).filter(Boolean) : []
-        const prompt = expandAssistantQuotes(displayContent)
+        const prompt = expandComposerCitations(displayContent)
         const promptContent = fileNames.length > 0 ? `[Attached files: ${fileNames.join(", ")}]\n\n${prompt}` : prompt
         const steerId = steerInput.steerId?.trim() || uuidv4()
         const createdAt = new Date().toISOString()

@@ -9,6 +9,7 @@ import {
   getAgentSession,
   getClientSettings,
   getCurrentActiveMaxOrdinal,
+  getDocumentBank,
   getExternalAgent,
   getNextRunOrdinal,
   getOrCreateAgentSession,
@@ -35,7 +36,7 @@ import {
 } from "@/server/agent/backend"
 import { RunEventBus, type BufferedRunEvent, type LiveRun } from "@/server/agent/run-event-bus"
 import { cancelRun as cancelRuntimeRun, steerRun, unregisterRun } from "@/server/agent/runtime-store"
-import { expandAssistantQuotes } from "@/lib/assistant-quote"
+import { expandComposerCitations } from "@/lib/composer-citation"
 import { KeyedMutex } from "@/server/lib/async-lock"
 import type {
   AgentMessage,
@@ -326,7 +327,7 @@ class RunManager {
               .catch((err) => { console.warn("[In-Flo RunManager] Pre-turn checkpoint skipped:", err); return null })
           : Promise.resolve(null)
 
-      const userPrompt = expandAssistantQuotes(params.userContent)
+      const userPrompt = expandComposerCitations(params.userContent)
       let promptText = userPrompt
       let inlineContextLength = 0
       if (!ephemeral && this.handoffHooks) {
@@ -463,6 +464,12 @@ class RunManager {
       const thread = getThreadWithMessages(threadId)
       if (!thread) { markQueuedMessageDispatched(next.id); return false }
       const settings = getClientSettings()
+      const selectedDocumentBanks = thread.space === "chat"
+        ? thread.selectedBankIds.flatMap((id) => {
+            const bank = getDocumentBank(id)
+            return bank ? [{ id: bank.id, name: bank.name }] : []
+          })
+        : []
       markQueuedMessageDispatched(next.id)
       this.notifyQueueChanged(threadId)
       await this.dispatchTurn({
@@ -472,7 +479,7 @@ class RunManager {
         modelId: next.targetModel || thread.model || settings.activeModel || "",
         space: thread.space, thinkingLevel: settings.thinkingLevel, cacheRetention: settings.cacheRetention,
         enabledToolGroups: settings.enabledToolGroups, approvalPolicy: settings.approvalPolicy,
-        workspacePath: thread.workspacePath, selectedDocumentBanks: [], attachedFiles: next.files,
+        workspacePath: thread.workspacePath, selectedDocumentBanks, attachedFiles: next.files,
         configOverrides: next.configOverrides, fromQueue: true, sentByPerson: false,
       })
       return true

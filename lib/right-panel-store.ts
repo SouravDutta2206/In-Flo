@@ -2,6 +2,7 @@
 
 import { create } from "zustand"
 import { persist, createJSONStorage } from "zustand/middleware"
+import type { WorkspaceSpace } from "@/types/agent"
 
 export type RightPanelSurface =
   | { id: "files"; kind: "files"; folderTrail?: string }
@@ -10,11 +11,13 @@ export type RightPanelSurface =
       kind: "file"
       relativePath: string
       revealLine?: number | null
+      revealPage?: number | null
       revealRequestId?: number
       folderTrail?: string
-      source?: "workspace" | "bank"
+      source?: "workspace" | "bank" | "indexed"
       bankId?: string
       filename?: string
+      fileId?: string
     }
   | { id: "diff"; kind: "diff" }
   | { id: "document-banks"; kind: "document-banks" }
@@ -22,7 +25,14 @@ export type RightPanelSurface =
   | { id: `html-preview:${string}`; kind: "html-preview"; title: string; html: string }
 
 export interface ThreadPanelState { open: boolean; surfaces: RightPanelSurface[]; activeSurfaceId: string | null }
-export interface OpenFileOptions { line?: number | null; source?: "workspace" | "bank"; bankId?: string; filename?: string }
+export interface OpenFileOptions {
+  line?: number | null
+  page?: number | null
+  source?: "workspace" | "bank" | "indexed"
+  bankId?: string
+  filename?: string
+  fileId?: string
+}
 
 interface RightPanelStoreState {
   byThread: Record<string, ThreadPanelState>
@@ -30,6 +40,8 @@ interface RightPanelStoreState {
   refreshTick: number
   banksRefreshTick: number
   dirtySurfaceIds: Record<string, boolean>
+  moveDraftPanelToThread: (space: WorkspaceSpace, threadId: string) => void
+  removeThreadPanel: (threadId: string) => void
   openSurface: (threadKey: string, surface: RightPanelSurface) => void
   openFile: (threadKey: string, relativePath: string, options?: OpenFileOptions) => void
   retargetFileSurface: (threadKey: string, surfaceId: string, resolvedRelativePath: string) => void
@@ -73,9 +85,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       banksRefreshTick: 0,
       dirtySurfaceIds: {},
 
+      moveDraftPanelToThread: (space, threadId) =>
+        set((state) => {
+          const draftKey = getThreadPanelKey(null, space)
+          const { [draftKey]: draft, ...byThread } = state.byThread
+          return draft ? { byThread: { ...byThread, [getThreadPanelKey(threadId, space)]: draft } } : state
+        }),
+
+      removeThreadPanel: (threadId) =>
+        set((state) => {
+          const { [getThreadPanelKey(threadId)]: panel, ...byThread } = state.byThread
+          return panel ? { byThread } : state
+        }),
+
       openSurface: (threadKey, surface) => {
         if (surface.kind === "file" && (surface.source ?? "workspace") === "workspace") {
-          get().openFile(threadKey, surface.relativePath, { line: surface.revealLine, source: "workspace" })
+          get().openFile(threadKey, surface.relativePath, { line: surface.revealLine, page: surface.revealPage, source: "workspace" })
           return
         }
         set((state) => {
@@ -101,21 +126,25 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           return
         }
 
-        const normalized = normalizeRelPath(requestedPath)
+        const normalized = source === "workspace" ? normalizeRelPath(requestedPath) : requestedPath
         const surfaceId: `file:${string}` =
-          source === "bank" && options.bankId && options.filename
-            ? `file:bank/${options.bankId}/${options.filename}`
-            : `file:${normalized}`
+          source === "indexed" && options.fileId
+            ? `file:indexed/${options.fileId}`
+            : source === "bank" && options.bankId && options.filename
+              ? `file:bank/${options.bankId}/${options.filename}`
+              : `file:${normalized}`
 
         const nextSurface: RightPanelSurface = {
           id: surfaceId,
           kind: "file",
           relativePath: normalized,
           revealLine: normalizeRevealLine(options.line),
+          ...(options.page != null ? { revealPage: normalizeRevealLine(options.page) } : {}),
           revealRequestId: ++lastFileRevealRequestId,
           source,
           ...(options.bankId ? { bankId: options.bankId } : {}),
           ...(options.filename ? { filename: options.filename } : {}),
+          ...(options.fileId ? { fileId: options.fileId } : {}),
         }
 
         set((state) => {

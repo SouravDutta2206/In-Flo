@@ -16,7 +16,7 @@ import { useChat } from "@/context/chat-context"
 import { useRightPanelStore } from "@/lib/right-panel-store"
 import { Button } from "@/components/ui/button"
 import { cn, isSupportedDocFile } from "@/lib/utils"
-import type { DocumentBank } from "@/types/agent"
+import type { DocumentBank, DocumentBankFile } from "@/types/agent"
 
 interface SearchHit {
   filename: string
@@ -27,7 +27,7 @@ interface SearchHit {
 
 interface BankDetailSurfaceProps {
   bankId: string
-  onPreviewFile: (bankId: string, filename: string) => void
+  onPreviewFile: (file: DocumentBankFile) => void
 }
 
 export function BankDetailSurface({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
@@ -260,8 +260,9 @@ export function BankDetailSurface({ bankId, onPreviewFile }: BankDetailSurfacePr
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => onPreviewFile(bank.id, file.name)}
-                    title="Preview indexed text in tab"
+                    onClick={() => onPreviewFile(file)}
+                    title={/\.pdf$/i.test(file.name) ? "Open document" : "View indexed text"}
+                    aria-label={/\.pdf$/i.test(file.name) ? `Open document: ${file.name}` : `View indexed text: ${file.name}`}
                     className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent"
                   >
                     <Eye className="h-3.5 w-3.5" />

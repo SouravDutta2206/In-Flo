@@ -1,6 +1,5 @@
 import { v4 as uuidv4 } from "uuid"
 import { Agent } from "@/server/agent/engine"
-import { listDocumentBanks } from "@/server/db"
 import { CitationRegistry, waitForUserAnswers } from "@/server/agent/runtime-store"
 import { compactTranscriptForContextWindow } from "@/server/agent/builtin/compaction"
 import { extractToolText } from "@/server/agent/turn-accumulator"
@@ -92,7 +91,7 @@ export async function runDeepResearchFlow(opts: {
 
   // Phase B: Plan
   updateResearchPart({ phase: "planning", statusMessage: "Creating structured research plan..." })
-  const hasDocs = selectedDocumentBanks.length > 0 || attachedFiles.length > 0 || listDocumentBanks().length > 0
+  const hasDocs = selectedDocumentBanks.length > 0 || attachedFiles.length > 0
   const qaText = questions.map((q, i) => `Q: ${q.question}\nA: ${answers[i] || "No preference"}`).join("\n")
 
   const planRaw = await completePhase(

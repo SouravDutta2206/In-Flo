@@ -159,7 +159,8 @@ export async function extractDocumentPages(
 ): Promise<Array<{ page: number; text: string }>> {
   if (path.extname(filename).toLowerCase() === ".pdf") {
     const { extractText } = await import("unpdf")
-    const result = await extractText(new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength), { mergePages: false })
+    // PDF.js can transfer the input buffer to its worker. Keep the original bytes available to the caller.
+    const result = await extractText(new Uint8Array(buffer), { mergePages: false })
     const pageTexts = Array.isArray(result.text) ? result.text : [String(result.text || "")]
     const pages: Array<{ page: number; text: string }> = []
     pageTexts.forEach((raw, idx) => {

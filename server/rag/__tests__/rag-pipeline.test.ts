@@ -96,6 +96,98 @@ test("concurrent uploads reuse persisted fileId and unscoped uploads do not wipe
   deleteThread(thread.id)
 })
 
+test("document tools search attachments and enabled banks even when an inactive bank ID is supplied", async () => {
+  const { createDocumentBank, deleteDocumentBank } = await import("@/server/db")
+  const { indexChatAttachment, indexFileIntoBank, deleteChatAttachment } = await import("@/server/rag/documents")
+  const { createDocumentTools } = await import("@/server/tools/knowledge")
+  const { CitationRegistry } = await import("@/server/agent/runtime-store")
+  const inactive = createDocumentBank("Inactive bank")
+  const enabled = createDocumentBank("Enabled bank")
+  const query = "Static knowledge cutoff"
+  const attachment = await indexChatAttachment("proposal.txt", Buffer.from(`${query} in the attached proposal.`))
+  try {
+    await indexFileIntoBank(inactive.id, "inactive.txt", Buffer.from(`${query} in the inactive bank.`))
+    await indexFileIntoBank(enabled.id, "enabled.txt", Buffer.from(`${query} in the enabled bank.`))
+
+    const citations = new CitationRegistry()
+    const [list, search] = createDocumentTools({ selectedBankIds: [], attachedFiles: [attachment], citations })
+    const listing = JSON.stringify(await list.execute("list", {}))
+    assert.match(listing, /proposal\.txt/)
+    assert.doesNotMatch(listing, /Inactive bank|Enabled bank/)
+
+    await search.execute("default", { query })
+    await search.execute("explicit", { query, bank_ids: [inactive.id] })
+    assert.deepEqual(Object.values(citations.getAll()).map((source) => source.title), ["proposal.txt"])
+
+    const enabledCitations = new CitationRegistry()
+    const [, scopedSearch] = createDocumentTools({
+      selectedBankIds: [enabled.id], attachedFiles: [attachment], citations: enabledCitations,
+    })
+    await scopedSearch.execute("mixed", { query, bank_ids: [inactive.id, enabled.id] })
+    assert.deepEqual(Object.values(enabledCitations.getAll()).map((source) => source.title).sort(), ["enabled.txt", "proposal.txt"])
+  } finally {
+    deleteChatAttachment(attachment.id)
+    deleteDocumentBank(inactive.id)
+    deleteDocumentBank(enabled.id)
+  }
+})
+
+function createTestPdf(contents: string) {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${contents.length} >>\nstream\n${contents}endstream`,
+  ]
+  let pdf = "%PDF-1.4\n"
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+    return `${String(offset).padStart(10, "0")} 00000 n \n`
+  })
+  const xref = pdf.length
+  return Buffer.from(`${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
+}
+
+test("PDF indexing retains the original and identical legacy uploads restore it in place", async () => {
+  const { createDocumentBank, deleteDocumentBank, getDb } = await import("@/server/db")
+  const { indexFileIntoBank } = await import("@/server/rag/documents")
+  const bank = createDocumentBank("PDF originals")
+  const pdf = createTestPdf("BT /F1 14 Tf 20 260 Td (A PDF with indexed text.) Tj ET\n")
+  const expected = Buffer.from(pdf)
+  try {
+    const { file } = await indexFileIntoBank(bank.id, "report.pdf", pdf)
+    const db = getDb()
+    const original = db.prepare("SELECT original_pdf FROM document_files WHERE id = ?")
+    const readBytes = () => Buffer.from((original.get(file.id) as { original_pdf: Uint8Array }).original_pdf)
+    assert.deepEqual(readBytes(), expected)
+    assert.ok(file.chunks > 0)
+    db.prepare("UPDATE document_files SET original_pdf = NULL WHERE id = ?").run(file.id)
+    const restored = await indexFileIntoBank(bank.id, "report.pdf", pdf)
+    assert.equal(restored.file.id, file.id)
+    assert.deepEqual(readBytes(), expected)
+  } finally {
+    deleteDocumentBank(bank.id)
+  }
+})
+
+test("a PDF attachment with no text can still be opened and deduplicated", async () => {
+  const { getDb } = await import("@/server/db")
+  const { deleteChatAttachment, indexChatAttachment } = await import("@/server/rag/documents")
+  const pdf = createTestPdf("\n")
+  const file = await indexChatAttachment("empty-page.pdf", pdf)
+  try {
+    assert.equal(file.chunks, 0)
+    assert.equal((await indexChatAttachment("empty-page.pdf", pdf)).id, file.id)
+    const row = getDb().prepare("SELECT original_pdf FROM document_files WHERE id = ?")
+      .get(file.id) as { original_pdf: Uint8Array }
+    assert.deepEqual(Buffer.from(row.original_pdf), pdf)
+  } finally {
+    deleteChatAttachment(file.id)
+  }
+})
+
 test("dotProduct and embedQuery LRU cache work cleanly", async () => {
   const { dotProduct, embedQuery, clearQueryEmbedCache } = await import("@/server/rag/embeddings")
   clearQueryEmbedCache()

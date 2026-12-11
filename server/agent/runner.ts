@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import { Agent } from "@/server/agent/engine"
 import type { Message as PiMessage } from "@earendil-works/pi-ai"
-import { assistantQuotesForPreview, expandAssistantQuotes } from "@/lib/assistant-quote"
+import { citationsForPreview, expandComposerCitations } from "@/lib/composer-citation"
 import {
   addMessage,
   deleteMessageById,
@@ -137,8 +137,8 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     approvalPolicy, workspacePath, selectedDocumentBanks, attachedFiles,
     emit, onPromptAccepted, signal,
   } = params
-  const userPrompt = expandAssistantQuotes(userContent)
-  const userQuery = assistantQuotesForPreview(userContent)
+  const userPrompt = expandComposerCitations(userContent)
+  const userQuery = citationsForPreview(userContent)
 
   const thread = ephemeral ? null : getThreadWithMessages(threadId)
   if (!ephemeral && !thread) {
@@ -199,10 +199,10 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       steer: async (input) => {
         if (!acceptingSteers || runAbort.signal.aborted) throw new Error("Run is no longer accepting steer messages")
         const displayContent = input.content.trim()
-        const steerPrompt = expandAssistantQuotes(displayContent)
+        const steerPrompt = expandComposerCitations(displayContent)
         let llmContent = steerPrompt
         if (Array.isArray(input.files) && input.files.length > 0) {
-          const rag = await retrieveRagContext(assistantQuotesForPreview(displayContent), [], input.files, citations, Object.keys(citations.getAll()).length + 1)
+          const rag = await retrieveRagContext(citationsForPreview(displayContent), [], input.files, citations, Object.keys(citations.getAll()).length + 1)
           if (rag) {
             emit({ type: "sources", sources: citations.getAll() })
             llmContent = `### Attached Document Context\n${rag}\n---\nUser steering message:\n${steerPrompt}`

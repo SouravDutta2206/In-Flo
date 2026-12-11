@@ -619,6 +619,27 @@
   outline: none;
 }
 
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+}
+
+.pdf-text-layer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+
+.pdf-text-layer ::selection {
+  background-color: hsl(var(--info) / 0.35);
+}
+
 @property --inflo-quote-opacity {
   syntax: "<number>";
   inherits: true;

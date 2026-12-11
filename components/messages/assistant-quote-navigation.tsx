@@ -1,33 +1,38 @@
 "use client"
 
 import { createContext, useContext, useEffect, type RefObject } from "react"
-import { Quote } from "lucide-react"
+import { FileText, Quote } from "lucide-react"
 import { toast } from "sonner"
-import { assistantMessageAnchor, assistantQuoteLabel, type AssistantQuote } from "@/lib/assistant-quote"
+import { assistantMessageAnchor, citationLabel, isPdfCitation, type AssistantQuote, type ComposerCitation } from "@/lib/composer-citation"
 import { ASSISTANT_QUOTE_SOURCE, resolveAssistantQuoteRange } from "@/lib/assistant-quote-range"
 
-export const AssistantQuoteNavigation = createContext<((quote: AssistantQuote) => void) | null>(null)
+export const ComposerCitationActions = createContext<{
+  insert: (citation: ComposerCitation) => boolean
+  reveal: (citation: ComposerCitation) => void
+} | null>(null)
 export interface AssistantQuoteRequest { quote: AssistantQuote }
 
 const HIGHLIGHT_NAME = "inflo-assistant-quote"
 export const revealedQuoteRanges = new WeakSet<Range>()
 
-export function AssistantQuoteLink({ quote }: { quote: AssistantQuote }) {
-  const revealQuote = useContext(AssistantQuoteNavigation)
-  const label = assistantQuoteLabel(quote)
+export function ComposerCitationLink({ citation }: { citation: ComposerCitation }) {
+  const actions = useContext(ComposerCitationActions)
+  const label = citationLabel(citation)
+  const pdf = isPdfCitation(citation)
+  const Icon = pdf ? FileText : Quote
   return (
     <button
       type="button"
-      title={quote.text}
-      aria-label={`View cited assistant text: ${label}`}
+      title={citation.text || label}
+      aria-label={pdf ? `Open cited PDF: ${label}` : `View cited assistant text: ${label}`}
       onPointerDown={(event) => event.preventDefault()}
       onClick={(event) => {
         event.stopPropagation()
-        revealQuote?.(quote)
+        actions?.reveal(citation)
       }}
       className="inline-flex max-w-full items-center gap-1 rounded-sm align-baseline text-info-foreground hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-current"
     >
-      <Quote aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+      <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
       <span className="max-w-[16em] truncate">{label}</span>
     </button>
   )

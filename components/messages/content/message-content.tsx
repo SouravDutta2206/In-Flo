@@ -29,8 +29,8 @@ import {
   openWorkspaceFileResolved,
   stripWorkspacePrefix,
 } from "@/lib/workspace-file-open"
-import { AssistantQuoteLink } from "@/components/messages/assistant-quote-navigation"
-import { parseAssistantQuoteHref } from "@/lib/assistant-quote"
+import { ComposerCitationLink } from "@/components/messages/assistant-quote-navigation"
+import { parseCitationHref } from "@/lib/composer-citation"
 
 interface MessageContentProps {
   content: string
@@ -305,8 +305,8 @@ export function MessageContent({
         )
       },
       a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
-        const assistantQuote = isUser ? parseAssistantQuoteHref(href) : null
-        if (assistantQuote) return <AssistantQuoteLink quote={assistantQuote} />
+        const citation = isUser ? parseCitationHref(href) : null
+        if (citation) return <ComposerCitationLink citation={citation} />
 
         if (href?.startsWith("citation:")) {
           const id = href.replace("citation:", "")

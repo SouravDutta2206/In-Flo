@@ -125,20 +125,29 @@ const mapExistingFile = (r: ExistingDocFileRow): DocumentBankFile => ({
 
 function findExistingByHash(db: DatabaseSync, scope: IndexScope, filename: string, contentHash: string): ExistingDocFileRow | undefined {
   const { where, params } = scopeWhere(scope)
-  return stmt(db, `SELECT id, name, tokens, chunks, uploaded_at FROM document_files WHERE ${where} AND name = ? AND content_hash = ? AND chunks > 0 LIMIT 1`)
+  return stmt(db, `SELECT id, name, tokens, chunks, uploaded_at FROM document_files WHERE ${where} AND name = ? AND content_hash = ? AND (chunks > 0 OR original_pdf IS NOT NULL) LIMIT 1`)
     .get(...params, filename, contentHash) as ExistingDocFileRow | undefined
 }
 
 async function indexDocumentCore(scope: IndexScope, filename: string, buffer: Buffer): Promise<DocumentBankFile> {
   const db = getDb()
   const contentHash = crypto.createHash("sha256").update(buffer).digest("hex")
+  const originalPdf = /\.pdf$/i.test(filename) ? buffer : null
+  const reuseFile = (file: ExistingDocFileRow) => {
+    // Re-uploading the same legacy PDF restores the original without replacing its index.
+    if (originalPdf) {
+      stmt(db, "UPDATE document_files SET original_pdf = ? WHERE id = ? AND original_pdf IS NULL")
+        .run(originalPdf, file.id)
+    }
+    return mapExistingFile(file)
+  }
   const existing = findExistingByHash(db, scope, filename, contentHash)
-  if (existing) return mapExistingFile(existing)
+  if (existing) return reuseFile(existing)
 
   const pages = await extractDocumentPages(filename, buffer)
-  if (pages.length === 0) throw new Error(`Could not extract text from ${filename}`)
+  if (!pages.length && !originalPdf) throw new Error(`Could not extract text from ${filename}`)
   const { chunks, tokens } = buildChunksFromPages(filename, pages)
-  if (chunks.length === 0) throw new Error(`No text chunks generated from ${filename}`)
+  if (!chunks.length && !originalPdf) throw new Error(`No text chunks generated from ${filename}`)
 
   const embeddings = await embedTexts(chunks.map((c) => c.embedText))
   const now = nowIso()
@@ -150,12 +159,12 @@ async function indexDocumentCore(scope: IndexScope, filename: string, buffer: Bu
 
   runInTransaction(db, () => {
     const concurrent = findExistingByHash(db, scope, filename, contentHash)
-    if (concurrent) { fileInfo = mapExistingFile(concurrent); return }
+    if (concurrent) { fileInfo = reuseFile(concurrent); return }
 
     const { where, params } = scopeWhere(scope)
     replacedIds = (stmt(db, `DELETE FROM document_files WHERE ${where} AND name = ? RETURNING id`).all(...params, filename) as Array<{ id: string }>).map((r) => r.id)
-    stmt(db, "INSERT INTO document_files (id, bank_id, thread_id, name, tokens, chunks, content_hash, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-      fileInfo.id, bankIdParam, threadIdParam, filename, tokens, chunks.length, contentHash, now
+    stmt(db, "INSERT INTO document_files (id, bank_id, thread_id, name, tokens, chunks, content_hash, original_pdf, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+      fileInfo.id, bankIdParam, threadIdParam, filename, tokens, chunks.length, contentHash, originalPdf, now
     )
     const insertChunk = stmt(
       db,

@@ -15,7 +15,7 @@ import { FilePreviewPanel } from "@/components/right-panel/files/file-preview-pa
 import { DiffSurface } from "@/components/right-panel/surfaces/diff-surface"
 import { DocumentBanksSurface } from "@/components/right-panel/surfaces/document-banks-surface"
 import { BankDetailSurface } from "@/components/right-panel/surfaces/bank-detail-surface"
-import type { DocumentBank } from "@/types/agent"
+import type { DocumentBank, DocumentBankFile } from "@/types/agent"
 
 const MIN_PANEL_WIDTH = 340
 const MAX_PANEL_WIDTH = 1120
@@ -63,12 +63,8 @@ export function RightPanel() {
   )
 
   const handleOpenBankFile = useCallback(
-    (bankId: string, filename: string) => {
-      openFile(threadKey, filename, {
-        source: "bank",
-        bankId,
-        filename,
-      })
+    (file: DocumentBankFile) => {
+      openFile(threadKey, file.name, { source: "indexed", fileId: file.id })
     },
     [openFile, threadKey]
   )
@@ -190,12 +186,16 @@ export function RightPanel() {
     [setPanelWidth]
   )
 
+  const activeSurface: RightPanelSurface | undefined =
+    panel?.surfaces.find((s) => s.id === panel.activeSurfaceId) || panel?.surfaces[0]
+  const activeSurfaceId = activeSurface?.id
+  const handleRetargetFile = useCallback((path: string) => {
+    if (activeSurfaceId) retargetFileSurface(threadKey, activeSurfaceId, path)
+  }, [activeSurfaceId, retargetFileSurface, threadKey])
+
   if (!panel || !panel.open || panel.surfaces.length === 0) {
     return null
   }
-
-  const activeSurface: RightPanelSurface | undefined =
-    panel.surfaces.find((s) => s.id === panel.activeSurfaceId) || panel.surfaces[0]
 
   const isFilesOrFile = activeSurface?.kind === "files" || activeSurface?.kind === "file"
 
@@ -237,8 +237,8 @@ export function RightPanel() {
         {isFilesOrFile && activeSurface && (
           <FilePreviewPanel
             key={
-              activeSurface.kind === "file" && activeSurface.source === "bank"
-                ? `bank:${activeSurface.bankId}`
+              activeSurface.kind === "file" && activeSurface.source && activeSurface.source !== "workspace"
+                ? activeSurface.id
                 : `workspace:${workspaceRoot ?? "none"}`
             }
             surfaceId={activeSurface.id}
@@ -247,16 +247,16 @@ export function RightPanel() {
             relativePath={activeSurface.kind === "file" ? activeSurface.relativePath : null}
             folderTrail={activeSurface.folderTrail}
             revealLine={activeSurface.kind === "file" ? (activeSurface.revealLine ?? null) : null}
+            revealPage={activeSurface.kind === "file" ? activeSurface.revealPage : undefined}
             revealRequestId={
               activeSurface.kind === "file" ? (activeSurface.revealRequestId ?? 0) : 0
             }
             source={activeSurface.kind === "file" ? activeSurface.source : "workspace"}
             bankId={activeSurface.kind === "file" ? activeSurface.bankId : undefined}
             filename={activeSurface.kind === "file" ? activeSurface.filename : undefined}
+            fileId={activeSurface.kind === "file" ? activeSurface.fileId : undefined}
             onOpenFile={handleOpenWorkspaceFile}
-            onRetargetFile={(resolvedPath) =>
-              retargetFileSurface(threadKey, activeSurface.id, resolvedPath)
-            }
+            onRetargetFile={handleRetargetFile}
             onNavigateFolder={(relPath, trail, keepSource) =>
               navigateFolder(threadKey, activeSurface.id, relPath, trail, keepSource)
             }

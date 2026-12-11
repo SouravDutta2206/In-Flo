@@ -1,11 +1,11 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Sidebar } from "@/components/interface/sidebar"
 import { ChatHeader } from "@/components/interface/chat-header"
 import { MessageList } from "@/components/messages/message-list"
-import { AssistantQuoteNavigation, type AssistantQuoteRequest } from "@/components/messages/assistant-quote-navigation"
+import { ComposerCitationActions, type AssistantQuoteRequest } from "@/components/messages/assistant-quote-navigation"
 import { WelcomeScreen } from "@/components/interface/welcome-screen"
 import { RightPanel } from "@/components/right-panel/right-panel"
 import { CommandPalette } from "@/components/interface/command-palette"
@@ -15,7 +15,7 @@ import { SettingsModal } from "@/components/settings/settings-page"
 import { useChat } from "@/context/chat-context"
 import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import { ChatInput, type ChatInputHandle } from "@/components/input-box/chat-input"
-import type { AssistantQuote } from "@/lib/assistant-quote"
+import { isPdfCitation, type ComposerCitation } from "@/lib/composer-citation"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 import { useSettingsModalStore } from "@/lib/settings-modal-store"
 import { cn } from "@/lib/utils"
@@ -129,13 +129,25 @@ export default function ChatInterface() {
     setInput(sentence)
   }
 
-  const handleCiteAssistantText = useCallback((quote: AssistantQuote) => {
-    if (composerRef.current?.citeAssistantText(quote)) return true
+  const insertCitation = useCallback((citation: ComposerCitation) => {
+    if (composerRef.current?.insertCitation(citation)) return true
     toast.info("The composer is temporarily unavailable.")
     return false
   }, [])
 
-  const revealQuote = useCallback(async (quote: AssistantQuote) => {
+  const revealCitation = useCallback(async (quote: ComposerCitation) => {
+    if (isPdfCitation(quote)) {
+      if ("documentId" in quote) {
+        openFile(threadKey, quote.relativePath, { source: "indexed", fileId: quote.documentId, page: quote.page })
+        return
+      }
+      if (workspaceRoot !== quote.workspaceRoot) {
+        toast.info("Open this citation in the PDF’s workspace.")
+        return
+      }
+      openFile(threadKey, quote.relativePath, { page: quote.page })
+      return
+    }
     if (quote.threadId !== currentThreadId) {
       try {
         if (!await selectThread(quote.threadId)) {
@@ -148,7 +160,9 @@ export default function ChatInterface() {
       }
     }
     setQuoteRequest({ quote })
-  }, [currentThreadId, selectThread])
+  }, [currentThreadId, openFile, selectThread, threadKey, workspaceRoot])
+
+  const citationActions = useMemo(() => ({ insert: insertCitation, reveal: revealCitation }), [insertCitation, revealCitation])
 
   useEffect(() => {
     setQuoteRequest((request) => request?.quote.threadId === currentThreadId ? request : null)
@@ -204,7 +218,7 @@ export default function ChatInterface() {
                   messages={currentThread.messages || []}
                   isLoading={isLoading || isSubmitting}
                   viewportRef={timelineRef}
-                  onCiteAssistantText={handleCiteAssistantText}
+                  onCiteAssistantText={insertCitation}
                   quoteRequest={quoteRequest?.quote.threadId === currentThread.id ? quoteRequest : null}
                 />
               )}
@@ -250,5 +264,5 @@ export default function ChatInterface() {
       <SettingsModal />
     </div>
   )
-  return <AssistantQuoteNavigation value={revealQuote}>{layout}</AssistantQuoteNavigation>
+  return <ComposerCitationActions value={citationActions}>{layout}</ComposerCitationActions>
 }

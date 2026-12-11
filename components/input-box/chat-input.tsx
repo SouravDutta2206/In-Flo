@@ -52,7 +52,7 @@ import {
 } from "@/components/input-box/composer-stash"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChat } from "@/context/chat-context"
-import type { AssistantQuote } from "@/lib/assistant-quote"
+import type { ComposerCitation } from "@/lib/composer-citation"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 import { cn, isSupportedDocFile } from "@/lib/utils"
 import type { UploadedFileContext } from "@/types/agent"
@@ -67,7 +67,7 @@ interface ChatInputProps {
 }
 
 export interface ChatInputHandle {
-  citeAssistantText: (quote: AssistantQuote) => boolean
+  insertCitation: (citation: ComposerCitation) => boolean
 }
 
 interface WorkspaceTreeEntry {
@@ -128,6 +128,7 @@ export function ChatInput({
 
   const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
   const openSurface = useRightPanelStore((s) => s.openSurface)
+  const openFile = useRightPanelStore((s) => s.openFile)
 
   const promptEditorRef = useRef<ComposerPromptEditorHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -209,8 +210,8 @@ export function ChatInput({
   const hasPendingQuestions = Boolean(pendingAskUser)
 
   useImperativeHandle(ref, () => ({
-    citeAssistantText(quote) {
-      if (prevDraftKeyRef.current !== activeDraftKey || !promptEditorRef.current?.insertQuote(quote)) return false
+    insertCitation(citation) {
+      if (prevDraftKeyRef.current !== activeDraftKey || !promptEditorRef.current?.insertCitation(citation)) return false
 
       setStashMenuOpen(false)
       return true
@@ -927,6 +928,7 @@ export function ChatInput({
                 <ComposerAttachmentFileList
                   files={files}
                   uploadingNames={uploadingNames}
+                  onOpen={(file) => openFile(threadKey, file.name, { source: "indexed", fileId: file.id })}
                   onRemove={(file) => void handleRemoveFile(file)}
                   onClearAll={() => void handleClearAllFiles()}
                 />

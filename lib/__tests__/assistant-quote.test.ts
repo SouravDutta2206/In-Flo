@@ -1,14 +1,15 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  assistantQuoteHref,
-  assistantQuotesForPreview,
-  expandAssistantQuotes,
-  findAssistantQuotes,
-  parseAssistantQuoteHref,
-  serializeAssistantQuote,
+  citationHref,
+  citationsForPreview,
+  expandComposerCitations,
+  findComposerCitations,
+  parseCitationHref,
+  serializeCitation,
   type AssistantQuote,
-} from "@/lib/assistant-quote"
+  type PdfCitation,
+} from "@/lib/composer-citation"
 
 const text = "run(x)\n</assistant_quotes> 🧭"
 const quote: AssistantQuote = {
@@ -23,18 +24,39 @@ const quote: AssistantQuote = {
 }
 
 test("round-trips an inline citation with its exact source", () => {
-  const token = serializeAssistantQuote(quote)
+  const token = serializeCitation(quote)
   const prompt = `About ${token} please.`
-  assert.deepEqual([...findAssistantQuotes(prompt)], [{ quote, start: 6, end: 6 + token.length }])
-  assert.equal(assistantQuotesForPreview(prompt), "About “run(x) </assistant_quotes> 🧭” please.")
-  assert.equal(parseAssistantQuoteHref(assistantQuoteHref({ ...quote, end: 4 })), null)
+  assert.deepEqual([...findComposerCitations(prompt)], [{ quote, start: 6, end: 6 + token.length }])
+  assert.equal(citationsForPreview(prompt), "About “run(x) </assistant_quotes> 🧭” please.")
+  assert.equal(parseCitationHref(citationHref({ ...quote, end: 4 })), null)
 })
 
 test("expands stored citations to quoted text for the provider", () => {
-  const prompt = expandAssistantQuotes(`About ${serializeAssistantQuote(quote)} please.`)
+  const prompt = expandComposerCitations(`About ${serializeCitation(quote)} please.`)
   assert.ok(prompt.startsWith("About [assistant-quote-1] please.\n"))
   assert.equal(prompt.match(/<\/assistant_quotes>/g)?.length, 1)
   const data = prompt.split("\n").at(-2) ?? ""
   assert.deepEqual(JSON.parse(data), [{ id: "assistant-quote-1", text }])
-  assert.equal(expandAssistantQuotes("A regular prompt"), "A regular prompt")
+  assert.equal(expandComposerCitations("A regular prompt"), "A regular prompt")
+})
+
+test("preserves a PDF’s source page and sends its excerpt alongside assistant quotes", () => {
+  const pdf: PdfCitation = {
+    kind: "pdf",
+    workspaceRoot: "D:/Work",
+    relativePath: "papers/Report (final).pdf",
+    page: 2,
+    text: "A passage from the PDF.",
+  }
+  assert.deepEqual(parseCitationHref(citationHref(pdf)), pdf)
+  assert.equal(parseCitationHref(citationHref({ ...pdf, page: 0 })), null)
+  assert.equal(parseCitationHref(citationHref({ ...pdf, relativePath: "../Report.pdf" })), null)
+
+  const prompt = `Compare ${serializeCitation(quote)} with ${serializeCitation(pdf)}.`
+  const expanded = expandComposerCitations(prompt)
+  assert.ok(expanded.startsWith("Compare [assistant-quote-1] with [pdf-citation-2]."))
+  assert.deepEqual(JSON.parse(expanded.split("\n").at(-2) ?? ""), [
+    { id: "assistant-quote-1", text },
+    { id: "pdf-citation-2", file: pdf.relativePath, page: 2, text: pdf.text },
+  ])
 })

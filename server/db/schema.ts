@@ -77,7 +77,7 @@ export function initializeDatabase(db: DatabaseSync): void {
       id TEXT PRIMARY KEY, bank_id TEXT REFERENCES document_banks(id) ON DELETE CASCADE,
       thread_id TEXT REFERENCES threads(id) ON DELETE CASCADE, name TEXT NOT NULL,
       tokens INTEGER NOT NULL DEFAULT 0, chunks INTEGER NOT NULL DEFAULT 0,
-      content_hash TEXT, uploaded_at TEXT NOT NULL
+      content_hash TEXT, original_pdf BLOB, uploaded_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_doc_files_bank_name ON document_files(bank_id, name);
     CREATE INDEX IF NOT EXISTS idx_doc_files_thread_name ON document_files(thread_id, name);
@@ -201,7 +201,7 @@ export function initializeDatabase(db: DatabaseSync): void {
     ["agent_id", "TEXT"],
     ["rolled_back", "INTEGER NOT NULL DEFAULT 0"],
   ])
-  ensureColumns(db, "document_files", [["content_hash", "TEXT"]])
+  ensureColumns(db, "document_files", [["content_hash", "TEXT"], ["original_pdf", "BLOB"]])
 
   try {
     const chunkCount = (stmt(db, "SELECT COUNT(*) AS count FROM document_chunks").get() as { count: number }).count

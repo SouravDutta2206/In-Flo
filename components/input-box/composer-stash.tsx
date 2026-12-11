@@ -1,6 +1,6 @@
 "use client"
 
-import { assistantQuotesForPreview } from "@/lib/assistant-quote"
+import { citationsForPreview } from "@/lib/composer-citation"
 
 import * as React from "react"
 import { Bookmark, ChevronDown, FileText, X } from "lucide-react"
@@ -220,7 +220,7 @@ export function ComposerStashMenu({
                       onClick={() => onRestore(entry)}
                       className="min-w-0 flex-1 truncate text-left outline-none"
                     >
-                      {formatSnippet(assistantQuotesForPreview(entry.prompt))}
+                      {formatSnippet(citationsForPreview(entry.prompt))}
                     </button>
                     <span className="hidden shrink-0 tabular-nums text-2xs text-muted-foreground sm:inline">
                       {formatRelativeAge(entry.createdAt)}

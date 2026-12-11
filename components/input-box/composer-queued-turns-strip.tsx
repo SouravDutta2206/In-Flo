@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Clock, Pause, Pencil, Play, Trash2, Check, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ComposerPromptEditor } from "@/components/input-box/composer-prompt-editor"
-import { assistantQuotesForPreview } from "@/lib/assistant-quote"
+import { citationsForPreview } from "@/lib/composer-citation"
 import type { QueuedTurn } from "@/types/agent"
 
 interface ComposerQueuedTurnsStripProps {
@@ -106,7 +106,7 @@ export function ComposerQueuedTurnsStrip({
                 </div>
               ) : (
                 <>
-                  <span className="min-w-0 flex-1 truncate text-foreground">{assistantQuotesForPreview(item.content)}</span>
+                  <span className="min-w-0 flex-1 truncate text-foreground">{citationsForPreview(item.content)}</span>
                   <div className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"

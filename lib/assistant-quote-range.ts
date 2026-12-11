@@ -1,4 +1,4 @@
-import { ASSISTANT_QUOTE_CONTEXT_LENGTH, type AssistantQuote } from "@/lib/assistant-quote"
+import { ASSISTANT_QUOTE_CONTEXT_LENGTH, type AssistantQuote } from "@/lib/composer-citation"
 
 export const ASSISTANT_QUOTE_SOURCE = "[data-assistant-quote-source]"
 

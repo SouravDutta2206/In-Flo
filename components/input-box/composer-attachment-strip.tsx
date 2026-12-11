@@ -66,11 +66,13 @@ export function ComposerAttachButton({
 export function ComposerAttachmentFileList({
   files,
   uploadingNames = [],
+  onOpen,
   onRemove,
   onClearAll,
 }: {
   files: UploadedFileContext[]
   uploadingNames?: string[]
+  onOpen: (file: UploadedFileContext) => void
   onRemove: (file: UploadedFileContext) => void
   onClearAll?: () => void
 }) {
@@ -103,13 +105,20 @@ export function ComposerAttachmentFileList({
           key={file.id}
           className="group flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-sm text-foreground transition-colors hover:bg-accent/50"
         >
-          <FileEntryIcon pathValue={file.name} kind="file" className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-xs font-medium" title={file.name}>
-            {file.name}
-          </span>
-          <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
-            {formatTokens(file.tokens)} tokens · {file.chunks} chunks
-          </span>
+          <button
+            type="button"
+            onClick={() => onOpen(file)}
+            aria-label={`Open attachment: ${file.name}`}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-current"
+          >
+            <FileEntryIcon pathValue={file.name} kind="file" className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-xs font-medium" title={file.name}>
+              {file.name}
+            </span>
+            <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
+              {formatTokens(file.tokens)} tokens · {file.chunks} chunks
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => onRemove(file)}

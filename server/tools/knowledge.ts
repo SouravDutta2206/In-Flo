@@ -1,6 +1,6 @@
 import { Type } from "typebox"
 import type { AgentTool } from "@/server/agent/engine"
-import { listDocumentBanks } from "@/server/db"
+import { getDocumentBank } from "@/server/db"
 import { indexFileIntoBank, queryDocuments } from "@/server/rag/documents"
 import { fetchWebPage, searchWeb } from "@/server/web/search"
 import type { CitationRegistry } from "@/server/agent/runtime-store"
@@ -54,16 +54,17 @@ export function createDocumentTools(opts: {
   citations: CitationRegistry
   onSourcesUpdated?: (sources: Record<string, SourceItem>) => void
 }): AgentTool<any>[] {
+  const selectedBankIds = new Set(opts.selectedBankIds)
   return [
     defineTool({
       name: "list_documents", label: "List Documents",
-      description: "List all available persistent Document Banks, their indexed files, and any files attached to this conversation.",
+      description: "List enabled Document Banks, their indexed files, and files attached to this conversation.",
       parameters: Type.Object({}),
       async execute() {
-        const banks = listDocumentBanks()
-        const lines: string[] = banks.length > 0 ? ["## Persistent Document Banks"] : ["No persistent document banks exist yet."]
+        const banks = Array.from(selectedBankIds, getDocumentBank).filter((bank) => bank !== null)
+        const lines: string[] = banks.length > 0 ? ["## Enabled Document Banks"] : ["No Document Banks are enabled for this turn."]
         for (const b of banks) {
-          lines.push(`- **${b.name}** (id: \`${b.id}\`)${opts.selectedBankIds.includes(b.id) ? " [ACTIVE]" : ""} — ${b.files.length} file(s)`)
+          lines.push(`- **${b.name}** (id: \`${b.id}\`) — ${b.files.length} file(s)`)
           for (const f of b.files) lines.push(`  - ${f.name} (${f.chunks} chunks, ~${f.tokens} tokens)`)
         }
         if (opts.attachedFiles.length > 0) {
@@ -74,17 +75,19 @@ export function createDocumentTools(opts: {
     }),
     defineTool({
       name: "search_documents", label: "Search Documents (RAG)",
-      description: "Semantically search indexed Document Banks and attached files. Returns ranked chunks with page numbers and numbered citation IDs [N]. Always cite facts from retrieved chunks using [N].",
+      description: "Semantically search enabled Document Banks and attached files. Returns ranked chunks with page numbers and numbered citation IDs [N]. Always cite facts from retrieved chunks using [N].",
       parameters: Type.Object({
         query: Type.String({ description: "Semantic search query." }),
-        bank_ids: Type.Optional(Type.Array(Type.String(), { description: "Optional specific bank IDs to search. Defaults to all active document banks (or all banks if none explicitly selected)." })),
+        bank_ids: Type.Optional(Type.Array(Type.String(), { description: "Optional subset of enabled bank IDs. Omit to search every enabled bank, or pass an empty list to search attachments only." })),
         top_k: Type.Optional(Type.Number({ description: "Number of top chunks to return (default 6, max 12)." })),
       }),
       async execute(_id, params) {
-        const bankIds = params.bank_ids?.length ? params.bank_ids : opts.selectedBankIds.length ? opts.selectedBankIds : listDocumentBanks().map((b) => b.id)
+        const bankIds = params.bank_ids
+          ? params.bank_ids.filter((id) => selectedBankIds.has(id))
+          : Array.from(selectedBankIds)
         const fileIds = opts.attachedFiles.map((f) => f.id).filter(Boolean), filenames = opts.attachedFiles.map((f) => f.name).filter(Boolean)
         if (!bankIds.length && !fileIds.length && !filenames.length) {
-          return textResult("No document banks or uploaded files are available to search.", { count: 0 })
+          return textResult("No enabled Document Banks or attached files are available to search.", { count: 0 })
         }
         const chunks = await queryDocuments({ query: params.query, bankIds, fileIds, filenames, topK: clampInt(params.top_k, 6, 1, 12) })
         if (chunks.length === 0) return textResult("No relevant passages found in indexed documents.", { count: 0 })

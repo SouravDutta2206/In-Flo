@@ -8,14 +8,14 @@ import { closeHistory, history, redo, undo } from "@tiptap/pm/history"
 import { baseKeymap } from "@tiptap/pm/commands"
 import { keymap } from "@tiptap/pm/keymap"
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from "@tiptap/react"
-import { AssistantQuoteLink } from "@/components/messages/assistant-quote-navigation"
+import { ComposerCitationLink } from "@/components/messages/assistant-quote-navigation"
 import {
-  assistantQuoteHref,
-  findAssistantQuotes,
-  parseAssistantQuoteHref,
-  serializeAssistantQuote,
-  type AssistantQuote,
-} from "@/lib/assistant-quote"
+  citationHref,
+  findComposerCitations,
+  parseCitationHref,
+  serializeCitation,
+  type ComposerCitation,
+} from "@/lib/composer-citation"
 import { cn } from "@/lib/utils"
 
 const QuoteNode = Node.create({
@@ -32,14 +32,14 @@ const QuoteNode = Node.create({
     return [{
       tag: "span[data-inflo-quote]",
       getAttrs: (el) => {
-        const quote = parseAssistantQuoteHref(el.getAttribute("data-inflo-quote") ?? undefined)
+        const quote = parseCitationHref(el.getAttribute("data-inflo-quote") ?? undefined)
         return quote ? { quote } : false
       },
     }]
   },
   renderHTML({ node }) {
-    const quote = node.attrs.quote as AssistantQuote
-    return ["span", { "data-inflo-quote": assistantQuoteHref(quote) }, quote.text]
+    const quote = node.attrs.quote as ComposerCitation
+    return ["span", { "data-inflo-quote": citationHref(quote) }, quote.text]
   },
   addNodeView() {
     return ReactNodeViewRenderer(ComposerQuote)
@@ -70,7 +70,7 @@ const extensions = [
 function promptNodes(value: string): JSONContent[] {
   const nodes: JSONContent[] = []
   let cursor = 0
-  for (const { quote, start, end } of findAssistantQuotes(value)) {
+  for (const { quote, start, end } of findComposerCitations(value)) {
     if (start > cursor) nodes.push({ type: "text", text: value.slice(cursor, start) })
     nodes.push({ type: "assistantQuote", attrs: { quote } })
     cursor = end
@@ -84,13 +84,13 @@ function promptDocument(value: string): JSONContent {
 }
 
 function promptText(content: Fragment, end = content.size) {
-  return content.textBetween(0, end, "", (node) => serializeAssistantQuote(node.attrs.quote))
+  return content.textBetween(0, end, "", (node) => serializeCitation(node.attrs.quote))
 }
 
 function ComposerQuote({ node }: NodeViewProps) {
   return (
     <NodeViewWrapper as="span" contentEditable={false} className="inline max-w-full" data-assistant-citation-chip="">
-      <AssistantQuoteLink quote={node.attrs.quote as AssistantQuote} />
+      <ComposerCitationLink citation={node.attrs.quote as ComposerCitation} />
     </NodeViewWrapper>
   )
 }
@@ -98,7 +98,7 @@ function ComposerQuote({ node }: NodeViewProps) {
 export interface ComposerPromptEditorHandle {
   focus: () => void
   setCursor: (offset: number) => void
-  insertQuote: (quote: AssistantQuote) => boolean
+  insertCitation: (quote: ComposerCitation) => boolean
 }
 
 export function ComposerPromptEditor(props: {
@@ -173,7 +173,7 @@ export function ComposerPromptEditor(props: {
       // Each citation occupies one editor position, regardless of its serialized length.
       let position = 1
       for (const node of editor.state.doc.firstChild?.children ?? []) {
-        const length = node.isText ? node.nodeSize : serializeAssistantQuote(node.attrs.quote).length
+        const length = node.isText ? node.nodeSize : serializeCitation(node.attrs.quote).length
         if (offset < length) {
           position += Math.min(offset, node.nodeSize)
           break
@@ -183,7 +183,7 @@ export function ComposerPromptEditor(props: {
       }
       editor.commands.setTextSelection(position)
     },
-    insertQuote(quote) {
+    insertCitation(quote) {
       if (!editor?.isEditable) return false
       const { doc, tr, schema, selection } = editor.state
       const pos = selection.from

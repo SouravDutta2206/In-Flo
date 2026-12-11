@@ -38,6 +38,7 @@ import { CodeFileViewer } from "@/components/right-panel/files/code-file-viewer"
 import { ImageFileViewer } from "@/components/right-panel/files/image-file-viewer"
 import { TableFileViewer } from "@/components/right-panel/files/table-file-viewer"
 import { MarkdownFileViewer } from "@/components/right-panel/files/markdown-file-viewer"
+import { PdfFileViewer } from "@/components/right-panel/files/pdf-file-viewer"
 import {
   formatFileSize,
   retainedBreadcrumbTrail,
@@ -48,6 +49,7 @@ interface FilePayload {
   kind: "code" | "markdown" | "csv" | "html" | "svg" | "image" | "video" | "audio" | "pdf" | "binary"
   name: string
   relativePath: string
+  documentId?: string
   size?: number
   byteLength?: number
   mtimeMs?: number
@@ -59,6 +61,7 @@ interface FilePayload {
   rawUrl?: string
   downloadUrl?: string
   reason?: string
+  notice?: string
 }
 
 const EXPLORER_OPEN_KEY = "inflo:file-explorer-open"
@@ -128,10 +131,12 @@ interface FilePreviewPanelProps {
   relativePath: string | null
   folderTrail?: string
   revealLine?: number | null
+  revealPage?: number | null
   revealRequestId?: number
-  source?: "workspace" | "bank"
+  source?: "workspace" | "bank" | "indexed"
   bankId?: string
   filename?: string
+  fileId?: string
   onOpenFile: (relativePath: string) => void
   onRetargetFile?: (resolvedRelativePath: string) => void
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void
@@ -144,10 +149,12 @@ export function FilePreviewPanel({
   relativePath,
   folderTrail,
   revealLine = null,
+  revealPage,
   revealRequestId = 0,
   source = "workspace",
   bankId,
   filename,
+  fileId,
   onOpenFile,
   onRetargetFile,
   onNavigateFolder,
@@ -192,12 +199,12 @@ export function FilePreviewPanel({
     setFindOpen(false)
   }, [surfaceId, relativePath])
 
-  const isBankFile = source === "bank"
+  const isIndexedFile = source !== "workspace"
 
   // Acquire per-file autosave session (T3 Code useFileSaveSession parity):
   // flushes pending edits cleanly on tab switch / unmount and keeps the tab dirty dot synced.
   useEffect(() => {
-    if (isBankFile || !workspaceRoot || !relativePath) {
+    if (isIndexedFile || !workspaceRoot || !relativePath) {
       pendingSaveRef.current = false
       return
     }
@@ -221,7 +228,7 @@ export function FilePreviewPanel({
         },
       }
     )
-  }, [isBankFile, workspaceRoot, relativePath, surfaceId, setSurfaceDirty])
+  }, [isIndexedFile, workspaceRoot, relativePath, surfaceId, setSurfaceDirty])
 
   const loadFile = useCallback(
     async (loadFull = false) => {
@@ -239,7 +246,9 @@ export function FilePreviewPanel({
 
       try {
         let url = ""
-        if (source === "bank" && bankId && filename) {
+        if (source === "indexed" && fileId) {
+          url = `/api/files/${encodeURIComponent(fileId)}`
+        } else if (source === "bank" && bankId && filename) {
           url = `/api/document-banks/${encodeURIComponent(bankId)}/files/${encodeURIComponent(filename)}`
         } else if (workspaceRoot) {
           const params = new URLSearchParams({
@@ -258,7 +267,7 @@ export function FilePreviewPanel({
         const data = await res.json()
         if (!res.ok) {
           if (data.isDirectory) {
-            if (!isBankFile && data.relativePath && data.relativePath !== relativePath) {
+            if (!isIndexedFile && data.relativePath && data.relativePath !== relativePath) {
               onRetargetFile?.(data.relativePath)
             }
             setIsFolder(true)
@@ -272,12 +281,12 @@ export function FilePreviewPanel({
         } else {
           setIsFolder(false)
           const payload = data as FilePayload
-          if (!isBankFile && payload.relativePath && payload.relativePath !== relativePath) {
+          if (!isIndexedFile && payload.relativePath && payload.relativePath !== relativePath) {
             onRetargetFile?.(payload.relativePath)
           }
           // Preserve an unconfirmed in-flight autosave draft if reopening mid-flush
           const canonicalPath = payload.relativePath || relativePath
-          if (!isBankFile && workspaceRoot && payload.content !== undefined && !payload.truncated) {
+          if (!isIndexedFile && workspaceRoot && payload.content !== undefined && !payload.truncated) {
             const unconfirmed = getUnconfirmedFileDraft({
               workspaceRoot,
               relativePath: canonicalPath,
@@ -296,7 +305,7 @@ export function FilePreviewPanel({
         setLoadingFull(false)
       }
     },
-    [workspaceRoot, relativePath, source, bankId, filename, isBankFile, onRetargetFile]
+    [workspaceRoot, relativePath, source, bankId, filename, fileId, isIndexedFile, onRetargetFile]
   )
 
   // Initial load and manual refresh
@@ -311,14 +320,14 @@ export function FilePreviewPanel({
   }, [refreshTick, loadFile])
 
   const previewPath = isFolder ? null : relativePath
-  const showExplorer = !isBankFile && Boolean(workspaceRoot) && (explorerOpen || previewPath === null)
+  const showExplorer = !isIndexedFile && Boolean(workspaceRoot) && (explorerOpen || previewPath === null)
 
-  const breadcrumbPath = isBankFile
+  const breadcrumbPath = isIndexedFile
     ? null
     : relativePath ?? (folderTrail !== undefined ? "" : null)
   const breadcrumbTrail =
     breadcrumbPath === null ? null : retainedBreadcrumbTrail(folderTrail, breadcrumbPath)
-  const showsHeader = isBankFile || (breadcrumbPath !== null && breadcrumbTrail !== null)
+  const showsHeader = isIndexedFile || (breadcrumbPath !== null && breadcrumbTrail !== null)
 
   // Auto-scroll active breadcrumb into view
   useEffect(() => {
@@ -385,7 +394,7 @@ export function FilePreviewPanel({
     file.kind !== "binary"
 
   const isEditable =
-    !isBankFile &&
+    !isIndexedFile &&
     Boolean(workspaceRoot) &&
     previewPath !== null &&
     file !== null &&
@@ -399,17 +408,17 @@ export function FilePreviewPanel({
 
   const handleEditChange = useCallback(
     (nextContent: string) => {
-      if (!workspaceRoot || !relativePath || isBankFile) return
+      if (!workspaceRoot || !relativePath || isIndexedFile) return
       setFile((prev) => (prev ? { ...prev, content: nextContent } : prev))
       queueFileSave({ workspaceRoot, relativePath }, nextContent)
     },
-    [workspaceRoot, relativePath, isBankFile]
+    [workspaceRoot, relativePath, isIndexedFile]
   )
 
   const handleFlushSave = useCallback(() => {
-    if (!workspaceRoot || !relativePath || isBankFile) return
+    if (!workspaceRoot || !relativePath || isIndexedFile) return
     flushFileSave({ workspaceRoot, relativePath })
-  }, [workspaceRoot, relativePath, isBankFile])
+  }, [workspaceRoot, relativePath, isIndexedFile])
 
   const handleCopy = async () => {
     if (!file?.content) return
@@ -451,7 +460,7 @@ export function FilePreviewPanel({
     onNavigateFolder(crumbPath, trail, !isFolder)
   }
 
-  if (!isBankFile && !workspaceRoot) {
+  if (!isIndexedFile && !workspaceRoot) {
     return (
       <div className="flex flex-col items-center justify-center h-full px-6 text-center text-xs text-muted-foreground">
         Select a project folder in Code space to browse files.
@@ -481,6 +490,9 @@ export function FilePreviewPanel({
   const cacheBustedRawUrl = file?.rawUrl
     ? `${file.rawUrl}&v=${file.mtimeMs ?? fileRefreshNonce}`
     : undefined
+  const pdfSource = !file ? null : file.documentId
+    ? { documentId: file.documentId, relativePath: file.relativePath }
+    : workspaceRoot ? { workspaceRoot, relativePath: file.relativePath } : null
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -492,7 +504,7 @@ export function FilePreviewPanel({
             ref={breadcrumbScrollRef}
             className="min-w-0 flex-1 overflow-x-auto no-scrollbar flex items-center h-full"
           >
-            {isBankFile ? (
+            {isIndexedFile ? (
               <div className="flex items-center gap-1.5 text-xs min-w-0">
                 <FileEntryIcon pathValue={relativePath || ""} kind="file" />
                 <span className="font-medium text-foreground truncate" title={relativePath || ""}>
@@ -513,7 +525,7 @@ export function FilePreviewPanel({
 
           {/* Right: Compact T3 Code action strip (no Edit toggle — files are directly editable with autosave) */}
           <div className="flex items-center gap-0.5 shrink-0">
-            {!isBankFile && workspaceRoot && (
+            {!isIndexedFile && workspaceRoot && (
               <OpenInFilePicker
                 workspaceRoot={workspaceRoot}
                 relativePath={relativePath}
@@ -586,7 +598,7 @@ export function FilePreviewPanel({
               </ToolbarIconButton>
             )}
 
-            {!isBankFile && previewPath !== null && (
+            {!isIndexedFile && previewPath !== null && (
               <ToolbarIconButton
                 label={explorerOpen ? "Hide file explorer" : "Show file explorer"}
                 pressed={explorerOpen}
@@ -597,6 +609,10 @@ export function FilePreviewPanel({
             )}
           </div>
         </div>
+      )}
+
+      {file?.notice && (
+        <p className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground">{file.notice}</p>
       )}
 
       {/* Main Split Body: File Content (left) + Docked Resizable FileExplorerPane (right) */}
@@ -675,12 +691,14 @@ export function FilePreviewPanel({
                 className="w-full max-w-md"
               />
             </div>
-          ) : file.kind === "pdf" && cacheBustedRawUrl ? (
-            <iframe
+          ) : file.kind === "pdf" && cacheBustedRawUrl && pdfSource ? (
+            <PdfFileViewer
               key={cacheBustedRawUrl}
-              src={cacheBustedRawUrl}
-              title={file.name}
-              className="w-full h-full border-0 bg-background"
+              url={cacheBustedRawUrl}
+              name={file.name}
+              source={pdfSource}
+              revealPage={revealPage}
+              revealRequestId={revealRequestId}
             />
           ) : file.kind === "html" && isRendered ? (
             <iframe
@@ -737,10 +755,10 @@ export function FilePreviewPanel({
             <MarkdownFileViewer
               relativePath={file.relativePath}
               content={file.content || ""}
-              readOnly={isBankFile || Boolean(file.truncated)}
-              onOpenFile={isBankFile ? undefined : onOpenFile}
+              readOnly={isIndexedFile || Boolean(file.truncated)}
+              onOpenFile={isIndexedFile ? undefined : onOpenFile}
               onUpdateContent={
-                isBankFile
+                isIndexedFile
                   ? undefined
                   : async (nextContent) => {
                       handleEditChange(nextContent)

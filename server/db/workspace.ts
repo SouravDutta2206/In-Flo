@@ -645,14 +645,13 @@ export function getDocumentBank(bankId: string): DocumentBank | null {
   return { id: bank.id, name: bank.name, files: files.map(mapDocFile), createdAt: bank.created_at, updatedAt: bank.updated_at }
 }
 
-export function getDocumentFileChunks(
+export function getBankFileId(
   bankId: string,
   filename: string
-): Array<{ page: number; chunk_index: number; content: string }> {
-  return stmt(
-    getDb(),
-    "SELECT page, chunk_index, content FROM document_chunks WHERE bank_id = ? AND filename = ? ORDER BY page ASC, chunk_index ASC"
-  ).all(bankId, filename) as Array<{ page: number; chunk_index: number; content: string }>
+): string | undefined {
+  const row = stmt(getDb(), "SELECT id FROM document_files WHERE bank_id = ? AND name = ? LIMIT 1")
+    .get(bankId, filename) as { id: string } | undefined
+  return row?.id
 }
 
 export function createDocumentBank(name: string): DocumentBank {

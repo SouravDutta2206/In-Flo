@@ -14,7 +14,7 @@ import { getAcpSessionPool } from "@/server/agent/acp/session-pool"
 import { BUILTIN_AGENT_ID } from "@/server/agent/backend"
 import type { HandoffPrepareResult, RunManagerHandoffHooks } from "@/server/agent/run-manager"
 import type { AgentMessage, MessagePart } from "@/types/agent"
-import { expandAssistantQuotes } from "@/lib/assistant-quote"
+import { expandComposerCitations } from "@/lib/composer-citation"
 
 const MAX_HANDOFF_BYTES = 64_000
 const MIN_HANDOFF_BUDGET_BYTES = 1_024
@@ -103,7 +103,7 @@ export function extractHistoricalItems(
     const agentId = m.agentId || BUILTIN_AGENT_ID
 
     if (m.role === "user") {
-      const text = neutralizeSlashCommands(expandAssistantQuotes(m.content.trim()))
+      const text = neutralizeSlashCommands(expandComposerCitations(m.content.trim()))
       if (text) items.push(makeItem({ index: items.length, messageId: m.id, runOrdinal: ordinal, agentId, role: "user", kind: "user_message", text }))
       continue
     }

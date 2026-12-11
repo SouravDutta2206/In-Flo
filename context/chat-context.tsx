@@ -1499,6 +1499,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const creatingFromDraft = !currentThreadRef.current && activeSpaceRef.current === targetSpace &&
+        (targetSpace === "chat" || workspacePath === (projects[0]?.rootPath || settings.defaultWorkspace || undefined))
       try {
         const res = await fetch("/api/threads", {
           method: "POST",
@@ -1514,6 +1516,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         })
         if (!res.ok) return null
         const created = (await res.json()) as Thread
+        if (creatingFromDraft && !currentThreadRef.current && activeSpaceRef.current === created.space) {
+          useRightPanelStore.getState().moveDraftPanelToThread(created.space, created.id)
+        }
         detachCurrentStream()
         setThreads((prev) => [created, ...prev])
         setCurrentThread(created)
@@ -1672,7 +1677,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const deleteThreadById = useCallback(
     async (id: string) => {
       try {
-        await fetch(`/api/threads/${id}`, { method: "DELETE" })
+        const res = await fetch(`/api/threads/${id}`, { method: "DELETE" })
+        if (!res.ok && res.status !== 404) throw new Error(`Delete returned ${res.status}`)
+        useRightPanelStore.getState().removeThreadPanel(id)
         const shouldSwitch = currentThreadRef.current?.id === id
         const nextInSpace = shouldSwitch
           ? threadsRef.current.find(
@@ -1693,6 +1700,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (err) {
         console.error("Failed to delete thread:", err)
+        toast.error("Failed to delete the conversation")
       }
     },
     [detachCurrentStream, selectThread]
@@ -1702,6 +1710,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     const cur = currentThreadRef.current
     if (!cur) return
     if (cur.ephemeral) {
+      useRightPanelStore.getState().removeThreadPanel(cur.id)
       const nextInSpace = threadsRef.current.find(
         (t) => t.space === activeSpaceRef.current && !t.archived
       )

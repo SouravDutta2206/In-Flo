@@ -27,7 +27,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useChat } from "@/context/chat-context"
-import { assistantMessageAnchor, type AssistantQuote } from "@/lib/assistant-quote"
+import { assistantMessageAnchor, type AssistantQuote } from "@/lib/composer-citation"
 import { AssistantSelectionAction } from "@/components/messages/assistant-selection-action"
 import { useAssistantQuoteHighlight, type AssistantQuoteRequest } from "@/components/messages/assistant-quote-navigation"
 import { MessageContent } from "@/components/messages/content/message-content"

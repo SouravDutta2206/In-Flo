@@ -5,7 +5,7 @@ import { createPortal } from "react-dom"
 import { Quote } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { revealedQuoteRanges } from "@/components/messages/assistant-quote-navigation"
-import { MAX_ASSISTANT_QUOTE_LENGTH, type AssistantQuote } from "@/lib/assistant-quote"
+import { MAX_ASSISTANT_QUOTE_LENGTH, type AssistantQuote } from "@/lib/composer-citation"
 import { ASSISTANT_QUOTE_SOURCE, captureAssistantQuote } from "@/lib/assistant-quote-range"
 
 const ACTION_GAP = 6
