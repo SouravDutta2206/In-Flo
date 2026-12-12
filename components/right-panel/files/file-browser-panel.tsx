@@ -9,6 +9,7 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react"
 import {
   ChevronDown,
@@ -116,6 +117,7 @@ interface FileBrowserPanelProps {
   onOpenFile: (relativePath: string) => void
   onOpenFilePreview?: (relativePath: string) => void
   onRefreshSelectedFile?: () => void
+  renderMarker?: (path: string, type: TreeEntry["type"]) => ReactNode
 }
 
 export const FileBrowserPanel = memo(function FileBrowserPanel({
@@ -126,6 +128,7 @@ export const FileBrowserPanel = memo(function FileBrowserPanel({
   onOpenFile,
   onOpenFilePreview,
   onRefreshSelectedFile,
+  renderMarker,
 }: FileBrowserPanelProps) {
   const refreshTick = useRightPanelStore((s) => s.refreshTick)
 
@@ -745,6 +748,7 @@ export const FileBrowserPanel = memo(function FileBrowserPanel({
                         </span>
                       )}
                     </div>
+                    {renderMarker?.(entry.relativePath, entry.type)}
                   </button>
                 )
               })}
@@ -823,6 +827,7 @@ export const FileBrowserPanel = memo(function FileBrowserPanel({
                   />
 
                   <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                  {renderMarker?.(row.path, row.type)}
                 </button>
               )
             })}

@@ -6,10 +6,13 @@ import {
   ChevronDown,
   Folder,
   FolderOpen,
+  Focus,
   ChevronsDownUp,
   ChevronsUpDown,
 } from "lucide-react"
 import { FileEntryIcon } from "@/components/right-panel/files/file-entry-icon"
+import { FileBrowserPanel } from "@/components/right-panel/files/file-browser-panel"
+import { useRightPanelStore } from "@/lib/right-panel-store"
 import { cn } from "@/lib/utils"
 
 export interface DiffTreeFile {
@@ -33,18 +36,19 @@ function buildCompactFileTree(files: readonly DiffTreeFile[]): {
 
   const getOrCreateDir = (
     parentChildren: Map<string, TreeNode>,
-    segment: string,
+    name: string,
     fullPath: string
   ): TreeNode => {
-    let existing = parentChildren.get(segment)
+    const key = `dir:${name}`
+    let existing = parentChildren.get(key)
     if (!existing) {
       existing = {
-        name: segment,
+        name,
         fullPath,
         type: "dir",
         children: [],
       }
-      parentChildren.set(segment, existing)
+      parentChildren.set(key, existing)
     }
     return existing
   }
@@ -73,7 +77,7 @@ function buildCompactFileTree(files: readonly DiffTreeFile[]): {
           children: [],
         })
       } else {
-        const dirNode = getOrCreateDir(currentMap, `dir:${seg}`, accPath)
+        const dirNode = getOrCreateDir(currentMap, seg, accPath)
         let childMap = dirChildrenMaps.get(dirNode)
         if (!childMap) {
           childMap = new Map()
@@ -139,7 +143,7 @@ function statusTextColor(status?: DiffTreeFile["status"]): string {
   }
 }
 
-function statusLetter(status?: DiffTreeFile["status"]): { letter: string; cls: string } {
+function statusLetter(status: DiffTreeFile["status"]): { letter: string; cls: string } {
   switch (status) {
     case "added":
       return { letter: "A", cls: "text-diff-addition" }
@@ -154,7 +158,16 @@ function statusLetter(status?: DiffTreeFile["status"]): { letter: string; cls: s
   }
 }
 
+function statusMarker(status?: DiffTreeFile["status"]) {
+  if (!status) return null
+  const { letter, cls } = statusLetter(status)
+  return <span title={status} className={cn("text-3xs font-mono font-semibold shrink-0", cls)}>{letter}</span>
+}
+
 interface DiffFileTreeProps {
+  workspaceRoot: string
+  onOpenFile: (path: string) => void
+  onRefresh: () => void
   files: readonly DiffTreeFile[]
   selectedPath: string | null
   onSelectFile: (filePath: string) => void
@@ -163,10 +176,16 @@ interface DiffFileTreeProps {
 const STORAGE_WIDTH_KEY = "inflo:diff-file-tree-width"
 
 export const DiffFileTree = memo(function DiffFileTree({
+  workspaceRoot,
+  onOpenFile,
+  onRefresh,
   files,
   selectedPath,
   onSelectFile,
 }: DiffFileTreeProps) {
+  const focused = useRightPanelStore(state => state.diffFocused)
+  const toggleFocus = useRightPanelStore(state => state.toggleDiffFocus)
+  const statuses = useMemo(() => new Map(files.map(file => [file.path, file.status])), [files])
   const { roots, allDirPaths } = useMemo(() => buildCompactFileTree(files), [files])
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({})
   const paneRef = useRef<HTMLDivElement>(null)
@@ -266,7 +285,6 @@ export const DiffFileTree = memo(function DiffFileTree({
       }
 
       const isSelected = selectedPath === node.fullPath
-      const st = statusLetter(node.status)
       return (
         <button
           key={`file:${node.fullPath}`}
@@ -285,9 +303,7 @@ export const DiffFileTree = memo(function DiffFileTree({
             <FileEntryIcon pathValue={node.fullPath} kind="file" className="h-3.5 w-3.5 shrink-0" />
             <span className={cn("truncate", statusTextColor(node.status))}>{node.name}</span>
           </span>
-          <span className={cn("text-3xs font-mono font-semibold shrink-0", st.cls)}>
-            {st.letter}
-          </span>
+          {statusMarker(node.status)}
         </button>
       )
     })
@@ -310,9 +326,22 @@ export const DiffFileTree = memo(function DiffFileTree({
 
       {/* Subheader matching T3 Code DiffFileTree */}
       <div className="flex h-9 min-h-9 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2.5 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Files</span>
-        <span className="ml-auto tabular-nums font-mono text-2xs">{files.length}</span>
-        {allDirPaths.length > 0 && (
+        <span className="font-medium text-foreground">{focused ? "Files" : "All files"}</span>
+        <span className="ml-auto tabular-nums font-mono text-2xs">{focused && files.length}</span>
+        <button
+          type="button"
+          aria-label="Focus on changed files"
+          aria-pressed={focused}
+          title={focused ? "Show all workspace files" : "Focus on changed files"}
+          onClick={toggleFocus}
+          className={cn(
+            "inline-flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-accent hover:text-foreground",
+            focused && "bg-accent text-foreground"
+          )}
+        >
+          <Focus className="h-3.5 w-3.5" />
+        </button>
+        {focused && allDirPaths.length > 0 && (
           <button
             type="button"
             onClick={toggleAllDirs}
@@ -328,10 +357,23 @@ export const DiffFileTree = memo(function DiffFileTree({
         )}
       </div>
 
-      {/* Tree rows */}
-      <div className="flex-1 min-h-0 overflow-y-auto py-1">
-        {renderNodes(roots, 0)}
-      </div>
+      {focused ? (
+        <div className="flex-1 min-h-0 overflow-y-auto py-1">
+          {roots.length ? renderNodes(roots, 0) : (
+            <p className="px-2 py-4 text-center text-xs text-muted-foreground">No changed files</p>
+          )}
+        </div>
+      ) : (
+        <FileBrowserPanel
+          key={workspaceRoot}
+          workspaceRoot={workspaceRoot}
+          projectName="workspace"
+          selectedPath={selectedPath}
+          onRefreshSelectedFile={onRefresh}
+          onOpenFile={path => statuses.has(path) ? onSelectFile(path) : onOpenFile(path)}
+          renderMarker={(path, type) => type === "file" ? statusMarker(statuses.get(path)) : null}
+        />
+      )}
     </div>
   )
 })

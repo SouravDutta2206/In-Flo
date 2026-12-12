@@ -39,6 +39,8 @@ export interface OpenFileOptions {
 interface RightPanelStoreState {
   byThread: Record<string, ThreadPanelState>
   panelWidth: number
+  diffFocused: boolean
+  toggleDiffFocus: () => void
   refreshTick: number
   banksRefreshTick: number
   dirtySurfaceIds: Record<string, boolean>
@@ -83,6 +85,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     (set, get) => ({
       byThread: {},
       panelWidth: 560,
+      diffFocused: true,
+      toggleDiffFocus: () => set(state => ({ diffFocused: !state.diffFocused })),
       refreshTick: 0,
       banksRefreshTick: 0,
       dirtySurfaceIds: {},

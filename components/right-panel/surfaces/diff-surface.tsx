@@ -20,13 +20,10 @@ import {
   ArrowRight,
 } from "lucide-react"
 import { useRightPanelStore } from "@/lib/right-panel-store"
-import { useWorkspaceGitStore } from "@/lib/workspace-git-store"
-import { DiffFileTree } from "@/components/right-panel/surfaces/diff-file-tree"
+import { DiffFileTree, type DiffTreeFile } from "@/components/right-panel/surfaces/diff-file-tree"
 import { cn } from "@/lib/utils"
 
-interface DiffFileSummary {
-  path: string
-  status: "modified" | "added" | "deleted" | "renamed" | "untracked"
+interface DiffFileSummary extends DiffTreeFile {
   added: number
   removed: number
   binary?: boolean
@@ -727,12 +724,7 @@ export const DiffSurface = memo(function DiffSurface({
 
           <button
             type="button"
-            onClick={() => {
-              void loadSummary()
-              if (workspaceRoot) {
-                void useWorkspaceGitStore.getState().fetchSummary(workspaceRoot, true)
-              }
-            }}
+            onClick={() => useRightPanelStore.getState().bumpRefreshTick()}
             title={loading ? "Refreshing diff…" : "Refresh diff"}
             aria-label="Refresh diff"
             className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
@@ -826,23 +818,21 @@ export const DiffSurface = memo(function DiffSurface({
             <Pilcrow className="h-3.5 w-3.5" />
           </button>
 
-          {files.length > 0 && (
-            <button
-              type="button"
-              onClick={toggleFileTree}
-              title={fileTreeOpen ? "Hide file tree" : "Show file tree"}
-              aria-label={fileTreeOpen ? "Hide file tree" : "Show file tree"}
-              aria-pressed={fileTreeOpen}
-              className={cn(
-                "h-7 w-7 inline-flex items-center justify-center rounded-md transition-colors",
-                fileTreeOpen
-                  ? "bg-accent text-foreground"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent"
-              )}
-            >
-              <FolderTree className="h-3.5 w-3.5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={toggleFileTree}
+            title={fileTreeOpen ? "Hide file tree" : "Show file tree"}
+            aria-label={fileTreeOpen ? "Hide file tree" : "Show file tree"}
+            aria-pressed={fileTreeOpen}
+            className={cn(
+              "h-7 w-7 inline-flex items-center justify-center rounded-md transition-colors",
+              fileTreeOpen
+                ? "bg-accent text-foreground"
+                : "text-muted-foreground hover:text-foreground hover:bg-accent"
+            )}
+          >
+            <FolderTree className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
@@ -886,8 +876,11 @@ export const DiffSurface = memo(function DiffSurface({
           )}
         </div>
 
-        {fileTreeOpen && files.length > 0 && (
+        {fileTreeOpen && (
           <DiffFileTree
+            workspaceRoot={workspaceRoot}
+            onOpenFile={onOpenFile}
+            onRefresh={loadSummary}
             files={files}
             selectedPath={selectedPath}
             onSelectFile={handleRevealFileFromTree}

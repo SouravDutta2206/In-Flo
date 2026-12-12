@@ -27,7 +27,7 @@ export function resolveAcpTerminalToolStatus(statusRaw: string): "done" | "error
 export const isSettledToolStatus = (status?: string): boolean =>
   status === "done" || status === "error" || status === "denied"
 
-export function extractToolOutputText(raw: unknown): string {
+function extractToolOutputText(raw: unknown): string {
   if (typeof raw === "string") return raw
   if (Array.isArray(raw)) {
     return raw
@@ -46,6 +46,7 @@ export function extractToolOutputText(raw: unknown): string {
     const r = raw as Record<string, unknown>
     if (typeof r.text === "string") return r.text
     if (typeof r.output === "string") return r.output
+    if (Object.keys(r).every(key => key === "metadata")) return ""
     try { return JSON.stringify(r, null, 2).slice(0, 4000) } catch { return "" }
   }
   return ""
@@ -77,7 +78,12 @@ export function createAcpSessionUpdateHandler(ctx: AcpUpdateHandlerContext): (no
     const args = incomingArgs || existing?.args || {}
     const summary = typeof update.title === "string" ? update.title : existing?.summary
     const terminalStatus = resolveAcpTerminalToolStatus(String(update.status || ""))
-    const outputText = extractToolOutputText(update.rawOutput ?? update.content)
+    // OpenCode puts the readable result in content and execution metadata in rawOutput.
+    // Codex can stream terminal bytes even after the call has been marked completed.
+    const meta = update._meta as { terminal_output_delta?: { data?: unknown } } | undefined
+    const delta = meta?.terminal_output_delta?.data
+    const outputText = extractToolOutputText(update.content)
+      || (typeof delta === "string" && delta ? (existing?.output ?? "") + delta : extractToolOutputText(update.rawOutput))
 
     if (terminalStatus) {
       const started = toolStartTimes.get(callId) ?? Date.now()
