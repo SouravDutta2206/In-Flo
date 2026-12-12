@@ -211,31 +211,32 @@ export function resolveUserAnswers(requestId: string, answers: string[]): boolea
 
 /**
  * Per-run numbered Citation Registry ([1], [2], ...).
- * Deduplicates by URL so inline citations match SourcesFooter cards cleanly.
+ * Document pages use a stable identity because different files can share a display URL.
  */
 export class CitationRegistry {
-  private urlToId = new Map<string, string>()
+  private entries = new Map<string, { id: string; selected: boolean }>()
   private sources: Record<string, SourceItem> = {}
-  private counter = 0
 
-  add(item: SourceItem): string {
-    const existing = this.urlToId.get(item.url)
-    if (existing) {
-      // Keep higher score or fuller snippet if present
-      const prev = this.sources[existing]
-      if (item.snippet && (!prev.snippet || item.snippet.length > prev.snippet.length)) {
-        prev.snippet = item.snippet
-      }
-      if (item.score !== undefined && (prev.score === undefined || item.score > prev.score)) {
-        prev.score = item.score
-      }
-      return existing
+  add(item: SourceItem, { key = item.url, selected = false } = {}): string {
+    const entry = this.entries.get(key)
+    if (!entry) {
+      const id = String(this.entries.size + 1)
+      this.entries.set(key, { id, selected })
+      this.sources[id] = item
+      return id
     }
-    this.counter += 1
-    const id = String(this.counter)
-    this.urlToId.set(item.url, id)
-    this.sources[id] = item
-    return id
+
+    // Keep the selected passage ahead of longer search snippets and preserve earlier snapshots.
+    const previous = this.sources[entry.id]
+    const updated = { ...previous }
+    const longer = (item.snippet?.length ?? 0) > (previous.snippet?.length ?? 0)
+    if (selected || (!entry.selected && longer)) updated.snippet = item.snippet
+    if (item.score !== undefined && (previous.score === undefined || item.score > previous.score)) {
+      updated.score = item.score
+    }
+    entry.selected ||= selected
+    this.sources[entry.id] = updated
+    return entry.id
   }
 
   getAll(): Record<string, SourceItem> {
@@ -243,6 +244,6 @@ export class CitationRegistry {
   }
 
   hasAny(): boolean {
-    return this.counter > 0
+    return this.entries.size > 0
   }
 }

@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import { addMessage, deleteMessageById, getAgentSession, getExternalAgent, getOrCreateAgentSession, updateAgentSession } from "@/server/db"
-import { registerRun, registerRunSteerHandlers, unregisterRun } from "@/server/agent/runtime-store"
+import { CitationRegistry, registerRun, registerRunSteerHandlers, unregisterRun } from "@/server/agent/runtime-store"
+import { registerPdfSources } from "@/server/rag/documents"
 import { isAcpAuthRequiredError } from "@/server/agent/acp/acp-connection"
 import { applySessionConfigOption, normalizeConfigOptions } from "@/server/agent/acp/config-options"
 import { buildInfloAcpMcpServers, registerAcpMcpTurnSink, unregisterAcpMcpTurnSink } from "@/server/agent/acp/inflo-mcp-bridge"
@@ -130,8 +131,11 @@ export class AcpBackend implements AgentBackend {
       },
     })
 
-    const persistSegment = (extra?: Partial<AgentMessage>): AgentMessage =>
-      acc.persist(extra) ?? acc.buildAgentMessage(extra)
+    const citations = new CitationRegistry()
+    const persistSegment = (extra?: Partial<AgentMessage>): AgentMessage => {
+      const fields = citations.hasAny() ? { ...extra, sources: citations.getAll() } : extra
+      return acc.persist(fields) ?? acc.buildAgentMessage(fields)
+    }
 
     this.activeCancels.set(input.runId, async () => {
       cancelRequested = true
@@ -160,6 +164,7 @@ export class AcpBackend implements AgentBackend {
       else { deleteMessageById(currentMsgId); discardEmptyAssistantId = currentMsgId }
 
       drained.forEach((steerItem, i) => {
+        steerItem.promptContent = registerPdfSources(steerItem.displayContent, citations) + steerItem.promptContent
         const persistedUserMsg = addMessage(input.threadId, {
           id: steerItem.id,
           role: "user",
@@ -299,6 +304,7 @@ export class AcpBackend implements AgentBackend {
 
       await input.onPromptAccepted?.(pooled.nativeSessionId, fallbackHandoffId)
 
+      promptTextToSend = registerPdfSources(input.userContent, citations) + promptTextToSend
       if (!pooled.nativeInstructionsDelivered) {
         const wrapped = wrapAcpPromptWithInstructions({
           prompt: promptTextToSend,

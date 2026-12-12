@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils"
 import { useChat } from "@/context/chat-context"
 import { assistantMessageAnchor, type AssistantQuote } from "@/lib/composer-citation"
 import { AssistantSelectionAction } from "@/components/messages/assistant-selection-action"
-import { useAssistantQuoteHighlight, type AssistantQuoteRequest } from "@/components/messages/assistant-quote-navigation"
+import { useAssistantQuoteHighlight } from "@/components/messages/assistant-quote-navigation"
 import { MessageContent } from "@/components/messages/content/message-content"
 import { SourcesFooter } from "@/components/messages/content/sources-footer"
 import { WorkingSection } from "@/components/messages/working-section"
@@ -45,8 +45,7 @@ interface MessageListProps {
   messages: AgentMessage[]
   isLoading: boolean
   viewportRef: RefObject<HTMLDivElement | null>
-  onCiteAssistantText: (quote: AssistantQuote) => boolean
-  quoteRequest: AssistantQuoteRequest | null
+  quoteRequest: AssistantQuote | null
 }
 
 const COLLAPSED_USER_MESSAGE_THRESHOLD_PX = 188
@@ -67,7 +66,7 @@ function formatFullTimestampTooltip(iso: string): string {
   return format(date, "EEE, MMM d, yyyy 'at' HH:mm:ss")
 }
 
-export function MessageList({ messages, isLoading, viewportRef, onCiteAssistantText, quoteRequest }: MessageListProps) {
+export function MessageList({ messages, isLoading, viewportRef, quoteRequest }: MessageListProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const {
     currentThread,
@@ -266,11 +265,7 @@ export function MessageList({ messages, isLoading, viewportRef, onCiteAssistantT
       </div>
 
       {currentThread && (
-        <AssistantSelectionAction
-          viewportRef={viewportRef}
-          onCite={onCiteAssistantText}
-          threadId={currentThread.id}
-        />
+        <AssistantSelectionAction viewportRef={viewportRef} threadId={currentThread.id} />
       )}
 
       {/* T3 Code floating scroll-to-bottom button */}

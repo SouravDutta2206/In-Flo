@@ -4,7 +4,9 @@ import { v4 as uuidv4 } from "uuid"
 import { getDb, getDocumentBank, nowIso, runInTransaction, stmt, type SqlParam } from "@/server/db"
 import { buildChunksFromPages, extractDocumentPages } from "@/server/rag/chunking"
 import { deserializeEmbedding, dotProduct, embedQuery, embedTexts, serializeEmbedding } from "@/server/rag/embeddings"
-import type { DocumentBank, DocumentBankFile, SourceItem, UploadedFileContext } from "@/types/agent"
+import { composerCitationId, findComposerCitations, isPdfCitation } from "@/lib/composer-citation"
+import type { CitationRegistry } from "@/server/agent/runtime-store"
+import type { DocumentBank, DocumentBankFile, UploadedFileContext } from "@/types/agent"
 
 export { buildChunksFromPages, extractDocumentPages, isSupportedDocumentFilename, splitText } from "@/server/rag/chunking"
 
@@ -240,8 +242,43 @@ const STOP_WORDS = new Set([
 ])
 
 export interface RetrievedChunk {
-  content: string; score: number; url: string; filename: string
+  content: string; score: number; url: string; filename: string; fileId: string
   page: number; bankName?: string; snippet: string
+}
+
+function pageUrl(filename: string, page: number, bankName?: string) {
+  return `${bankName ? `bank://${bankName}/` : ""}${filename}#page=${page}`
+}
+
+function pageKey(fileId: string, page: number) {
+  return `file:${fileId}:${page}`
+}
+
+function snippet(text: string) {
+  return text.replace(/\s+/g, " ").trim().slice(0, 180)
+}
+
+// A selection is already evidence, even when its page has no indexed chunks.
+export function registerPdfSources(prompt: string, citations: CitationRegistry) {
+  const references: string[] = []
+  let index = 0
+  for (const { quote } of findComposerCitations(prompt)) {
+    index++
+    if (!isPdfCitation(quote)) continue
+    const { relativePath, page, text } = quote
+    const bank = "documentId" in quote
+      ? stmt(getDb(), "SELECT b.name FROM document_files f JOIN document_banks b ON b.id = f.bank_id WHERE f.id = ?")
+          .get(quote.documentId) as { name: string } | undefined
+      : undefined
+    const key = "documentId" in quote
+      ? pageKey(quote.documentId, page)
+      : JSON.stringify([quote.workspaceRoot, relativePath, page])
+    const id = citations.add({
+      url: pageUrl(relativePath, page, bank?.name), title: relativePath, snippet: snippet(text),
+    }, { key, selected: true })
+    references.push(`${composerCitationId(quote, index)} → [${id}]`)
+  }
+  return references.length ? `Cite the selected PDF passages inline using these source numbers: ${references.join(", ")}.\n` : ""
 }
 
 export function buildFts5Query(rawQuery: string): string | null {
@@ -371,20 +408,19 @@ export async function queryDocuments(opts: {
       const bankName = s.chunk.bankId ? bankNameMap.get(s.chunk.bankId) || "Document Bank" : undefined
       return {
         content, score: s.score, filename: s.chunk.filename, page: s.chunk.page, bankName,
-        url: bankName ? `bank://${bankName}/${s.chunk.filename}#page=${s.chunk.page}` : `${s.chunk.filename}#page=${s.chunk.page}`,
-        snippet: content.replace(/\s+/g, " ").trim().slice(0, 180),
+        fileId: s.chunk.fileId, url: pageUrl(s.chunk.filename, s.chunk.page, bankName),
+        snippet: snippet(content),
       }
     })
     .filter((item): item is RetrievedChunk => item !== null)
 }
 
-export function formatRagContext(chunks: RetrievedChunk[], startIndex = 1): { context: string; sources: Record<string, SourceItem> } {
-  const sources: Record<string, SourceItem> = {}
-  const blocks = chunks.map((chunk, i) => {
-    const id = String(startIndex + i)
-    sources[id] = { url: chunk.url, title: chunk.filename, score: Number(chunk.score.toFixed(3)), snippet: chunk.snippet }
-    const label = chunk.bankName ? `${chunk.bankName} / ${chunk.filename} (Page ${chunk.page})` : `${chunk.filename} (Page ${chunk.page})`
-    return `[${id}] Source: ${label}\n${chunk.content}`
-  })
-  return { context: blocks.join("\n\n---\n\n"), sources }
+export function formatRagContext(chunks: RetrievedChunk[], citations: CitationRegistry) {
+  return chunks.map(chunk => {
+    const id = citations.add({
+      url: chunk.url, title: chunk.filename, score: Number(chunk.score.toFixed(3)), snippet: chunk.snippet,
+    }, { key: pageKey(chunk.fileId, chunk.page) })
+    const label = chunk.bankName ? `${chunk.bankName} / ${chunk.filename}` : chunk.filename
+    return `[${id}] Source: ${label} (Page ${chunk.page}) (relevance: ${chunk.score.toFixed(2)})\n${chunk.content}`
+  }).join("\n\n---\n\n")
 }

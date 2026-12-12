@@ -1,6 +1,6 @@
 "use client"
 
-import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react"
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react"
 import { Extension, Node, type JSONContent } from "@tiptap/core"
 import { Fragment, Slice } from "@tiptap/pm/model"
 import { TextSelection } from "@tiptap/pm/state"
@@ -117,9 +117,10 @@ export function ComposerPromptEditor(props: {
   const latest = useRef(props)
   latest.current = props
   const { ref, value, disabled, className, placeholder } = props
+  const [initialContent] = useState(() => promptDocument(value))
   const editor = useEditor({
     extensions,
-    content: promptDocument(value),
+    content: initialContent,
     immediatelyRender: false,
     autofocus: props.autoFocus ?? false,
     editable: !disabled,
@@ -185,12 +186,10 @@ export function ComposerPromptEditor(props: {
     },
     insertCitation(quote) {
       if (!editor?.isEditable) return false
-      const { doc, tr, schema, selection } = editor.state
-      const pos = selection.from
-      const before = doc.textBetween(1, pos, "", "\ufffc")
-      const after = doc.textBetween(pos, doc.content.size - 1, "", "\ufffc")
-      const spaceBefore = before.length > 0 && !/\s$/.test(before)
-      const spaceAfter = !/^\s/.test(after)
+      const { tr, schema, selection } = editor.state
+      const { pos, nodeBefore, nodeAfter } = selection.$from
+      const spaceBefore = nodeBefore && !/\s$/.test(nodeBefore.text ?? "")
+      const spaceAfter = !/^\s/.test(nodeAfter?.text ?? "")
       const citation = schema.nodes.assistantQuote.create({ quote })
       const inserted = Fragment.fromArray([
         ...(spaceBefore ? [schema.text(" ")] : []),

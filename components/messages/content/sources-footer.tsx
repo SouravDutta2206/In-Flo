@@ -4,58 +4,18 @@ import { useState } from "react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { ChevronDown, ExternalLink, FileText, Library } from "lucide-react"
 import { cn } from "@/lib/utils"
-
-interface Source {
-  url: string
-  score?: number
-  snippet?: string
-}
+import type { SourceItem } from "@/types/agent"
 
 interface SourcesFooterProps {
-  sources: Record<string, Source>
+  sources: Record<string, SourceItem>
 }
 
-/**
- * Checks if a source URL is a file reference (not a web URL).
- */
-function isFileSource(url: string): boolean {
-  return !url.startsWith('http://') && !url.startsWith('https://')
-}
-
-/**
- * Checks if a source URL is a document bank source (bank://...).
- */
-function isBankSource(url: string): boolean {
-  return url.startsWith('bank://')
-}
-
-/**
- * Parses a bank source URL like "bank://Research Papers/document.pdf#page=3".
- */
-function parseBankSource(url: string): { bankName: string; filename: string; page?: number } {
-  const withoutProtocol = url.replace('bank://', '')
-  const [pathPart, fragment] = withoutProtocol.split('#')
-  const slashIndex = pathPart.indexOf('/')
-  const bankName = slashIndex >= 0 ? pathPart.slice(0, slashIndex) : ''
-  const filename = slashIndex >= 0 ? pathPart.slice(slashIndex + 1) : pathPart
-  const pageMatch = fragment?.match(/page=(\d+)/)
-  return {
-    bankName,
-    filename,
-    page: pageMatch ? parseInt(pageMatch[1], 10) : undefined
-  }
-}
-
-/**
- * Parses a file source URL like "document.pdf#page=3" into filename and page.
- */
-function parseFileSource(url: string): { filename: string; page?: number } {
-  const [filename, fragment] = url.split('#')
-  const pageMatch = fragment?.match(/page=(\d+)/)
-  return {
-    filename,
-    page: pageMatch ? parseInt(pageMatch[1], 10) : undefined
-  }
+function parseDocumentSource(url: string) {
+  if (/^https?:\/\//i.test(url)) return null
+  const page = url.match(/#page=(\d+)$/)
+  const path = page ? url.slice(0, page.index) : url
+  const bank = path.match(/^bank:\/\/([^/]+)\//)
+  return { bankName: bank?.[1], filename: path.slice(bank?.[0].length ?? 0), page: page?.[1] }
 }
 
 /**
@@ -121,28 +81,15 @@ export function SourcesFooter({ sources }: SourcesFooterProps) {
 
 interface SourceCardProps {
   id: string
-  source: Source
+  source: SourceItem
 }
 
 export function SourceCard({ id, source }: SourceCardProps) {
-  const isFile = isFileSource(source.url)
-  const isBank = isBankSource(source.url)
-  const bankInfo = isBank ? parseBankSource(source.url) : null
-  const fileInfo = isFile && !isBank ? parseFileSource(source.url) : null
-  
+  const file = parseDocumentSource(source.url)
+  const domain = file?.filename ?? getDomain(source.url)
   const handleClick = () => {
-    // Only open external links for web sources
-    if (!isFile && source.url) {
-      window.open(source.url, '_blank', 'noopener,noreferrer')
-    }
+    if (!file) window.open(source.url, "_blank", "noopener,noreferrer")
   }
-
-  const domain = isBank
-    ? bankInfo?.filename
-    : isFile
-      ? fileInfo?.filename
-      : getDomain(source.url)
-  const page = isBank ? bankInfo?.page : fileInfo?.page
   const snippet = source.snippet?.slice(0, 100) || ''
 
   return (
@@ -152,15 +99,15 @@ export function SourceCard({ id, source }: SourceCardProps) {
         "flex-shrink-0 w-52 py-2 px-3 rounded-xl border border-border/50",
         "bg-muted/30 hover:bg-muted/60 hover:border-border",
         "transition-all duration-200 text-left",
-        isFile ? "cursor-default" : "cursor-pointer",
+        file ? "cursor-default" : "cursor-pointer",
         "group focus:outline-none focus:ring-2 focus:ring-primary/50"
       )}
     >
       {/* Bank name label */}
-      {isBank && bankInfo?.bankName && (
+      {file?.bankName && (
         <div className="flex items-center gap-1 mb-1">
           <Library className="h-3 w-3 text-purple-400 flex-shrink-0" />
-          <span className="text-[10px] font-medium text-purple-400 truncate">{bankInfo.bankName}</span>
+          <span className="text-[10px] font-medium text-purple-400 truncate">{file.bankName}</span>
         </div>
       )}
 
@@ -168,7 +115,7 @@ export function SourceCard({ id, source }: SourceCardProps) {
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0 overflow-hidden flex-1">
           <span className="text-sm text-muted-foreground font-medium flex-shrink-0">[{id}]</span>
-          {isFile ? (
+          {file ? (
             <FileText className="h-4 w-4 text-purple-400 flex-shrink-0" />
           ) : (
             <img 
@@ -184,15 +131,15 @@ export function SourceCard({ id, source }: SourceCardProps) {
             {domain}
           </span>
         </div>
-        {!isFile && (
+        {!file && (
           <ExternalLink className="h-3 w-3 text-muted-foreground/50 group-hover:text-muted-foreground transition-colors flex-shrink-0" />
         )}
       </div>
 
       {/* Page number for file/bank sources */}
-      {isFile && page && (
+      {file?.page && (
         <div className="flex items-center gap-1 mt-1 ml-6">
-          <span className="text-xs font-medium text-purple-400">Page {page}</span>
+          <span className="text-xs font-medium text-purple-400">Page {file.page}</span>
         </div>
       )}
 

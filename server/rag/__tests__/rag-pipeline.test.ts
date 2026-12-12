@@ -150,6 +150,40 @@ function createTestPdf(contents: string) {
   return Buffer.from(`${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
 }
 
+test("selected PDF pages get stable source numbers even when retrieval misses them or repeats a page", async () => {
+  const { CitationRegistry } = await import("@/server/agent/runtime-store")
+  const { createDocumentBank, deleteDocumentBank } = await import("@/server/db")
+  const { formatRagContext, indexFileIntoBank, queryDocuments, registerPdfSources } = await import("@/server/rag/documents")
+  const { citationsForRetrieval, serializeCitation } = await import("@/lib/composer-citation")
+  const bank = createDocumentBank("Papers")
+  try {
+    const pdf = createTestPdf("BT /F1 14 Tf 20 260 Td (An indexed passage with context.) Tj ET\n")
+    const { file } = await indexFileIntoBank(bank.id, "report.pdf", pdf)
+    const selected = serializeCitation({
+      kind: "pdf", documentId: file.id, relativePath: file.name, page: 1, text: "indexed passage",
+    })
+    const workspace = serializeCitation({
+      kind: "pdf", workspaceRoot: "D:/Work", relativePath: file.name, page: 37, text: "Unindexed selection",
+    })
+    const prompt = `Compare ${workspace} with ${selected} and ${workspace}`
+    const citations = new CitationRegistry()
+    const instructions = registerPdfSources(prompt, citations)
+    assert.match(instructions, /pdf-citation-1 → \[1\], pdf-citation-2 → \[2\], pdf-citation-3 → \[1\]/)
+    assert.match(citationsForRetrieval(prompt), /Unindexed selection with indexed passage/)
+    const [hit] = await queryDocuments({ bankIds: [bank.id], query: "indexed passage" })
+    const nextPage = { ...hit, page: 2, url: "bank://Papers/report.pdf#page=2" }
+    const context = formatRagContext([hit, hit, nextPage], citations)
+    assert.deepEqual(context.match(/\[\d+\]/g), ["[2]", "[2]", "[3]"])
+    const sources = citations.getAll()
+    assert.deepEqual(Object.values(sources).map(source => source.url), [
+      "report.pdf#page=37", "bank://Papers/report.pdf#page=1", "bank://Papers/report.pdf#page=2",
+    ])
+    assert.equal(sources["2"].snippet, "indexed passage")
+  } finally {
+    deleteDocumentBank(bank.id)
+  }
+})
+
 test("PDF indexing retains the original and identical legacy uploads restore it in place", async () => {
   const { createDocumentBank, deleteDocumentBank, getDb } = await import("@/server/db")
   const { indexFileIntoBank } = await import("@/server/rag/documents")

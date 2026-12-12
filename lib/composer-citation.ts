@@ -1,4 +1,4 @@
-export const MAX_ASSISTANT_QUOTE_LENGTH = 8_000
+export const MAX_CITATION_LENGTH = 8_000
 export const ASSISTANT_QUOTE_CONTEXT_LENGTH = 32
 
 const QUOTE_SCHEME = "inflo-quote:"
@@ -61,7 +61,7 @@ export function parseCitationHref(href?: string): ComposerCitation | null {
   if (!scheme) return null
   try {
     const quote = JSON.parse(decodeURIComponent(href.slice(scheme.length)))
-    if (!quote || typeof quote.text !== "string" || quote.text.length > MAX_ASSISTANT_QUOTE_LENGTH) return null
+    if (!quote || typeof quote.text !== "string" || quote.text.length > MAX_CITATION_LENGTH) return null
     if (scheme === PDF_SCHEME) {
       const { workspaceRoot, documentId, relativePath, page, text } = quote
       if (
@@ -102,25 +102,32 @@ export function* findComposerCitations(prompt: string) {
   }
 }
 
-export function citationsForPreview(prompt: string) {
+function replaceCitations(prompt: string, render: (citation: ComposerCitation) => string) {
   return prompt.replace(CITATION_LINK, (source, href: string) => {
-    const quote = parseCitationHref(href)
-    return quote ? `“${citationLabel(quote)}”` : source
+    const citation = parseCitationHref(href)
+    return citation ? render(citation) : source
   })
+}
+
+export function citationsForPreview(prompt: string) {
+  return replaceCitations(prompt, citation => `“${citationLabel(citation)}”`)
+}
+
+export function citationsForRetrieval(prompt: string) {
+  return replaceCitations(prompt, citation => isPdfCitation(citation) && citation.text
+    ? citation.text
+    : citationLabel(citation))
+}
+
+export function composerCitationId(quote: ComposerCitation, index: number) {
+  return `${isPdfCitation(quote) ? "pdf-citation" : "assistant-quote"}-${index}`
 }
 
 export function expandComposerCitations(prompt: string) {
   const quotes: { id: string; text: string; file?: string; page?: number }[] = []
-  const body = prompt.replace(CITATION_LINK, (source, href: string) => {
-    const quote = parseCitationHref(href)
-    if (!quote) return source
-    const index = quotes.length + 1
-    if (isPdfCitation(quote)) {
-      quotes.push({ id: `pdf-citation-${index}`, file: quote.relativePath, page: quote.page, text: quote.text })
-    } else {
-      quotes.push({ id: `assistant-quote-${index}`, text: quote.text })
-    }
-    const { id } = quotes[index - 1]
+  const body = replaceCitations(prompt, quote => {
+    const id = composerCitationId(quote, quotes.length + 1)
+    quotes.push(isPdfCitation(quote) ? { id, file: quote.relativePath, page: quote.page, text: quote.text } : { id, text: quote.text })
     return `[${id}]`
   })
   if (quotes.length === 0) return prompt

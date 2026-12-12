@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { Sidebar } from "@/components/interface/sidebar"
 import { ChatHeader } from "@/components/interface/chat-header"
 import { MessageList } from "@/components/messages/message-list"
-import { ComposerCitationActions, type AssistantQuoteRequest } from "@/components/messages/assistant-quote-navigation"
+import { ComposerCitationActions } from "@/components/messages/assistant-quote-navigation"
 import { WelcomeScreen } from "@/components/interface/welcome-screen"
 import { RightPanel } from "@/components/right-panel/right-panel"
 import { CommandPalette } from "@/components/interface/command-palette"
@@ -15,7 +15,7 @@ import { SettingsModal } from "@/components/settings/settings-page"
 import { useChat } from "@/context/chat-context"
 import { useActiveWorkspace } from "@/hooks/use-active-workspace"
 import { ChatInput, type ChatInputHandle } from "@/components/input-box/chat-input"
-import { isPdfCitation, type ComposerCitation } from "@/lib/composer-citation"
+import { isPdfCitation, type AssistantQuote, type ComposerCitation } from "@/lib/composer-citation"
 import { getThreadPanelKey, useRightPanelStore } from "@/lib/right-panel-store"
 import { useSettingsModalStore } from "@/lib/settings-modal-store"
 import { cn } from "@/lib/utils"
@@ -27,7 +27,7 @@ export default function ChatInterface() {
   const [filePickerOpen, setFilePickerOpen] = useState(false)
   const [input, setInput] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [quoteRequest, setQuoteRequest] = useState<AssistantQuoteRequest | null>(null)
+  const [quoteRequest, setQuoteRequest] = useState<AssistantQuote | null>(null)
   const composerRef = useRef<ChatInputHandle>(null)
   const timelineRef = useRef<HTMLDivElement>(null)
   const { activeSpace, currentThread, isLoading, selectThread } = useChat()
@@ -130,7 +130,12 @@ export default function ChatInterface() {
   }
 
   const insertCitation = useCallback((citation: ComposerCitation) => {
-    if (composerRef.current?.insertCitation(citation)) return true
+    const selection = document.getSelection()
+    const anchor = selection?.anchorNode
+    if (composerRef.current?.insertCitation(citation)) {
+      if (selection?.anchorNode === anchor) selection?.removeAllRanges()
+      return true
+    }
     toast.info("The composer is temporarily unavailable.")
     return false
   }, [])
@@ -159,13 +164,13 @@ export default function ChatInterface() {
         return
       }
     }
-    setQuoteRequest({ quote })
+    setQuoteRequest({ ...quote })
   }, [currentThreadId, openFile, selectThread, threadKey, workspaceRoot])
 
   const citationActions = useMemo(() => ({ insert: insertCitation, reveal: revealCitation }), [insertCitation, revealCitation])
 
   useEffect(() => {
-    setQuoteRequest((request) => request?.quote.threadId === currentThreadId ? request : null)
+    setQuoteRequest((request) => request?.threadId === currentThreadId ? request : null)
   }, [currentThreadId])
 
   const [mounted, setMounted] = useState(false)
@@ -218,8 +223,7 @@ export default function ChatInterface() {
                   messages={currentThread.messages || []}
                   isLoading={isLoading || isSubmitting}
                   viewportRef={timelineRef}
-                  onCiteAssistantText={insertCitation}
-                  quoteRequest={quoteRequest?.quote.threadId === currentThread.id ? quoteRequest : null}
+                  quoteRequest={quoteRequest?.threadId === currentThread.id ? quoteRequest : null}
                 />
               )}
             </div>

@@ -1,7 +1,7 @@
 import { Type } from "typebox"
 import type { AgentTool } from "@/server/agent/engine"
 import { getDocumentBank } from "@/server/db"
-import { indexFileIntoBank, queryDocuments } from "@/server/rag/documents"
+import { formatRagContext, indexFileIntoBank, queryDocuments } from "@/server/rag/documents"
 import { fetchWebPage, searchWeb } from "@/server/web/search"
 import type { CitationRegistry } from "@/server/agent/runtime-store"
 import type { SourceItem, UploadedFileContext } from "@/types/agent"
@@ -91,12 +91,9 @@ export function createDocumentTools(opts: {
         }
         const chunks = await queryDocuments({ query: params.query, bankIds, fileIds, filenames, topK: clampInt(params.top_k, 6, 1, 12) })
         if (chunks.length === 0) return textResult("No relevant passages found in indexed documents.", { count: 0 })
-        const blocks = chunks.map((c) => {
-          const id = opts.citations.add({ url: c.url, title: c.filename, score: Number(c.score.toFixed(3)), snippet: c.snippet })
-          return `[${id}] ${c.bankName ? `${c.bankName} / ` : ""}${c.filename} (Page ${c.page}) (relevance: ${c.score.toFixed(2)})\n${c.content}`
-        })
+        const context = formatRagContext(chunks, opts.citations)
         const sources = syncSources(opts.citations, opts.onSourcesUpdated)
-        return textResult(`Retrieved Document Passages:\n\n${blocks.join("\n\n---\n\n")}\n\nCite passages inline using [N] matching the numbers above.`, { count: chunks.length, sources })
+        return textResult(`Retrieved Document Passages:\n\n${context}\n\nCite passages inline using [N] matching the numbers above.`, { count: chunks.length, sources })
       },
     }),
     defineTool({

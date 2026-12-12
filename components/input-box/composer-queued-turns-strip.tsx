@@ -27,6 +27,12 @@ export function ComposerQueuedTurnsStrip({
 
   if (queued.length === 0) return null
 
+  const save = () => {
+    if (!editingId || !draft.trim()) return
+    void onEdit(editingId, draft.trim())
+    setEditingId(null)
+  }
+
   return (
     <div className="mb-2 rounded-xl border border-border/80 bg-muted/40 px-3 py-2 text-xs">
       <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -74,10 +80,7 @@ export function ComposerQueuedTurnsStrip({
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault()
-                        if (draft.trim()) {
-                          void onEdit(item.id, draft.trim())
-                          setEditingId(null)
-                        }
+                        save()
                       } else if (e.key === "Escape") {
                         setEditingId(null)
                       }
@@ -86,12 +89,7 @@ export function ComposerQueuedTurnsStrip({
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      if (draft.trim()) {
-                        void onEdit(item.id, draft.trim())
-                        setEditingId(null)
-                      }
-                    }}
+                    onClick={save}
                     className="rounded p-1 text-emerald-500 hover:bg-accent"
                   >
                     <Check className="h-3 w-3" />

@@ -1,11 +1,11 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { Quote } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { revealedQuoteRanges } from "@/components/messages/assistant-quote-navigation"
-import { MAX_ASSISTANT_QUOTE_LENGTH, type AssistantQuote } from "@/lib/composer-citation"
+import { ComposerCitationActions, selectedCitationRange } from "@/components/messages/assistant-quote-navigation"
+import { MAX_CITATION_LENGTH, type AssistantQuote } from "@/lib/composer-citation"
 import { ASSISTANT_QUOTE_SOURCE, captureAssistantQuote } from "@/lib/assistant-quote-range"
 
 const ACTION_GAP = 6
@@ -18,11 +18,8 @@ interface SelectedQuote {
 }
 
 function readSelectedQuote(viewport: HTMLElement, threadId: string): SelectedQuote | null {
-  const selection = viewport.ownerDocument.getSelection()
-  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null
-
-  const range = selection.getRangeAt(0)
-  if (revealedQuoteRanges.has(range)) return null
+  const range = selectedCitationRange(viewport)
+  if (!range) return null
   const common = range.commonAncestorContainer
   const element = common instanceof Element ? common : common.parentElement
   const source = element?.closest<HTMLElement>(ASSISTANT_QUOTE_SOURCE)
@@ -45,13 +42,12 @@ function readSelectedQuote(viewport: HTMLElement, threadId: string): SelectedQuo
 
 export function AssistantSelectionAction({
   viewportRef,
-  onCite,
   threadId,
 }: {
   viewportRef: RefObject<HTMLElement | null>
-  onCite: (quote: AssistantQuote) => boolean
   threadId: string
 }) {
+  const actions = useContext(ComposerCitationActions)
   const [selected, setSelected] = useState<SelectedQuote | null>(null)
   const actionRef = useRef<HTMLButtonElement>(null)
 
@@ -143,7 +139,7 @@ export function AssistantSelectionAction({
   }, [selected])
 
   if (!selected) return null
-  const tooLong = selected.quote.text.length > MAX_ASSISTANT_QUOTE_LENGTH
+  const tooLong = selected.quote.text.length > MAX_CITATION_LENGTH
   return createPortal(
     <Button
       ref={actionRef}
@@ -156,11 +152,7 @@ export function AssistantSelectionAction({
       aria-label={tooLong ? "Selection is too long to cite" : "Cite selection in composer"}
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => {
-        const selection = actionRef.current?.ownerDocument.getSelection()
-        const anchor = selection?.anchorNode
-        if (!onCite(selected.quote)) return
-        if (selection?.anchorNode === anchor) selection?.removeAllRanges()
-        setSelected(null)
+        if (actions?.insert(selected.quote)) setSelected(null)
       }}
     >
       <Quote aria-hidden="true" />

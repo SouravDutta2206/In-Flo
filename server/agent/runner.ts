@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import { Agent } from "@/server/agent/engine"
 import type { Message as PiMessage } from "@earendil-works/pi-ai"
-import { citationsForPreview, expandComposerCitations } from "@/lib/composer-citation"
+import { citationsForPreview, citationsForRetrieval, expandComposerCitations } from "@/lib/composer-citation"
 import {
   addMessage,
   deleteMessageById,
@@ -57,7 +57,7 @@ import {
   piStreamFn,
   resolveThinkingLevelForModel,
 } from "@/server/llm/pi-adapter"
-import { formatRagContext, queryDocuments } from "@/server/rag/documents"
+import { formatRagContext, queryDocuments, registerPdfSources, type RetrievedChunk } from "@/server/rag/documents"
 import { searchAndScrapePages } from "@/server/web/search"
 import type {
   AgentCapabilities,
@@ -109,21 +109,15 @@ const MAX_AGENT_TURNS = 30
 const MAX_CONTINUATION_RETRIES = 3
 const WORKSPACE_EDIT_TOOLS = new Set(["write_file", "edit_file", "run_command"])
 
-async function retrieveRagContext(
-  query: string,
+async function retrieveChunks(
+  prompt: string,
   bankIds: string[],
   files: Array<{ id?: string; name?: string }>,
-  citations: CitationRegistry,
-  startIndex: number
-): Promise<string> {
+): Promise<RetrievedChunk[]> {
   const fileIds = files.map((f) => f.id).filter((x): x is string => Boolean(x))
   const filenames = files.map((f) => f.name).filter((x): x is string => Boolean(x))
-  if (bankIds.length === 0 && fileIds.length === 0 && filenames.length === 0) return ""
-  const chunks = await queryDocuments({ query, bankIds, fileIds, filenames, topK: 6 })
-  if (chunks.length === 0) return ""
-  const formatted = formatRagContext(chunks, startIndex)
-  for (const src of Object.values(formatted.sources)) citations.add(src)
-  return formatted.context
+  if (!bankIds.length && !fileIds.length && !filenames.length) return []
+  return queryDocuments({ query: citationsForRetrieval(prompt), bankIds, fileIds, filenames, topK: 6 })
 }
 
 export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutionResult> {
@@ -137,8 +131,6 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     approvalPolicy, workspacePath, selectedDocumentBanks, attachedFiles,
     emit, onPromptAccepted, signal,
   } = params
-  const userPrompt = expandComposerCitations(userContent)
-  const userQuery = citationsForPreview(userContent)
 
   const thread = ephemeral ? null : getThreadWithMessages(threadId)
   if (!ephemeral && !thread) {
@@ -188,7 +180,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
   }
 
   const isSteerableRun = !(deepResearch && space === "chat")
-  interface QueuedSteerRecord { id: string; displayContent: string; createdAt: string; piMessage: PiMessage }
+  interface QueuedSteerRecord { id: string; displayContent: string; createdAt: string; piMessage: PiMessage; chunks: RetrievedChunk[] }
   const queuedSteers: QueuedSteerRecord[] = []
   const steerByPiMessage = new WeakMap<object, QueuedSteerRecord>()
   let activeAgent: Agent | null = null
@@ -199,19 +191,11 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       steer: async (input) => {
         if (!acceptingSteers || runAbort.signal.aborted) throw new Error("Run is no longer accepting steer messages")
         const displayContent = input.content.trim()
-        const steerPrompt = expandComposerCitations(displayContent)
-        let llmContent = steerPrompt
-        if (Array.isArray(input.files) && input.files.length > 0) {
-          const rag = await retrieveRagContext(citationsForPreview(displayContent), [], input.files, citations, Object.keys(citations.getAll()).length + 1)
-          if (rag) {
-            emit({ type: "sources", sources: citations.getAll() })
-            llmContent = `### Attached Document Context\n${rag}\n---\nUser steering message:\n${steerPrompt}`
-          }
-        }
+        const chunks = await retrieveChunks(displayContent, [], input.files ?? [])
         const steerId = input.steerId?.trim() || uuidv4()
         const createdAt = new Date().toISOString()
-        const piMessage: PiMessage = { role: "user", content: llmContent, timestamp: Date.now() }
-        const record: QueuedSteerRecord = { id: steerId, displayContent, createdAt, piMessage }
+        const piMessage: PiMessage = { role: "user", content: expandComposerCitations(displayContent), timestamp: Date.now() }
+        const record: QueuedSteerRecord = { id: steerId, displayContent, createdAt, piMessage, chunks }
         queuedSteers.push(record)
         steerByPiMessage.set(piMessage, record)
         activeAgent?.steer(piMessage)
@@ -294,10 +278,11 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
   })
 
   try {
+    const pdfSources = registerPdfSources(userContent, citations)
     // Deep Research Pipeline (Chat space)
     if (deepResearch && space === "chat") {
       await runDeepResearchFlow({
-        runId, userContent: userPrompt, model, apiKey, tavilyKey,
+        runId, userContent: pdfSources + expandComposerCitations(userContent), model, apiKey, tavilyKey,
         selectedDocumentBanks, attachedFiles, citations, messageParts: acc.parts,
         appendText, emit, signal: runAbort.signal,
       })
@@ -316,14 +301,14 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     }
 
     // Pre-retrieval: RAG & optional Chat web search
-    let ragContextBlock = ""
+    let ragContextBlock = pdfSources
     const selectedBankIds = selectedDocumentBanks.map((b) => b.id)
-    const ragCtx = await retrieveRagContext(userQuery, selectedBankIds, attachedFiles, citations, 1)
+    const ragCtx = formatRagContext(await retrieveChunks(userContent, selectedBankIds, attachedFiles), citations)
     if (ragCtx) ragContextBlock += `### Indexed Document Context (RAG)\n${ragCtx}\n`
 
     if (webSearch && space === "chat") {
       const { pages, searchResults } = await searchAndScrapePages({
-        query: userQuery, targetCount: 5, maxAttempts: 5,
+        query: citationsForPreview(userContent), targetCount: 5, maxAttempts: 5,
         tavilyApiKey: tavilyKey, maxCharsPerPage: 3500, signal: runAbort.signal,
       })
       const webItems = pages.length > 0
@@ -392,12 +377,12 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       }
     }
 
-    const baseUserPrompt = externalPromptText || userPrompt
+    const userPrompt = externalPromptText || expandComposerCitations(userContent)
     const turnBlocks = [
       ...(dynamicTurnMeta.length ? [`[Turn Context]\n${dynamicTurnMeta.join("\n")}`] : []),
       ...(ragContextBlock ? [ragContextBlock.trim()] : []),
     ]
-    const promptMessage = turnBlocks.length ? `${turnBlocks.join("\n\n")}\n---\nUser request:\n${baseUserPrompt}` : baseUserPrompt
+    const promptMessage = turnBlocks.length ? `${turnBlocks.join("\n\n")}\n---\nUser request:\n${userPrompt}` : userPrompt
 
     const thinkSplitter = new ThinkTagSplitter()
     let turnCount = 0, continuationRetries = 0, wrapUpRequested = false
@@ -501,6 +486,12 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
           streamedThinkingInTurn = false
         }
 
+        // Register only delivered steers, after persisting the preceding response.
+        const selected = registerPdfSources(steerRecord.displayContent, citations)
+        const rag = formatRagContext(steerRecord.chunks, citations)
+        if (selected || rag) {
+          event.message.content = `${selected}${rag}\n---\nUser steering message:\n${event.message.content}`
+        }
         const deliveredAt = new Date().toISOString()
         const userBase = {
           id: steerRecord.id, role: "user" as const, content: steerRecord.displayContent,

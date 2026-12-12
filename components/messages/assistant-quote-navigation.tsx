@@ -10,10 +10,17 @@ export const ComposerCitationActions = createContext<{
   insert: (citation: ComposerCitation) => boolean
   reveal: (citation: ComposerCitation) => void
 } | null>(null)
-export interface AssistantQuoteRequest { quote: AssistantQuote }
 
 const HIGHLIGHT_NAME = "inflo-assistant-quote"
-export const revealedQuoteRanges = new WeakSet<Range>()
+const revealedQuoteRanges = new WeakSet<Range>()
+
+export function selectedCitationRange(viewport: HTMLElement | null) {
+  const selection = viewport?.ownerDocument.getSelection()
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null
+  const range = selection.getRangeAt(0)
+  if (!viewport?.contains(range.commonAncestorContainer) || revealedQuoteRanges.has(range)) return null
+  return range
+}
 
 export function ComposerCitationLink({ citation }: { citation: ComposerCitation }) {
   const actions = useContext(ComposerCitationActions)
@@ -95,17 +102,16 @@ function highlightQuote(row: Element, range: Range) {
 }
 
 export function useAssistantQuoteHighlight(
-  request: AssistantQuoteRequest | null,
+  quote: AssistantQuote | null,
   viewportRef: RefObject<HTMLElement | null>,
   onReveal: () => void,
 ) {
   useEffect(() => {
-    if (!request) return
+    if (!quote) return
     let clearHighlight: (() => void) | undefined
     const frame = requestAnimationFrame(() => {
       const viewport = viewportRef.current
       if (!viewport) return
-      const { quote } = request
       const row = viewport.querySelector(`#${CSS.escape(assistantMessageAnchor(quote.messageId))}`)
       if (!row) {
         toast.info("The cited response is no longer in this thread.")
@@ -116,7 +122,10 @@ export function useAssistantQuoteHighlight(
       const preferred = sources.find((source) => source.dataset.assistantQuoteSection === quote.section)
       let range = preferred ? resolveAssistantQuoteRange(preferred, quote) : null
       if (!range) {
-        const matches = sources.map((source) => resolveAssistantQuoteRange(source, quote)).filter(Boolean)
+        const matches = sources
+          .filter(source => source !== preferred)
+          .map(source => resolveAssistantQuoteRange(source, quote))
+          .filter(Boolean)
         if (matches.length === 1) range = matches[0]
       }
       if (!range) {
@@ -131,5 +140,5 @@ export function useAssistantQuoteHighlight(
       cancelAnimationFrame(frame)
       clearHighlight?.()
     }
-  }, [viewportRef, onReveal, request])
+  }, [viewportRef, onReveal, quote])
 }

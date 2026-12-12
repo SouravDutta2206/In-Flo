@@ -22,7 +22,7 @@ import {
   WrapText,
 } from "lucide-react"
 import { toast } from "sonner"
-import { useRightPanelStore } from "@/lib/right-panel-store"
+import { useRightPanelStore, type RightPanelSurface } from "@/lib/right-panel-store"
 import {
   acquireFileSaveSession,
   flushFileSave,
@@ -124,41 +124,30 @@ function ToolbarIconButton({
   )
 }
 
+type FileSurface = Extract<RightPanelSurface, { kind: "file" | "files" }>
+
 interface FilePreviewPanelProps {
-  surfaceId: string
+  surface: FileSurface
   workspaceRoot: string | null
   projectName: string
-  relativePath: string | null
-  folderTrail?: string
-  revealLine?: number | null
-  revealPage?: number | null
-  revealRequestId?: number
-  source?: "workspace" | "bank" | "indexed"
-  bankId?: string
-  filename?: string
-  fileId?: string
   onOpenFile: (relativePath: string) => void
   onRetargetFile?: (resolvedRelativePath: string) => void
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void
 }
 
 export function FilePreviewPanel({
-  surfaceId,
+  surface,
   workspaceRoot,
   projectName,
-  relativePath,
-  folderTrail,
-  revealLine = null,
-  revealPage,
-  revealRequestId = 0,
-  source = "workspace",
-  bankId,
-  filename,
-  fileId,
   onOpenFile,
   onRetargetFile,
   onNavigateFolder,
 }: FilePreviewPanelProps) {
+  const { id: surfaceId, folderTrail } = surface
+  const {
+    relativePath = null, revealLine = null, revealPage, revealRequestId = 0,
+    source = "workspace", bankId, filename, fileId,
+  } = surface.kind === "file" ? surface : {}
   const refreshTick = useRightPanelStore((s) => s.refreshTick)
   const setSurfaceDirty = useRightPanelStore((s) => s.setSurfaceDirty)
 

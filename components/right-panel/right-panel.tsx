@@ -241,20 +241,9 @@ export function RightPanel() {
                 ? activeSurface.id
                 : `workspace:${workspaceRoot ?? "none"}`
             }
-            surfaceId={activeSurface.id}
+            surface={activeSurface}
             workspaceRoot={workspaceRoot}
             projectName={projectName}
-            relativePath={activeSurface.kind === "file" ? activeSurface.relativePath : null}
-            folderTrail={activeSurface.folderTrail}
-            revealLine={activeSurface.kind === "file" ? (activeSurface.revealLine ?? null) : null}
-            revealPage={activeSurface.kind === "file" ? activeSurface.revealPage : undefined}
-            revealRequestId={
-              activeSurface.kind === "file" ? (activeSurface.revealRequestId ?? 0) : 0
-            }
-            source={activeSurface.kind === "file" ? activeSurface.source : "workspace"}
-            bankId={activeSurface.kind === "file" ? activeSurface.bankId : undefined}
-            filename={activeSurface.kind === "file" ? activeSurface.filename : undefined}
-            fileId={activeSurface.kind === "file" ? activeSurface.fileId : undefined}
             onOpenFile={handleOpenWorkspaceFile}
             onRetargetFile={handleRetargetFile}
             onNavigateFolder={(relPath, trail, keepSource) =>
