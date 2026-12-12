@@ -19,7 +19,7 @@ import type {
 export const MAX_SINGLE_TOOL_OUTPUT_CHARS = 24_576
 
 const WEB_TOOLS = new Set(["web_search", "web_fetch"])
-const DOCUMENT_TOOLS = new Set(["list_documents", "search_documents", "save_to_document_bank"])
+const DOCUMENT_TOOLS = new Set(["list_documents", "search_documents", "get_document_outline", "read_document", "save_to_document_bank"])
 const APPROVAL_TOOLS = new Set(["write_file", "edit_file", "run_command", "save_to_document_bank"])
 const EDIT_TOOLS = new Set(["write_file", "edit_file", "save_to_document_bank"])
 
@@ -31,6 +31,7 @@ export function summarizeToolArgs(name: string, args: Record<string, unknown>): 
     case "grep_search": return `"${String(args.pattern || "")}"${args.path ? ` in ${args.path}` : ""}`
     case "run_command": return String(args.command || "").slice(0, 90)
     case "web_search": case "search_documents": return `"${String(args.query || "").slice(0, 80)}"`
+    case "read_document": case "get_document_outline": return String(args.file_id || "")
     case "web_fetch": return String(args.url || "").slice(0, 80)
     case "save_to_document_bank": return String(args.filename || "")
     case "html_render": return String(args.title || "Visual")

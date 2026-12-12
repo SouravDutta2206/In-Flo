@@ -145,7 +145,7 @@ export function FilePreviewPanel({
 }: FilePreviewPanelProps) {
   const { id: surfaceId, folderTrail } = surface
   const {
-    relativePath = null, revealLine = null, revealPage, revealRequestId = 0,
+    relativePath = null, revealLine = null, revealPage, revealText, revealRequestId = 0,
     source = "workspace", bankId, filename, fileId,
   } = surface.kind === "file" ? surface : {}
   const refreshTick = useRightPanelStore((s) => s.refreshTick)
@@ -687,6 +687,7 @@ export function FilePreviewPanel({
               name={file.name}
               source={pdfSource}
               revealPage={revealPage}
+              revealText={revealText}
               revealRequestId={revealRequestId}
             />
           ) : file.kind === "html" && isRendered ? (

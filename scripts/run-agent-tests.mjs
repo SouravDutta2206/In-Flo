@@ -5,7 +5,7 @@ import path from "node:path"
 import esbuild from "esbuild"
 
 const repoRoot = process.cwd()
-const testFiles = [
+const testFiles = process.argv.includes("--rag-benchmark") ? ["server/rag/__tests__/benchmark.ts"] : [
   "lib/__tests__/assistant-quote.test.ts",
   "lib/__tests__/filesystem-browse.test.ts",
   "lib/__tests__/provider-families.test.ts",

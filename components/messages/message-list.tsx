@@ -676,7 +676,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
 
         {/* Unified SourcesFooter with bank:// & web citations */}
         {message.sources && Object.keys(message.sources).length > 0 && (
-          <SourcesFooter sources={message.sources} />
+          <SourcesFooter content={message.content} sources={message.sources} />
         )}
 
         {/* Integrated T3 Code assistant footer + In-Flo lower metadata strip (no fork button) */}

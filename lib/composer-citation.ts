@@ -113,10 +113,11 @@ export function citationsForPreview(prompt: string) {
   return replaceCitations(prompt, citation => `“${citationLabel(citation)}”`)
 }
 
-export function citationsForRetrieval(prompt: string) {
-  return replaceCitations(prompt, citation => isPdfCitation(citation) && citation.text
-    ? citation.text
-    : citationLabel(citation))
+export function threadTitleFromPrompt(current: string, prompt: string) {
+  if (current !== "New Chat" && current !== "New Thread") return current
+  const text = prompt.replace(CITATION_LINK, " ").replace(/\s+/g, " ").trim()
+  if (!text) return current
+  return text.length > 50 ? text.slice(0, 50) + "..." : text
 }
 
 export function composerCitationId(quote: ComposerCitation, index: number) {

@@ -60,6 +60,8 @@ function getToolMeta(name: string): {
     case "web_fetch":
       return { label: "Fetch", icon: Globe }
     case "search_documents":
+    case "read_document":
+    case "get_document_outline":
     case "list_documents":
     case "save_to_document_bank":
       return { label: "Documents", icon: Library }

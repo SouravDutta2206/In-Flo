@@ -1,12 +1,14 @@
 "use client"
 
-import { useState } from "react"
+import { ComposerCitationActions } from "@/components/messages/assistant-quote-navigation"
+import { useContext, useState } from "react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { ChevronDown, ExternalLink, FileText, Library } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { SourceItem } from "@/types/agent"
 
 interface SourcesFooterProps {
+  content: string
   sources: Record<string, SourceItem>
 }
 
@@ -50,10 +52,13 @@ export function getFaviconUrl(url: string): string {
 /**
  * SourcesFooter displays a collapsible list of sources as Perplexity-style cards.
  */
-export function SourcesFooter({ sources }: SourcesFooterProps) {
+export function SourcesFooter({ sources, content }: SourcesFooterProps) {
   const [isOpen, setIsOpen] = useState(false)
   
-  const sourceEntries = Object.entries(sources)
+  const prose = content.replace(/```[\s\S]*?```|`[^`\n]+`/g, "")
+  const cited = new Set(Array.from(prose.matchAll(/\[(\d+)\](?!\()/g), m => m[1]))
+  const missing = [...cited].filter(id => !sources[id])
+  const sourceEntries = Object.entries(sources).sort(([a], [b]) => Number(cited.has(b)) - Number(cited.has(a)))
   if (sourceEntries.length === 0) return null
 
   return (
@@ -69,9 +74,10 @@ export function SourcesFooter({ sources }: SourcesFooterProps) {
       </CollapsibleTrigger>
       
       <CollapsibleContent className="mt-3">
+        {missing.length > 0 && <p className="mb-2 text-xs text-muted-foreground">No source for {missing.map(id => `[${id}]`).join(", ")}</p>}
         <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent">
           {sourceEntries.map(([id, source]) => (
-            <SourceCard key={id} id={id} source={source} />
+            <SourceCard key={id} id={id} source={source} cited={cited.has(id)} />
           ))}
         </div>
       </CollapsibleContent>
@@ -82,28 +88,38 @@ export function SourcesFooter({ sources }: SourcesFooterProps) {
 interface SourceCardProps {
   id: string
   source: SourceItem
+  cited?: boolean
 }
 
-export function SourceCard({ id, source }: SourceCardProps) {
+export function useOpenSource(source: SourceItem) {
+  const actions = useContext(ComposerCitationActions)
+  const { pdf, fileId, title } = source
+  if (pdf && actions) return () => actions.reveal(pdf)
+  if (fileId && title && actions) return () => actions.openDocument(fileId, title)
+  if (/^https?:\/\//i.test(source.url)) return () => window.open(source.url, "_blank", "noopener,noreferrer")
+}
+
+export function SourceCard({ id, source, cited = true }: SourceCardProps) {
   const file = parseDocumentSource(source.url)
   const domain = file?.filename ?? getDomain(source.url)
-  const handleClick = () => {
-    if (!file) window.open(source.url, "_blank", "noopener,noreferrer")
-  }
+  const handleClick = useOpenSource(source)
   const snippet = source.snippet?.slice(0, 100) || ''
 
   return (
     <button
+      disabled={!handleClick}
       onClick={handleClick}
       className={cn(
         "flex-shrink-0 w-52 py-2 px-3 rounded-xl border border-border/50",
         "bg-muted/30 hover:bg-muted/60 hover:border-border",
         "transition-all duration-200 text-left",
-        file ? "cursor-default" : "cursor-pointer",
+        handleClick ? "cursor-pointer" : "cursor-default",
         "group focus:outline-none focus:ring-2 focus:ring-primary/50"
       )}
     >
-      {/* Bank name label */}
+      <span className="text-[10px] text-muted-foreground">
+        {source.selected ? (cited ? "Selected · Cited" : "Selected") : cited ? "Cited" : "Retrieved"}
+      </span>
       {file?.bankName && (
         <div className="flex items-center gap-1 mb-1">
           <Library className="h-3 w-3 text-purple-400 flex-shrink-0" />
@@ -152,4 +168,3 @@ export function SourceCard({ id, source }: SourceCardProps) {
     </button>
   )
 }
-

@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { v4 as uuidv4 } from "uuid"
 import { toast } from "sonner"
 import { streamSSE } from "@/lib/sse"
+import { threadTitleFromPrompt } from "@/lib/composer-citation"
 import { useRightPanelStore } from "@/lib/right-panel-store"
 import type {
   AcpConfigOption,
@@ -2187,12 +2188,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }
         setCurrentThread((prev) => {
           const base = prev && prev.id === targetThread!.id ? prev : targetThread!
-          const isUntitled = base.title === "New Chat" || base.title === "New Thread"
           return {
             ...base,
-            title: isUntitled
-              ? trimmed.slice(0, 50) + (trimmed.length > 50 ? "..." : "")
-              : base.title,
+            title: threadTitleFromPrompt(base.title, trimmed),
             messages: [...(base.messages || []), optimisticUser, optimisticAssistant],
           }
         })

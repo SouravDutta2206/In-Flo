@@ -127,7 +127,7 @@ export async function runDeepResearchFlow(opts: {
       sessionId: `${runId}:research:${i}`, streamFn: piStreamFn, getApiKey: () => apiKey, toolExecution: "sequential",
       transformContext: async (messages) => compactTranscriptForContextWindow(messages, model.contextWindow),
       initialState: {
-        systemPrompt: "You are a thorough research analyst. Run 1-2 targeted tool calls (`web_search` / `web_fetch` / `search_documents`) to gather evidence for the assigned sub-question, then STOP calling tools and write a thorough, evidence-backed summary with **Sources consulted** and **Findings**, preserving exact numbered citation IDs [N] from the tool results.",
+        systemPrompt: "You are a thorough research analyst. Run 1-2 targeted tool calls (`web_search` / `web_fetch` / `search_documents` / `read_document`) to gather evidence for the assigned sub-question, then STOP calling tools and write a thorough, evidence-backed summary with **Sources consulted** and **Findings**, preserving exact numbered citation IDs [N] from the tool results.",
         model, thinkingLevel: resolveThinkingLevelForModel(model, "off"), tools: subTools,
       },
       finishTurn: (turn) => (++subTurns >= 3 && turn.toolResults.length > 0 ? { action: "end" } : undefined),

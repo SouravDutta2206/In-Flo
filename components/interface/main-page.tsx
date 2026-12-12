@@ -143,14 +143,14 @@ export default function ChatInterface() {
   const revealCitation = useCallback(async (quote: ComposerCitation) => {
     if (isPdfCitation(quote)) {
       if ("documentId" in quote) {
-        openFile(threadKey, quote.relativePath, { source: "indexed", fileId: quote.documentId, page: quote.page })
+        openFile(threadKey, quote.relativePath, { source: "indexed", fileId: quote.documentId, page: quote.page, text: quote.text.slice(0, 180) })
         return
       }
       if (workspaceRoot !== quote.workspaceRoot) {
         toast.info("Open this citation in the PDF’s workspace.")
         return
       }
-      openFile(threadKey, quote.relativePath, { page: quote.page })
+      openFile(threadKey, quote.relativePath, { page: quote.page, text: quote.text.slice(0, 180) })
       return
     }
     if (quote.threadId !== currentThreadId) {
@@ -167,7 +167,10 @@ export default function ChatInterface() {
     setQuoteRequest({ ...quote })
   }, [currentThreadId, openFile, selectThread, threadKey, workspaceRoot])
 
-  const citationActions = useMemo(() => ({ insert: insertCitation, reveal: revealCitation }), [insertCitation, revealCitation])
+  const citationActions = useMemo(() => ({
+    insert: insertCitation, reveal: revealCitation,
+    openDocument: (fileId: string, name: string) => openFile(threadKey, name, { source: "indexed", fileId }),
+  }), [insertCitation, revealCitation, openFile, threadKey])
 
   useEffect(() => {
     setQuoteRequest((request) => request?.threadId === currentThreadId ? request : null)

@@ -230,10 +230,14 @@ export class CitationRegistry {
     const previous = this.sources[entry.id]
     const updated = { ...previous }
     const longer = (item.snippet?.length ?? 0) > (previous.snippet?.length ?? 0)
-    if (selected || (!entry.selected && longer)) updated.snippet = item.snippet
+    if (selected || (!entry.selected && longer)) {
+      updated.snippet = item.snippet
+      if (item.pdf) updated.pdf = item.pdf
+    }
     if (item.score !== undefined && (previous.score === undefined || item.score > previous.score)) {
       updated.score = item.score
     }
+    if (selected) updated.selected = true
     entry.selected ||= selected
     this.sources[entry.id] = updated
     return entry.id

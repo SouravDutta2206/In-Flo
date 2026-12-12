@@ -28,6 +28,9 @@ export type ApprovalPolicy = "ask" | "auto-edits" | "auto-all"
 export type ApprovalDecision = "allow" | "allow-thread" | "deny"
 
 export interface SourceItem {
+  fileId?: string
+  pdf?: import("@/lib/composer-citation").PdfCitation
+  selected?: boolean
   url: string
   title?: string
   score?: number

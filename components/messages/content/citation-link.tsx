@@ -1,49 +1,35 @@
 "use client"
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { SourceCard } from "./sources-footer"
+import type { SourceItem } from "@/types/agent"
+import { SourceCard, useOpenSource } from "./sources-footer"
 
 interface CitationLinkProps {
   id: string
-  url: string
-  snippet?: string
+  source: SourceItem
 }
 
-/**
- * CitationLink renders an inline citation marker [N] with a tooltip showing the source.
- * Clicking opens the URL in a new tab.
- */
-export function CitationLink({ id, url, snippet }: CitationLinkProps) {
-  const isWebUrl = url?.startsWith('http://') || url?.startsWith('https://')
-
-  const handleClick = (e: React.MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (isWebUrl) {
-      window.open(url, '_blank', 'noopener,noreferrer')
-    }
-  }
-
+export function CitationLink({ id, source }: CitationLinkProps) {
+  const open = useOpenSource(source)
   return (
     <TooltipProvider delayDuration={200}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <span
-            role="link"
-            tabIndex={0}
+          <button
+            type="button"
+            disabled={!open}
             data-citation-link=""
             className="inline-flex items-center rounded px-1 py-0 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-primary cursor-pointer transition-colors"
-            onClick={handleClick}
-            onKeyDown={(e) => e.key === 'Enter' && handleClick(e as any)}
+            onClick={open}
           >
             [{id}]
-          </span>
+          </button>
         </TooltipTrigger>
         <TooltipContent 
           side="top" 
           className="p-0 border border-border/50 rounded-xl"
         >
-          <SourceCard id={id} source={{ url, snippet }} />
+          <SourceCard id={id} source={source} />
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

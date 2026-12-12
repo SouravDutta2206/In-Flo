@@ -20,10 +20,9 @@ const TEXT_EXTENSIONS = new Set([
 const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"])
 
 const SPLIT_SEPARATORS = ["\n\n", "\n", ". ", " "] as const
-const SOFT_WRAP_RE = /(?<!\n)\n(?!\n|[-*•]\s|\d+[.)]\s|#{1,6}\s)/g
 const MD_HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*$/
 const CODE_SPLIT_RE =
-  /\n(?=(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|enum|def|fn|struct|impl|func|public|private|protected)\b)|\n{2,}/
+  /\n(?=(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|enum|def|fn|struct|impl|func|public|private|protected)\b)/
 
 export function isSupportedDocumentFilename(filename: string): boolean {
   const ext = path.extname(filename).toLowerCase()
@@ -35,8 +34,8 @@ function cleanExtractedText(text: string): string {
   return text
     .replace(/\r\n/g, "\n")
     .replace(/[ \t]+/g, " ")
-    .replace(/-\n/g, "")
-    .replace(SOFT_WRAP_RE, " ")
+    .replace(/(\p{L})-\n(?=\p{Ll})/gu, "$1")
+    .replace(/(\p{Ll})\n(?=\p{Ll})/gu, "$1 ")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/ *\n */g, "\n")
     .split("\n")
@@ -71,6 +70,29 @@ export function splitText(text: string, chunkSize = CHUNK_SIZE, chunkOverlap = C
     start = Math.max(end - chunkOverlap, start + 1)
   }
   return chunks
+}
+
+// When a section overflows, keep compact fences and tables intact. Repeat
+// the header for a table spanning several chunks, without cutting through rows.
+function splitMarkdown(body: string, size: number) {
+  if (body.length <= size) return [body]
+  const blocks = body.split(/(^```[^\n]*\n[\s\S]*?^```[ \t]*$|^~~~[^\n]*\n[\s\S]*?^~~~[ \t]*$|(?:^\|.*\|[ \t]*(?:\n|$)){2,})/gm)
+  return blocks.flatMap(block => {
+    if (!block.startsWith("|") || block.length <= size) return splitText(block, size)
+    const [title, rule, ...rows] = block.trim().split("\n")
+    const header = title + "\n" + rule
+    if (header.length > size / 2 || !rows.length) return splitText(block, size)
+    const parts = []
+    let current = header
+    for (const row of rows) {
+      if (current !== header && current.length + row.length + 1 > size) {
+        parts.push(current)
+        current = header
+      }
+      current += "\n" + row
+    }
+    return [...parts, current].flatMap(part => splitText(part, size))
+  })
 }
 
 function chunkMarkdownText(filename: string, text: string, page: number, startIndex: number): BuiltChunk[] {
@@ -111,8 +133,8 @@ function chunkMarkdownText(filename: string, text: string, page: number, startIn
   const chunks: BuiltChunk[] = []
   let idx = startIndex
   for (const { breadcrumb, body } of sections) {
-    const prefix = breadcrumb ? `Section: ${breadcrumb}\n` : ""
-    for (const piece of splitText(body, Math.max(200, CHUNK_SIZE - prefix.length), CHUNK_OVERLAP)) {
+    const prefix = breadcrumb ? `Section: ${breadcrumb.slice(-320)}\n` : ""
+    for (const piece of splitMarkdown(body, CHUNK_SIZE - prefix.length)) {
       chunks.push({
         page,
         chunkIndex: idx++,
@@ -133,7 +155,9 @@ function chunkCodeText(filename: string, text: string, page: number, startIndex:
   for (const block of normalized.split(CODE_SPLIT_RE).map((b) => b.trim()).filter(Boolean)) {
     if (block.length > CHUNK_SIZE) {
       if (current) { packed.push(current); current = "" }
-      packed.push(...splitText(block, CHUNK_SIZE, CHUNK_OVERLAP))
+      const signature = block.split("\n", 1)[0].slice(0, 120)
+      const parts = splitText(block, CHUNK_SIZE - signature.length, CHUNK_OVERLAP)
+      packed.push(...parts.map((piece, i) => i ? signature + "\n" + piece : piece))
     } else if (!current) {
       current = block
     } else if (current.length + 2 + block.length <= CHUNK_SIZE) {
@@ -153,27 +177,51 @@ function chunkCodeText(filename: string, text: string, page: number, startIndex:
   }))
 }
 
+// Only remove short, repeated margins. Never renumber blank physical pages.
+export function cleanPdfPages(pages: string[][]) {
+  for (const edge of [0, -1]) {
+    const counts = new Map<string, number>()
+    for (const lines of pages) {
+      const margin = lines.at(edge)
+      if (margin && margin.length < 100) counts.set(margin, (counts.get(margin) ?? 0) + 1)
+    }
+    for (const lines of pages) {
+      if (lines.length > 1 && (counts.get(lines.at(edge)!) ?? 0) >= Math.max(3, pages.length * 0.7)) {
+        lines.splice(edge, 1)
+      }
+    }
+  }
+  return pages.map((lines, i) => ({ page: i + 1, text: cleanExtractedText(lines.join("\n")) }))
+    .filter(page => page.text)
+}
+
 export async function extractDocumentPages(
   filename: string,
   buffer: Buffer
 ): Promise<Array<{ page: number; text: string }>> {
   if (path.extname(filename).toLowerCase() === ".pdf") {
-    const { extractText } = await import("unpdf")
-    // PDF.js can transfer the input buffer to its worker. Keep the original bytes available to the caller.
-    const result = await extractText(new Uint8Array(buffer), { mergePages: false })
-    const pageTexts = Array.isArray(result.text) ? result.text : [String(result.text || "")]
-    const pages: Array<{ page: number; text: string }> = []
-    pageTexts.forEach((raw, idx) => {
-      const cleaned = cleanExtractedText(raw)
-      if (cleaned) pages.push({ page: idx + 1, text: cleaned })
-    })
-    return pages
+    const { getDocumentProxy } = await import("unpdf")
+    const pdf = await getDocumentProxy(new Uint8Array(buffer))
+    const pages: string[][] = []
+    try {
+      for (let n = 1; n <= pdf.numPages; n++) {
+        const page = await pdf.getPage(n)
+        const { items } = await page.getTextContent()
+        let text = ""
+        for (const item of items) {
+          if ("str" in item) text += item.str + (item.hasEOL ? "\n" : "")
+        }
+        pages.push(text.trim().split("\n").map(line => line.trim()))
+        page.cleanup()
+      }
+    } finally {
+      await pdf.destroy()
+    }
+    return cleanPdfPages(pages)
   }
 
   const decoded = buffer.toString("utf-8").trim()
-  if (!decoded) return []
-  if (decoded.length <= 4000) return [{ page: 1, text: decoded }]
-  return splitText(decoded, 4000, 0).map((text, idx) => ({ page: idx + 1, text }))
+  return decoded ? [{ page: 1, text: decoded }] : []
 }
 
 export function buildChunksFromPages(

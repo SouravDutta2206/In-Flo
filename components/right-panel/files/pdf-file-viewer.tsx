@@ -15,8 +15,25 @@ type Pdf = {
   aspect: number
 }
 
-function PdfPage({ pdf, page, width, resize, onError }: {
+function highlightPassage(container: HTMLElement, text: string) {
+  const normalize = (s: string) => s.replace(/[\s\u00ad-]+/g, "").toLowerCase()
+  const needle = normalize(text)
+  if (!needle) return
+  const spans = Array.from(container.querySelectorAll<HTMLElement>("span:not(:has(span))"))
+  const parts = spans.map(span => normalize(span.textContent ?? ""))
+  const start = parts.join("").indexOf(needle)
+  if (start < 0) return
+  let offset = 0
+  spans.forEach((span, i) => {
+    const end = offset + parts[i].length
+    if (end > start && offset < start + needle.length) span.style.backgroundColor = "rgb(250 204 21 / 35%)"
+    offset = end
+  })
+}
+
+function PdfPage({ pdf, page, width, resize, onError, highlight }: {
   pdf: Pdf
+  highlight?: string
   page: number
   width: number
   resize: (index: number, height: number) => void
@@ -49,13 +66,14 @@ function PdfPage({ pdf, page, width, resize, onError }: {
         text.cancel()
       }
       await Promise.all([render.promise, text.render()])
+      if (!disposed && highlight) highlightPassage(container, highlight)
     })().catch(() => { if (!disposed) onError(true) })
     return () => {
       disposed = true
       cancel?.()
       container.replaceChildren()
     }
-  }, [pdf, page, width, resize, onError])
+  }, [pdf, page, width, resize, onError, highlight])
 
   return (
     <>
@@ -65,10 +83,11 @@ function PdfPage({ pdf, page, width, resize, onError }: {
   )
 }
 
-export function PdfFileViewer({ url, name, source, revealPage, revealRequestId }: {
+export function PdfFileViewer({ url, name, source, revealPage, revealText, revealRequestId }: {
   url: string
   name: string
   source: PdfCitationSource
+  revealText?: string
   revealPage?: number | null
   revealRequestId: number
 }) {
@@ -187,7 +206,7 @@ export function PdfFileViewer({ url, name, source, revealPage, revealRequestId }
           {pdf && pages.getVirtualItems().map(item => (
             <div key={item.key} aria-label={`${name}, page ${item.index + 1}`}
               className="absolute w-full bg-white shadow-sm" style={{ top: item.start, height: item.size }}>
-              <PdfPage pdf={pdf} page={item.index + 1} width={width} resize={pages.resizeItem} onError={setError} />
+              <PdfPage highlight={item.index + 1 === revealPage ? revealText : undefined} pdf={pdf} page={item.index + 1} width={width} resize={pages.resizeItem} onError={setError} />
             </div>
           ))}
         </div>

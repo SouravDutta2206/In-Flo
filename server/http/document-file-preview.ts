@@ -32,15 +32,17 @@ export function documentFilePreview(id: string, params: URLSearchParams) {
     })
   }
 
-  const rows = stmt(db, "SELECT content FROM document_chunks WHERE file_id = ? ORDER BY page, chunk_index")
-    .all(id) as { content: string }[]
+  const original = stmt(db, "SELECT source_text,chunks FROM document_files WHERE id=?")
+    .get(id) as { source_text: string | null; chunks: number }
+  const content = original.source_text ?? (stmt(db, "SELECT content FROM document_chunks WHERE file_id=? ORDER BY chunk_index")
+    .all(id) as { content: string }[]).map(row => row.content).join("\n\n")
   const isMarkdown = /\.(?:md|markdown)$/i.test(file.name)
   return NextResponse.json({
     ...base,
     kind: isMarkdown ? "markdown" : "code",
     language: isMarkdown ? "markdown" : detectFileLanguage(file.name),
-    content: rows.map((row) => row.content).join("\n\n"),
-    chunks: rows.length,
+    content,
+    chunks: original.chunks,
     ...(/\.pdf$/i.test(file.name) ? {
       notice: "Showing indexed text. Re-upload this PDF to open the original.",
     } : {}),

@@ -7,6 +7,7 @@ import { assistantMessageAnchor, citationLabel, isPdfCitation, type AssistantQuo
 import { ASSISTANT_QUOTE_SOURCE, resolveAssistantQuoteRange } from "@/lib/assistant-quote-range"
 
 export const ComposerCitationActions = createContext<{
+  openDocument: (id: string, name: string) => void
   insert: (citation: ComposerCitation) => boolean
   reveal: (citation: ComposerCitation) => void
 } | null>(null)

@@ -11,6 +11,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "test:rag": "node scripts/run-agent-tests.mjs --rag-benchmark",
     "test:agent": "node scripts/run-agent-tests.mjs"
   },
   "dependencies": {

@@ -38,7 +38,7 @@ interface MessageContentProps {
   thinking?: string
   isStreaming?: boolean
   thinkingDuration?: number
-  sources?: Record<string, { url: string; score?: number; snippet?: string }>
+  sources?: Record<string, import("@/types/agent").SourceItem>
   hideSourcesFooter?: boolean
   compact?: boolean
   className?: string
@@ -108,7 +108,7 @@ function normalizeMarkdownContent(
   )
 
   if (sources && Object.keys(sources).length > 0) {
-    processedText = processedText.replace(/\[(\d+)\]/g, (match, id) => {
+    processedText = processedText.replace(/\[(\d+)\](?!\()/g, (match, id) => {
       return sources[id] ? `[${id}](citation:${id})` : match
     })
   }
@@ -312,7 +312,7 @@ export function MessageContent({
           const id = href.replace("citation:", "")
           const source = sources?.[id]
           if (source) {
-            return <CitationLink id={id} url={source.url} snippet={source.snippet} />
+            return <CitationLink id={id} source={source} />
           }
         }
         if (activeSpace === "code" && href) {
@@ -385,7 +385,7 @@ export function MessageContent({
       </ReactMarkdown>
 
       {!isUser && !hideSourcesFooter && sources && Object.keys(sources).length > 0 && (
-        <SourcesFooter sources={sources} />
+        <SourcesFooter content={content} sources={sources} />
       )}
     </div>
   )

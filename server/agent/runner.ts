@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import { Agent } from "@/server/agent/engine"
 import type { Message as PiMessage } from "@earendil-works/pi-ai"
-import { citationsForPreview, citationsForRetrieval, expandComposerCitations } from "@/lib/composer-citation"
+import { citationsForPreview, expandComposerCitations } from "@/lib/composer-citation"
 import {
   addMessage,
   deleteMessageById,
@@ -109,17 +109,6 @@ const MAX_AGENT_TURNS = 30
 const MAX_CONTINUATION_RETRIES = 3
 const WORKSPACE_EDIT_TOOLS = new Set(["write_file", "edit_file", "run_command"])
 
-async function retrieveChunks(
-  prompt: string,
-  bankIds: string[],
-  files: Array<{ id?: string; name?: string }>,
-): Promise<RetrievedChunk[]> {
-  const fileIds = files.map((f) => f.id).filter((x): x is string => Boolean(x))
-  const filenames = files.map((f) => f.name).filter((x): x is string => Boolean(x))
-  if (!bankIds.length && !fileIds.length && !filenames.length) return []
-  return queryDocuments({ query: citationsForRetrieval(prompt), bankIds, fileIds, filenames, topK: 6 })
-}
-
 export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutionResult> {
   const {
     threadId, runId: precreatedRunId, runOrdinal = 1,
@@ -171,6 +160,18 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       !(clearedOrdinal > 0 && m.runOrdinal !== undefined && m.runOrdinal <= clearedOrdinal)
   )
 
+  const selectedBankIds = selectedDocumentBanks.map(b => b.id)
+  const previous = priorMessages.findLast(m => m.role === "user")?.content
+  const lastAnswer = priorMessages.findLast(m => m.role === "assistant")
+  const priorFileIds = Object.entries(lastAnswer?.sources ?? {}).flatMap(([id, source]) =>
+    source.fileId && (source.selected || lastAnswer?.content.includes(`[${id}]`)) ? [source.fileId] : [])
+  const retrieve = (query: string, extra: { id?: string }[] = [], context = previous) =>
+    queryDocuments({
+      query, previous: context, priorFileIds, bankIds: selectedBankIds,
+      fileIds: [...attachedFiles, ...extra].flatMap(file => file.id ? [file.id] : []),
+      tokenBudget: Math.min(2500, Math.floor((model.contextWindow || 32768) / 5)),
+    })
+
   const assistantMsgId = precreatedAssistantMsgId || uuidv4()
   if (!ephemeral && !precreatedUserMsgId) {
     addMessage(threadId, { role: "user", content: userContent, parts: [{ type: "text", text: userContent }], runId, agentId: BUILTIN_AGENT_ID })
@@ -191,7 +192,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       steer: async (input) => {
         if (!acceptingSteers || runAbort.signal.aborted) throw new Error("Run is no longer accepting steer messages")
         const displayContent = input.content.trim()
-        const chunks = await retrieveChunks(displayContent, [], input.files ?? [])
+        const chunks = await retrieve(displayContent, input.files, userContent)
         const steerId = input.steerId?.trim() || uuidv4()
         const createdAt = new Date().toISOString()
         const piMessage: PiMessage = { role: "user", content: expandComposerCitations(displayContent), timestamp: Date.now() }
@@ -302,8 +303,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
 
     // Pre-retrieval: RAG & optional Chat web search
     let ragContextBlock = pdfSources
-    const selectedBankIds = selectedDocumentBanks.map((b) => b.id)
-    const ragCtx = formatRagContext(await retrieveChunks(userContent, selectedBankIds, attachedFiles), citations)
+    const ragCtx = formatRagContext(await retrieve(userContent), citations)
     if (ragCtx) ragContextBlock += `### Indexed Document Context (RAG)\n${ragCtx}\n`
 
     if (webSearch && space === "chat") {

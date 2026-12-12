@@ -89,7 +89,7 @@ export function initializeDatabase(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_chunks_bank ON document_chunks(bank_id);
     CREATE INDEX IF NOT EXISTS idx_chunks_thread ON document_chunks(thread_id);
-    CREATE INDEX IF NOT EXISTS idx_chunks_file ON document_chunks(file_id);
+    CREATE INDEX IF NOT EXISTS idx_chunks_file_position ON document_chunks(file_id, chunk_index);
     CREATE INDEX IF NOT EXISTS idx_chunks_bank_filename ON document_chunks(bank_id, filename);
 
     CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_fts USING fts5(
@@ -201,7 +201,10 @@ export function initializeDatabase(db: DatabaseSync): void {
     ["agent_id", "TEXT"],
     ["rolled_back", "INTEGER NOT NULL DEFAULT 0"],
   ])
-  ensureColumns(db, "document_files", [["content_hash", "TEXT"], ["original_pdf", "BLOB"]])
+  ensureColumns(db, "document_files", [
+    ["content_hash", "TEXT"], ["original_pdf", "BLOB"], ["source_text", "TEXT"],
+    ["index_version", "INTEGER NOT NULL DEFAULT 0"], ["embedding_model", "TEXT"],
+  ])
 
   try {
     const chunkCount = (stmt(db, "SELECT COUNT(*) AS count FROM document_chunks").get() as { count: number }).count

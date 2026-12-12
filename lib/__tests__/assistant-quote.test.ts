@@ -7,6 +7,7 @@ import {
   findComposerCitations,
   parseCitationHref,
   serializeCitation,
+  threadTitleFromPrompt,
   type AssistantQuote,
   type PdfCitation,
 } from "@/lib/composer-citation"
@@ -22,6 +23,17 @@ const quote: AssistantQuote = {
   prefix: "Before ",
   suffix: " after",
 }
+
+test("thread titles use only the prompt before applying the 50-character limit", () => {
+  const pdf = serializeCitation({ kind: "pdf", documentId: "file", relativePath: "report.pdf", page: 8, text: "Excerpt" })
+  const prompt = "Explain how both approaches differ in practice now"
+  assert.equal(prompt.length, 50)
+  assert.equal(threadTitleFromPrompt("New Chat", pdf + "\n" + prompt), prompt)
+  assert.equal(threadTitleFromPrompt("New Thread", pdf + " " + prompt + " today"), prompt.slice(0, 50) + "...")
+  assert.equal(threadTitleFromPrompt("New Chat", `Compare ${pdf} with ${serializeCitation(quote)} this`), "Compare with this")
+  assert.equal(threadTitleFromPrompt("New Thread", pdf), "New Thread")
+  assert.equal(threadTitleFromPrompt("My title", pdf + " Explain"), "My title")
+})
 
 test("round-trips an inline citation with its exact source", () => {
   const token = serializeCitation(quote)

@@ -11,6 +11,7 @@ export type RightPanelSurface =
       kind: "file"
       relativePath: string
       revealLine?: number | null
+      revealText?: string
       revealPage?: number | null
       revealRequestId?: number
       folderTrail?: string
@@ -27,6 +28,7 @@ export type RightPanelSurface =
 export interface ThreadPanelState { open: boolean; surfaces: RightPanelSurface[]; activeSurfaceId: string | null }
 export interface OpenFileOptions {
   line?: number | null
+  text?: string
   page?: number | null
   source?: "workspace" | "bank" | "indexed"
   bankId?: string
@@ -139,7 +141,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           kind: "file",
           relativePath: normalized,
           revealLine: normalizeRevealLine(options.line),
-          ...(options.page != null ? { revealPage: normalizeRevealLine(options.page) } : {}),
+          ...(options.page != null ? { revealPage: normalizeRevealLine(options.page), revealText: options.text } : {}),
           revealRequestId: ++lastFileRevealRequestId,
           source,
           ...(options.bankId ? { bankId: options.bankId } : {}),

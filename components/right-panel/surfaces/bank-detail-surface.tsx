@@ -325,7 +325,7 @@ export function BankDetailSurface({ bankId, onPreviewFile }: BankDetailSurfacePr
                       {hit.filename} · p.{hit.page}
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary shrink-0">
-                      {(hit.score * 100).toFixed(1)}%
+                      Rank {idx + 1}
                     </span>
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed line-clamp-4">

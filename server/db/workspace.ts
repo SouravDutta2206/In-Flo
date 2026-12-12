@@ -1,5 +1,6 @@
 import path from "node:path"
 import { v4 as uuidv4 } from "uuid"
+import { threadTitleFromPrompt } from "@/lib/composer-citation"
 import type {
   AgentMessage,
   ApprovalPolicy,
@@ -501,10 +502,9 @@ export function addMessage(
     )
 
     const thread = stmt(db, "SELECT title FROM threads WHERE id = ?").get(threadId) as { title: string } | undefined
-    let resolvedTitle = thread?.title || "New Chat"
-    if (thread && (thread.title === "New Chat" || thread.title === "New Thread") && msg.role === "user" && msg.content.trim()) {
-      const trimmed = msg.content.trim()
-      resolvedTitle = trimmed.slice(0, 50) + (trimmed.length > 50 ? "..." : "")
+    const title = thread?.title || "New Chat"
+    const resolvedTitle = msg.role === "user" ? threadTitleFromPrompt(title, msg.content) : title
+    if (resolvedTitle !== title) {
       stmt(db, "UPDATE threads SET title = ?, updated_at = ? WHERE id = ?").run(resolvedTitle, now, threadId)
     } else if (msg.role === "assistant" && (msg.model || msg.provider)) {
       stmt(db, "UPDATE threads SET model = COALESCE(?, model), provider = COALESCE(?, provider), updated_at = ? WHERE id = ?").run(
