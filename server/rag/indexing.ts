@@ -10,7 +10,7 @@ import { invalidateVectorCache } from "./vectors"
 // Bump for changes to extraction or chunk boundaries. Embedding upgrades are independent.
 export const INDEX_VERSION = 1
 
-type IndexScope = { kind: "bank"; bankId: string } | { kind: "attachment"; threadId: string | null }
+type IndexScope = { kind: "bank"; bankId: string } | { kind: "attachment"; threadId: string | null; draftId: string | null }
 type ExistingDocFileRow = { id: string; name: string; tokens: number; chunks: number; uploaded_at: string; index_version: number }
 
 const scopeWhere = (scope: IndexScope): { where: string; params: SqlParam[] } =>
@@ -18,7 +18,7 @@ const scopeWhere = (scope: IndexScope): { where: string; params: SqlParam[] } =>
     ? { where: "bank_id = ?", params: [scope.bankId] }
     : scope.threadId
       ? { where: "bank_id IS NULL AND thread_id = ?", params: [scope.threadId] }
-      : { where: "bank_id IS NULL AND thread_id IS NULL", params: [] }
+      : { where: "bank_id IS NULL AND thread_id IS NULL AND draft_id IS ?", params: [scope.draftId] }
 
 const mapExistingFile = (r: ExistingDocFileRow): DocumentBankFile => ({
   id: r.id, name: r.name, tokens: r.tokens, chunks: r.chunks, uploadedAt: r.uploaded_at,
@@ -76,8 +76,9 @@ async function indexDocumentCore(scope: IndexScope, filename: string, buffer: Bu
     if (!concurrent) {
       const { where, params } = scopeWhere(scope)
       stmt(db, `DELETE FROM document_files WHERE ${where} AND name=?`).run(...params, filename)
-      stmt(db, "INSERT INTO document_files (id,bank_id,thread_id,name,content_hash,uploaded_at) VALUES (?,?,?,?,?,?)")
-        .run(id, scope.kind === "bank" ? scope.bankId : null, scope.kind === "attachment" ? scope.threadId : null, filename, hash, now)
+      stmt(db, "INSERT INTO document_files (id,bank_id,thread_id,draft_id,name,content_hash,uploaded_at) VALUES (?,?,?,?,?,?,?)")
+        .run(id, scope.kind === "bank" ? scope.bankId : null, scope.kind === "attachment" ? scope.threadId : null,
+          scope.kind === "attachment" ? scope.draftId : null, filename, hash, now)
     }
     writeIndex(id, filename, buffer, index)
     if (scope.kind === "bank") stmt(db, "UPDATE document_banks SET updated_at=? WHERE id=?").run(now, scope.bankId)
@@ -147,24 +148,25 @@ export function deleteFileFromBank(bankId: string, filename: string): DocumentBa
   return getDocumentBank(bankId)
 }
 
-export async function indexChatAttachment(filename: string, buffer: Buffer, threadId?: string | null): Promise<UploadedFileContext> {
-  const file = await indexDocumentCore({ kind: "attachment", threadId: threadId ?? null }, filename, buffer)
+export async function indexChatAttachment(filename: string, buffer: Buffer, threadId?: string | null, draftId?: string | null): Promise<UploadedFileContext> {
+  const file = await indexDocumentCore({ kind: "attachment", threadId: threadId ?? null, draftId: threadId ? null : draftId ?? null }, filename, buffer)
   return { id: file.id, name: file.name, tokens: file.tokens, chunks: file.chunks, status: "uploaded" }
 }
 
-export function clearChatAttachments(threadId?: string | null): void {
+export function clearChatAttachments(threadId?: string | null, fileIds?: string[]): void {
+  if (!threadId && !fileIds?.length) return
+  // Draft uploads have no thread ID. Only remove those explicitly shown in this composer.
   const db = getDb()
-  if (threadId) {
-    const deleted = stmt(db, "DELETE FROM document_files WHERE bank_id IS NULL AND thread_id = ? RETURNING id").all(threadId) as Array<{ id: string }>
-    for (const row of deleted) invalidateVectorCache({ fileId: row.id })
-  } else {
-    stmt(db, "DELETE FROM document_files WHERE bank_id IS NULL").run()
-    invalidateVectorCache({ allAttachments: true })
-  }
+  const deleted = (fileIds
+    ? stmt(db, `DELETE FROM document_files WHERE bank_id IS NULL
+        AND (thread_id IS NULL OR thread_id = ?)
+        AND id IN (SELECT value FROM json_each(?)) RETURNING id`).all(threadId ?? null, JSON.stringify(fileIds))
+    : stmt(db, "DELETE FROM document_files WHERE bank_id IS NULL AND thread_id = ? RETURNING id").all(threadId!)
+  ) as Array<{ id: string }>
+  for (const row of deleted) invalidateVectorCache({ fileId: row.id })
 }
 
-export function deleteChatAttachment(fileIdOrName: string): void {
-  const deleted = stmt(getDb(), "DELETE FROM document_files WHERE bank_id IS NULL AND (id = ? OR name = ?) RETURNING id")
-    .all(fileIdOrName, fileIdOrName) as Array<{ id: string }>
-  for (const row of deleted) invalidateVectorCache({ fileId: row.id })
+export function deleteChatAttachment(fileId: string): void {
+  stmt(getDb(), "DELETE FROM document_files WHERE bank_id IS NULL AND id = ?").run(fileId)
+  invalidateVectorCache({ fileId })
 }

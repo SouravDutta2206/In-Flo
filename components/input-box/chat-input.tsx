@@ -76,6 +76,13 @@ interface WorkspaceTreeEntry {
   type: "dir" | "file"
 }
 
+interface ComposerFiles {
+  files: UploadedFileContext[]
+  uploadingNames: string[]
+}
+
+const EMPTY_FILES: ComposerFiles = { files: [], uploadingNames: [] }
+
 function splitParentPath(relativePath: string): { basename: string; dir: string } {
   const normalized = relativePath.replace(/\\/g, "/")
   const idx = normalized.lastIndexOf("/")
@@ -143,8 +150,13 @@ export function ChatInput({
   const [originalInput, setOriginalInput] = useState<string | null>(null)
 
   // File attachment state
-  const [files, setFiles] = useState<UploadedFileContext[]>([])
-  const [uploadingNames, setUploadingNames] = useState<string[]>([])
+  const [filesByDraft, setFilesByDraft] = useState<Record<string, ComposerFiles>>({})
+  const { files, uploadingNames } = filesByDraft[activeDraftKey] ?? EMPTY_FILES
+  const draftIds = useRef(new Map<string, string>())
+  // Async upload and removal callbacks always update the originating composer.
+  const updateFiles = useCallback((update: (prev: ComposerFiles) => ComposerFiles) => {
+    setFilesByDraft(prev => ({ ...prev, [activeDraftKey]: update(prev[activeDraftKey] ?? EMPTY_FILES) }))
+  }, [activeDraftKey])
   const [isDragOver, setIsDragOver] = useState(false)
   const dragDepthRef = useRef(0)
 
@@ -338,7 +350,7 @@ export function ChatInput({
       }
 
       if (supported.length === 0) return
-      setUploadingNames((prev) => [...prev, ...supported.map((f) => f.name)])
+      updateFiles(prev => ({ ...prev, uploadingNames: [...prev.uploadingNames, ...supported.map(f => f.name)] }))
 
       const added: UploadedFileContext[] = []
       try {
@@ -347,6 +359,10 @@ export function ChatInput({
           formData.append("file", file)
           if (currentThread?.id && !currentThread.ephemeral) {
             formData.append("threadId", currentThread.id)
+          } else {
+            const draftId = draftIds.current.get(activeDraftKey) ?? uuidv4()
+            draftIds.current.set(activeDraftKey, draftId)
+            formData.append("draftId", draftId)
           }
 
           const response = await fetch("/api/files/process", {
@@ -365,7 +381,7 @@ export function ChatInput({
         }
 
         if (added.length > 0) {
-          setFiles((prev) => [...prev, ...added])
+          updateFiles(prev => ({ ...prev, files: [...prev.files, ...added] }))
           toast.success(`Indexed ${added.length} document${added.length > 1 ? "s" : ""}`)
         }
       } catch (err) {
@@ -373,10 +389,10 @@ export function ChatInput({
         toast.error("Failed to upload file")
       } finally {
         const doneNames = new Set(supported.map((f) => f.name))
-        setUploadingNames((prev) => prev.filter((name) => !doneNames.has(name)))
+        updateFiles(prev => ({ ...prev, uploadingNames: prev.uploadingNames.filter(name => !doneNames.has(name)) }))
       }
     },
-    [currentThread?.ephemeral, currentThread?.id, files]
+    [activeDraftKey, currentThread?.ephemeral, currentThread?.id, files, updateFiles]
   )
 
   const handleRemoveFile = useCallback(async (file: UploadedFileContext) => {
@@ -387,8 +403,8 @@ export function ChatInput({
     } catch {
       // ignore
     }
-    setFiles((prev) => prev.filter((f) => f.id !== file.id))
-  }, [])
+    updateFiles(prev => ({ ...prev, files: prev.files.filter(f => f.id !== file.id) }))
+  }, [updateFiles])
 
   const handleClearAllFiles = useCallback(async () => {
     try {
@@ -396,12 +412,17 @@ export function ChatInput({
         currentThread?.id && !currentThread.ephemeral
           ? `?threadId=${encodeURIComponent(currentThread.id)}`
           : ""
-      await fetch(`/api/files/clear${qs}`, { method: "DELETE" })
+      const res = await fetch(`/api/files/clear${qs}`, {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileIds: files.map(f => f.id) }),
+      })
+      if (!res.ok) throw new Error("Unable to clear attachments")
+      const removed = new Set(files.map(f => f.id))
+      updateFiles(prev => ({ ...prev, files: prev.files.filter(f => !removed.has(f.id)) }))
     } catch {
-      // ignore
+      toast.error("Unable to clear attachments")
     }
-    setFiles([])
-  }, [currentThread?.ephemeral, currentThread?.id])
+  }, [currentThread?.ephemeral, currentThread?.id, files, updateFiles])
 
   // Prompt Stash actions
   const stashCurrentPrompt = useCallback(() => {
@@ -550,7 +571,7 @@ export function ChatInput({
       e.stopPropagation()
     }
     const trimmed = input.trim()
-    if (!trimmed || hasPendingQuestions) return
+    if (!trimmed || hasPendingQuestions || uploadingNames.length) return
 
     if (canSteer || willQueue) {
       if (isSteering) return
@@ -590,7 +611,17 @@ export function ChatInput({
     setStashMenuOpen(false)
 
     try {
-      await sendMessage(trimmed, files)
+      await sendMessage(trimmed, files, {
+        onThreadCreated(threadId) {
+          draftIds.current.delete(activeDraftKey)
+          setFilesByDraft(prev => {
+            if (!prev[activeDraftKey]) return prev
+            const next = { ...prev, [threadId]: prev[activeDraftKey] }
+            delete next[activeDraftKey]
+            return next
+          })
+        },
+      })
     } catch (error) {
       console.error("Error sending message:", error)
     } finally {

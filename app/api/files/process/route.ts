@@ -10,10 +10,12 @@ export async function POST(req: NextRequest) {
     if (!upload.ok) return upload.response
 
     const threadId = upload.formData.get("threadId")
+    const draftId = upload.formData.get("draftId")
     const indexed = await indexChatAttachment(
       upload.filename,
       upload.buffer,
-      typeof threadId === "string" && threadId ? threadId : null
+      typeof threadId === "string" && threadId ? threadId : null,
+      typeof draftId === "string" && draftId ? draftId : null
     )
     return NextResponse.json(indexed)
   } catch (err) {

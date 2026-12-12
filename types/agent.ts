@@ -275,6 +275,8 @@ export interface QueuedTurn {
   targetAgentId?: string | null
   targetProvider?: string | null
   targetModel?: string | null
+  deepResearch?: boolean
+  webSearch?: boolean
   configOverrides?: Record<string, string>
   position: number
   createdAt: string
@@ -478,6 +480,7 @@ export type RunEvent =
       type: "tool_update"
       callId: string
       output: string
+      append?: boolean
     }
   | {
       type: "tool_end"

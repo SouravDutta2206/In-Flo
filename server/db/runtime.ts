@@ -218,10 +218,12 @@ export function updateAgentSession(
 }
 
 export function resetAgentSessionsForThread(threadId: string): void {
+  const db = getDb()
+  stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
   stmt(
-    getDb(),
+    db,
     `UPDATE agent_sessions SET native_session_id = NULL, status = 'idle', last_synced_message_id = NULL,
-       last_synced_run_ordinal = 0, builtin_transcript_json = NULL, builtin_system_date = NULL, updated_at = ?
+       last_synced_run_ordinal = 0, builtin_transcript_json = NULL, builtin_system_date = NULL, context_usage_json = NULL, updated_at = ?
      WHERE thread_id = ?`
   ).run(nowIso(), threadId)
 }
@@ -442,6 +444,7 @@ export function supersedePendingHandoffs(threadId: string, agentSessionId?: stri
 // ── Follow-up Queue ──────────────────────────────────────────────────────────
 
 type QueuedRow = {
+  deep_research: number; web_search: number
   id: string; thread_id: string; content: string; files_json: string; target_agent_id: string | null
   target_provider: string | null; target_model: string | null; config_overrides_json?: string | null
   position: number; status: string; created_at: string
@@ -452,6 +455,7 @@ const mapQueued = (r: QueuedRow): QueuedTurn => ({
   files: safeJsonParse<UploadedFileContext[]>(r.files_json, []),
   targetAgentId: r.target_agent_id ?? null, targetProvider: r.target_provider ?? null,
   targetModel: r.target_model ?? null,
+  deepResearch: Boolean(r.deep_research), webSearch: Boolean(r.web_search),
   configOverrides: r.config_overrides_json ? safeJsonParse<Record<string, string> | undefined>(r.config_overrides_json, undefined) : undefined,
   position: Number(r.position), createdAt: r.created_at,
 })
@@ -461,6 +465,7 @@ export function listQueuedMessages(threadId: string): QueuedTurn[] {
 }
 
 export function enqueueMessage(opts: {
+  deepResearch?: boolean; webSearch?: boolean
   threadId: string; content: string; files?: UploadedFileContext[]; targetAgentId?: string | null
   targetProvider?: string | null; targetModel?: string | null; configOverrides?: Record<string, string>
 }): QueuedTurn {
@@ -474,13 +479,16 @@ export function enqueueMessage(opts: {
     stmt(
       db,
       `INSERT INTO queued_messages (
-        id, thread_id, content, files_json, target_agent_id, target_provider, target_model, config_overrides_json, position, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
-    ).run(id, opts.threadId, opts.content, JSON.stringify(opts.files || []), opts.targetAgentId ?? null, opts.targetProvider ?? null, opts.targetModel ?? null, overridesJson, nextPos, now)
+        id, thread_id, content, files_json, target_agent_id, target_provider, target_model, config_overrides_json,
+        deep_research, web_search, position, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
+    ).run(id, opts.threadId, opts.content, JSON.stringify(opts.files || []), opts.targetAgentId ?? null,
+      opts.targetProvider ?? null, opts.targetModel ?? null, overridesJson, toInt(opts.deepResearch), toInt(opts.webSearch), nextPos, now)
     return nextPos
   })
   return {
     id, threadId: opts.threadId, content: opts.content, files: opts.files || [],
+    deepResearch: Boolean(opts.deepResearch), webSearch: Boolean(opts.webSearch),
     targetAgentId: opts.targetAgentId ?? null, targetProvider: opts.targetProvider ?? null,
     targetModel: opts.targetModel ?? null, configOverrides: opts.configOverrides, position, createdAt: now,
   }

@@ -54,7 +54,9 @@ function encryptPayload(plaintext: string): Buffer {
   if (!key) return raw
   const iv = crypto.randomBytes(IV_BYTES)
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv)
-  return Buffer.concat([ENVELOPE_PREFIX, iv, cipher.getAuthTag(), cipher.update(raw), cipher.final()])
+  const encrypted = cipher.update(raw)
+  const final = cipher.final()
+  return Buffer.concat([ENVELOPE_PREFIX, iv, cipher.getAuthTag(), encrypted, final])
 }
 
 function decryptPayload(buf: Buffer): string | null {
@@ -82,12 +84,9 @@ export function getSecretSync(name: string): string | null {
 export function setSecretSync(name: string, value: string): void {
   const filePath = secretFilePath(name)
   const tmpPath = `${filePath}.${crypto.randomUUID()}.tmp`
-  const fd = fs.openSync(tmpPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600)
+  const payload = encryptPayload(value)
   try {
-    fs.writeSync(fd, encryptPayload(value))
-    fs.fsyncSync(fd)
-  } finally { fs.closeSync(fd) }
-  try {
+    fs.writeFileSync(tmpPath, payload, { flag: "wx", mode: 0o600, flush: true })
     fs.renameSync(tmpPath, filePath)
   } catch (err) {
     try { fs.unlinkSync(tmpPath) } catch { /* ignore */ }

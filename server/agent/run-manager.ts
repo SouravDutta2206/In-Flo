@@ -2,6 +2,7 @@ import fs from "node:fs"
 import { v4 as uuidv4 } from "uuid"
 import {
   addMessage,
+  attachDraftFiles,
   countQueuedMessages,
   createRun,
   deleteMessageById,
@@ -9,6 +10,7 @@ import {
   getAgentSession,
   getClientSettings,
   getCurrentActiveMaxOrdinal,
+  getDb,
   getDocumentBank,
   getExternalAgent,
   getNextRunOrdinal,
@@ -20,6 +22,7 @@ import {
   popNextQueuedMessage,
   requeueDispatchingMessage,
   resetAgentSessionsForThread,
+  runInTransaction,
   setThreadQueueHeld,
   supersedePendingHandoffs,
   updateAgentSession,
@@ -75,7 +78,6 @@ export interface DispatchTurnParams {
   attachedFiles: UploadedFileContext[]
   configOverrides?: Record<string, string>
   forceQueue?: boolean
-  fromQueue?: boolean
   sentByPerson?: boolean
 }
 
@@ -182,6 +184,7 @@ class RunManager {
       threadId: params.threadId,
       content: trimmedContent,
       files: params.attachedFiles,
+      deepResearch: params.deepResearch, webSearch: params.webSearch,
       targetAgentId,
       targetProvider: params.provider,
       targetModel: params.modelId,
@@ -197,107 +200,112 @@ class RunManager {
     const targetAgentId = params.space === "code" ? params.agentId?.trim() || BUILTIN_AGENT_ID : BUILTIN_AGENT_ID
 
     // Human-only /logout interception
-    if (!ephemeral && !params.fromQueue && params.sentByPerson !== false && targetAgentId !== BUILTIN_AGENT_ID && this.authHooks) {
+    if (!ephemeral && params.sentByPerson !== false && targetAgentId !== BUILTIN_AGENT_ID && this.authHooks) {
       const logoutRes = await this.authHooks.tryHandleLogoutCommand(targetAgentId, trimmedContent, params.attachedFiles.length > 0, true)
       if (logoutRes.handled) return { status: "command_handled", command: "/logout", message: logoutRes.message || "Signed out." }
     }
 
+    return this.withThreadLock(threadId, () => this.dispatchLocked(params, targetAgentId, trimmedContent))
+  }
+
+  private async dispatchLocked(
+    params: DispatchTurnParams, targetAgentId: string, trimmedContent: string, queuedId?: string
+  ): Promise<DispatchTurnResult> {
+    const { threadId, ephemeral = false } = params
     const slashMatch = trimmedContent.match(SLASH_COMMAND_RE)
     const slashName = slashMatch?.[1]?.toLowerCase()
     const isSingleWordSlash = Boolean(slashMatch && trimmedContent.split(/\s+/).length === 1)
 
     if (!ephemeral && slashName === "clear" && isSingleWordSlash) {
-      return this.withThreadLock(threadId, async () => {
-        if (this.getActiveRunForThread(threadId)) return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
-        await this.handleClearCommand(threadId)
-        return { status: "command_handled" as const, command: "/clear", message: "Conversation context cleared. Future turns start fresh." }
-      })
+      if (this.getActiveRunForThread(threadId)) return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
+      await this.handleClearCommand(threadId, queuedId)
+      return { status: "command_handled", command: "/clear", message: "Conversation context cleared. Future turns start fresh." }
     }
 
-    return this.withThreadLock(threadId, async () => {
-      const existingActive = !ephemeral ? this.getActiveRunForThread(threadId) : null
-      if (existingActive) {
-        const activeCaps = await existingActive.backend.getCapabilities()
-        const shouldSteer = !params.forceQueue && targetAgentId === existingActive.agentId && !slashMatch && activeCaps.supportsMidTurnSteer
-        if (shouldSteer) {
-          try {
-            const steerRes = await steerRun(existingActive.runId, { content: trimmedContent, files: params.attachedFiles })
-            if (steerRes.status === "queued") {
-              return { status: "steered" as const, runId: existingActive.runId, steerId: steerRes.steerId, createdAt: steerRes.createdAt }
-            }
-          } catch { /* fall through */ }
-          if (this.hasActiveRun(threadId)) return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
-        } else {
-          return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
-        }
+    const existingActive = !ephemeral ? this.getActiveRunForThread(threadId) : null
+    if (existingActive) {
+      const activeCaps = await existingActive.backend.getCapabilities()
+      const shouldSteer = !params.forceQueue && !params.deepResearch && targetAgentId === existingActive.agentId && !slashMatch && activeCaps.supportsMidTurnSteer
+      if (shouldSteer) {
+        try {
+          const steerRes = await steerRun(existingActive.runId, { content: trimmedContent, files: params.attachedFiles })
+          if (steerRes.status === "queued") {
+            return { status: "steered" as const, runId: existingActive.runId, steerId: steerRes.steerId, createdAt: steerRes.createdAt }
+          }
+        } catch { /* fall through */ }
       }
+      if (this.hasActiveRun(threadId)) return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
+    }
 
-      if (!ephemeral && !params.fromQueue) setThreadQueueHeld(threadId, false)
-
-      if (targetAgentId !== BUILTIN_AGENT_ID) {
-        if (this.authHooks?.isAgentChangingCredentials(targetAgentId)) {
-          throw new Error("This agent is currently updating its sign-in credentials. Please wait a moment and try again.")
-        }
-        if (params.space === "code" && (!params.workspacePath || !fs.existsSync(params.workspacePath))) {
-          throw new Error(`Workspace folder does not exist: ${params.workspacePath || "(none)"}. Please select a valid project folder.`)
-        }
+    if (targetAgentId !== BUILTIN_AGENT_ID) {
+      if (this.authHooks?.isAgentChangingCredentials(targetAgentId)) {
+        throw new Error("This agent is currently updating its sign-in credentials. Please wait a moment and try again.")
       }
-
-      const extAgent = targetAgentId !== BUILTIN_AGENT_ID ? getExternalAgent(targetAgentId) : null
-      if (targetAgentId !== BUILTIN_AGENT_ID && (!extAgent || !extAgent.enabled)) {
-        throw new Error(`${extAgent?.name || targetAgentId} is disabled. Enable it in Settings → Providers or select another model.`)
+      if (params.space === "code" && (!params.workspacePath || !fs.existsSync(params.workspacePath))) {
+        throw new Error(`Workspace folder does not exist: ${params.workspacePath || "(none)"}. Please select a valid project folder.`)
       }
+    }
 
-      const backend = resolveBackendForAgent(targetAgentId)
-      if (!backend) throw new Error(`Agent backend "${targetAgentId}" is not available.`)
-      const resolvedProvider = targetAgentId === BUILTIN_AGENT_ID ? params.provider || "" : extAgent?.kind || "acp"
-      const resolvedModel = targetAgentId === BUILTIN_AGENT_ID ? params.modelId || "" : params.modelId || extAgent?.defaultModel || ""
+    const extAgent = targetAgentId !== BUILTIN_AGENT_ID ? getExternalAgent(targetAgentId) : null
+    if (targetAgentId !== BUILTIN_AGENT_ID && (!extAgent || !extAgent.enabled)) {
+      throw new Error(`${extAgent?.name || targetAgentId} is disabled. Enable it in Settings → Providers or select another model.`)
+    }
 
-      const runId = uuidv4()
-      const runOrdinal = ephemeral ? 1 : getNextRunOrdinal(threadId)
-      const userMessageId = uuidv4()
-      const assistantMessageId = uuidv4()
+    const backend = resolveBackendForAgent(targetAgentId)
+    if (!backend) throw new Error(`Agent backend "${targetAgentId}" is not available.`)
+    const resolvedProvider = targetAgentId === BUILTIN_AGENT_ID ? params.provider || "" : extAgent?.kind || "acp"
+    const resolvedModel = targetAgentId === BUILTIN_AGENT_ID ? params.modelId || "" : params.modelId || extAgent?.defaultModel || ""
 
-      if (!ephemeral) {
-        const session = getOrCreateAgentSession({ threadId, agentId: targetAgentId, driverKind: backend.kind, workspacePath: params.workspacePath })
-        createRun({ id: runId, threadId, ordinal: runOrdinal, agentId: targetAgentId, provider: resolvedProvider, model: resolvedModel, status: "starting", userMessageId, assistantMessageId, agentSessionId: session.id })
-        addMessage(threadId, { id: userMessageId, role: "user", content: trimmedContent, parts: [{ type: "text", text: trimmedContent }], runId, agentId: targetAgentId })
-        addMessage(threadId, { id: assistantMessageId, role: "assistant", content: "", parts: [], model: resolvedModel || undefined, provider: resolvedProvider || undefined, runId, agentId: targetAgentId })
-        updateThread(threadId, { activeAgentId: targetAgentId })
-      }
+    const runId = uuidv4()
+    const runOrdinal = ephemeral ? 1 : getNextRunOrdinal(threadId)
+    const userMessageId = uuidv4()
+    const assistantMessageId = uuidv4()
 
-      let resolveDone!: () => void
-      const liveRun: LiveRun = {
-        runId, threadId, agentId: targetAgentId, status: "starting",
-        abortController: new AbortController(), backend, waitingForUser: false,
-        startupPhase: null, startupAgentName: null, events: [], nextSeq: 1,
-        settled: false, subscribers: new Set(),
-        done: new Promise<void>((r) => { resolveDone = r }),
-      }
-      this.eventBus.registerRun(liveRun)
-
-      void this.executeLiveRun({
-        liveRun,
-        params: { ...params, userContent: trimmedContent, agentId: targetAgentId, provider: resolvedProvider, modelId: resolvedModel },
-        runOrdinal, userMessageId, assistantMessageId,
-        forceCompact: targetAgentId === BUILTIN_AGENT_ID && slashName === "compact" && isSingleWordSlash,
-        resolveDone,
-      })
-
-      return { status: "started" as const, runId, liveRun }
+    if (!ephemeral) runInTransaction(getDb(), () => {
+      attachDraftFiles(threadId, params.attachedFiles.map(f => f.id))
+      const session = getOrCreateAgentSession({ threadId, agentId: targetAgentId, driverKind: backend.kind, workspacePath: params.workspacePath })
+      createRun({ id: runId, threadId, ordinal: runOrdinal, agentId: targetAgentId, provider: resolvedProvider, model: resolvedModel, status: "starting", userMessageId, assistantMessageId, agentSessionId: session.id })
+      addMessage(threadId, { id: userMessageId, role: "user", content: trimmedContent, parts: [{ type: "text", text: trimmedContent }], runId, agentId: targetAgentId })
+      addMessage(threadId, { id: assistantMessageId, role: "assistant", content: "", parts: [], model: resolvedModel || undefined, provider: resolvedProvider || undefined, runId, agentId: targetAgentId })
+      updateThread(threadId, { activeAgentId: targetAgentId })
+      if (queuedId) markQueuedMessageDispatched(queuedId)
+      else setThreadQueueHeld(threadId, false)
     })
+
+    let resolveDone!: () => void
+    const liveRun: LiveRun = {
+      runId, threadId, agentId: targetAgentId, status: "starting",
+      abortController: new AbortController(), backend, waitingForUser: false,
+      startupPhase: null, startupAgentName: null, events: [], nextSeq: 1,
+      settled: false, subscribers: new Set(),
+      done: new Promise<void>((r) => { resolveDone = r }),
+    }
+    this.eventBus.registerRun(liveRun)
+
+    void this.executeLiveRun({
+      liveRun,
+      params: { ...params, userContent: trimmedContent, agentId: targetAgentId, provider: resolvedProvider, modelId: resolvedModel },
+      runOrdinal, userMessageId, assistantMessageId,
+      forceCompact: targetAgentId === BUILTIN_AGENT_ID && slashName === "compact" && isSingleWordSlash,
+      resolveDone,
+    })
+
+    return { status: "started" as const, runId, liveRun }
   }
 
-  private async handleClearCommand(threadId: string): Promise<void> {
+  private async handleClearCommand(threadId: string, queuedId?: string): Promise<void> {
     const maxOrd = getCurrentActiveMaxOrdinal(threadId)
     for (const s of listAgentSessionsForThread(threadId)) {
       if (s.agentId !== BUILTIN_AGENT_ID) {
         await resolveBackendForAgent(s.agentId)?.closeSession?.(threadId).catch(() => {})
       }
     }
-    resetAgentSessionsForThread(threadId)
-    supersedePendingHandoffs(threadId)
-    updateThread(threadId, { contextClearedAfterOrdinal: maxOrd })
+    runInTransaction(getDb(), () => {
+      resetAgentSessionsForThread(threadId)
+      supersedePendingHandoffs(threadId)
+      updateThread(threadId, { contextClearedAfterOrdinal: maxOrd })
+      if (queuedId) markQueuedMessageDispatched(queuedId)
+    })
   }
 
   private async executeLiveRun(opts: {
@@ -376,6 +384,7 @@ class RunManager {
         : await executeTurn()
 
       if (beforeCheckpoint === null) beforeCheckpoint = await checkpointPromise
+      if (liveRun.abortController.signal.aborted && result.status === "completed") result = { ...result, status: "cancelled" }
 
       if (this.handoffHooks) {
         for (const hId of [preparedHandoff?.handoffId, result.fallbackHandoffId].filter((id): id is string => Boolean(id))) {
@@ -409,6 +418,7 @@ class RunManager {
             contextUsage: result.contextUsage ?? session.contextUsage,
           })
         }
+        if (finalStatus !== "completed") setThreadQueueHeld(threadId, true)
         if (finalStatus === "cancelled" && result.refusedBeforePrompt && !result.assistantMessage) {
           deleteMessageById(assistantMessageId)
         }
@@ -457,39 +467,47 @@ class RunManager {
   }
 
   async drainNextQueued(threadId: string): Promise<boolean> {
-    if (this.hasActiveRun(threadId) || isThreadQueueHeld(threadId)) return false
-    const next = popNextQueuedMessage(threadId)
-    if (!next) return false
-    try {
-      const thread = getThreadWithMessages(threadId)
-      if (!thread) { markQueuedMessageDispatched(next.id); return false }
-      const settings = getClientSettings()
-      const selectedDocumentBanks = thread.space === "chat"
-        ? thread.selectedBankIds.flatMap((id) => {
-            const bank = getDocumentBank(id)
-            return bank ? [{ id: bank.id, name: bank.name }] : []
-          })
-        : []
-      markQueuedMessageDispatched(next.id)
-      this.notifyQueueChanged(threadId)
-      await this.dispatchTurn({
-        threadId, userContent: next.content,
-        agentId: next.targetAgentId || thread.activeAgentId || BUILTIN_AGENT_ID,
-        provider: next.targetProvider || thread.provider || settings.activeProvider || "",
-        modelId: next.targetModel || thread.model || settings.activeModel || "",
-        space: thread.space, thinkingLevel: settings.thinkingLevel, cacheRetention: settings.cacheRetention,
-        enabledToolGroups: settings.enabledToolGroups, approvalPolicy: settings.approvalPolicy,
-        workspacePath: thread.workspacePath, selectedDocumentBanks, attachedFiles: next.files,
-        configOverrides: next.configOverrides, fromQueue: true, sentByPerson: false,
-      })
-      return true
-    } catch (err) {
-      console.error("[In-Flo RunManager] Failed draining queued message:", err)
-      requeueDispatchingMessage(next.id)
-      setThreadQueueHeld(threadId, true)
-      this.notifyQueueChanged(threadId)
-      return false
-    }
+    return this.withThreadLock(threadId, async () => {
+      let dispatched = false
+      while (!this.hasActiveRun(threadId) && !isThreadQueueHeld(threadId)) {
+        const next = popNextQueuedMessage(threadId)
+        if (!next) break
+        try {
+          const thread = getThreadWithMessages(threadId)
+          if (!thread) return dispatched
+          const settings = getClientSettings()
+          const selectedDocumentBanks = thread.space === "chat"
+            ? thread.selectedBankIds.flatMap((id) => {
+                const bank = getDocumentBank(id)
+                return bank ? [{ id: bank.id, name: bank.name }] : []
+              })
+            : []
+          const agentId = thread.space === "code" ? next.targetAgentId || thread.activeAgentId || BUILTIN_AGENT_ID : BUILTIN_AGENT_ID
+          // Consume the queue row in the same transaction as the new run or /clear.
+          const result = await this.dispatchLocked({
+            threadId, userContent: next.content, agentId,
+            provider: next.targetProvider || thread.provider || settings.activeProvider || "",
+            modelId: next.targetModel || thread.model || settings.activeModel || "",
+            space: thread.space, thinkingLevel: settings.thinkingLevel, cacheRetention: settings.cacheRetention,
+            enabledToolGroups: settings.enabledToolGroups, approvalPolicy: settings.approvalPolicy,
+            workspacePath: thread.workspacePath, selectedDocumentBanks, attachedFiles: next.files,
+            deepResearch: next.deepResearch, webSearch: next.webSearch,
+            configOverrides: next.configOverrides, sentByPerson: false,
+          }, agentId, next.content.trim(), next.id)
+          dispatched = true
+          this.notifyQueueChanged(threadId)
+          // Commands have no live run to trigger the next drain.
+          if (result.status !== "command_handled") break
+        } catch (err) {
+          console.error("[In-Flo RunManager] Failed draining queued message:", err)
+          requeueDispatchingMessage(next.id)
+          setThreadQueueHeld(threadId, true)
+          this.notifyQueueChanged(threadId)
+          return false
+        }
+      }
+      return dispatched
+    })
   }
 
   async resumeQueue(threadId: string): Promise<boolean> {
@@ -501,6 +519,7 @@ class RunManager {
   async cancelRun(runId: string): Promise<boolean> {
     const liveRun = this.eventBus.getLiveRunById(runId)
     if (!liveRun) return cancelRuntimeRun(runId)
+    if (liveRun.settled || liveRun.status === "completed" || liveRun.status === "failed" || liveRun.status === "interrupted") return false
     if (liveRun.threadId !== "ephemeral") setThreadQueueHeld(liveRun.threadId, true)
     liveRun.status = "cancelled"
     liveRun.abortController.abort()

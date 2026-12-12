@@ -13,6 +13,7 @@ const testFiles = process.argv.includes("--rag-benchmark") ? ["server/rag/__test
   "server/agent/__tests__/env-hygiene.test.ts",
   "server/agent/__tests__/handoff.test.ts",
   "server/agent/__tests__/instructions.test.ts",
+  "server/agent/__tests__/runtime-regressions.test.ts",
   "server/agent/acp/__tests__/inflo-mcp-bridge.test.ts",
   "server/agent/acp/__tests__/update-mapper.test.ts",
   "server/agent/engine/__tests__/agent-engine.test.ts",

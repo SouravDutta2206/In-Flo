@@ -96,6 +96,52 @@ test("concurrent uploads reuse persisted fileId and unscoped uploads do not wipe
   deleteThread(thread.id)
 })
 
+test("clear all only deletes the composer's attachments, even before a thread exists", async t => {
+  const { createThread, deleteThread, getDb, createDocumentBank, deleteDocumentBank } = await import("@/server/db")
+  const { indexChatAttachment, clearChatAttachments, deleteChatAttachment, indexFileIntoBank } = await import("@/server/rag/documents")
+  const saved = createThread()
+  const other = createThread()
+  const bank = createDocumentBank("Keep")
+  const pdf = createTestPdf("\n")
+  const retained = await indexChatAttachment("saved.pdf", pdf, saved.id)
+  const current = await indexChatAttachment("saved.pdf", pdf, other.id)
+  const draft = await indexChatAttachment("draft.pdf", pdf)
+  const unrelated = await indexChatAttachment("other.pdf", pdf)
+  const bankFile = (await indexFileIntoBank(bank.id, "bank.pdf", pdf)).file
+  t.after(() => {
+    deleteThread(saved.id)
+    deleteThread(other.id)
+    deleteDocumentBank(bank.id)
+    deleteChatAttachment(draft.id)
+    deleteChatAttachment(unrelated.id)
+  })
+  const exists = (file: { id: string }) => Boolean(getDb().prepare("SELECT original_pdf FROM document_files WHERE id=?").get(file.id))
+  clearChatAttachments(null)
+  assert.ok([retained, current, draft, unrelated, bankFile].every(exists))
+  clearChatAttachments(null, [draft.id, retained.id, bankFile.id])
+  assert.equal(exists(draft), false)
+  clearChatAttachments(other.id, [current.id, retained.id])
+  assert.equal(exists(current), false)
+  assert.ok([retained, unrelated, bankFile].every(exists))
+  clearChatAttachments(saved.id)
+  assert.equal(exists(retained), false)
+  assert.ok([unrelated, bankFile].every(exists))
+})
+
+test("explicit pages match whole filenames and preserve separately named overlapping files", async t => {
+  const { createThread, deleteThread } = await import("@/server/db")
+  const { indexChatAttachment, queryDocuments } = await import("@/server/rag/documents")
+  const thread = createThread()
+  t.after(() => deleteThread(thread.id))
+  const names = ["report.txt", "annual-report.txt", "Q1 report.txt", "report (2).txt"]
+  const files = await Promise.all(names.map(name => indexChatAttachment(name, Buffer.from(name), thread.id)))
+  const read = async (query: string) => (await queryDocuments({ query, fileIds: files.map(f => f.id) })).map(hit => hit.filename)
+  assert.deepEqual(await read("Show page 1 of ANNUAL-report.txt."), ["annual-report.txt"])
+  assert.deepEqual(await read("Show page 1 of Q1 report.txt"), ["Q1 report.txt"])
+  assert.deepEqual(await read("Show page 1 of report (2).txt"), ["report (2).txt"])
+  assert.deepEqual((await read("Compare page 1 of annual-report.txt and report.txt")).sort(), ["annual-report.txt", "report.txt"])
+})
+
 test("document tools search attachments and enabled banks even when an inactive bank ID is supplied", async () => {
   const { createDocumentBank, deleteDocumentBank } = await import("@/server/db")
   const { indexChatAttachment, indexFileIntoBank, deleteChatAttachment } = await import("@/server/rag/documents")

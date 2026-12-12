@@ -133,13 +133,27 @@ export class RunEventBus {
   pushEvent(liveRun: LiveRun, event: RunEvent): void {
     const seq = liveRun.nextSeq++
     const liveEntry: BufferedRunEvent = { seq, event }
+    let replayEntry = liveEntry
+    // Live clients receive only the new bytes. Replay keeps one replacement
+    // per tool, including when multiple terminals interleave their updates.
+    if (event.type === "tool_update" || event.type === "tool_end") {
+      const index = liveRun.events.findLastIndex(({ event: prior }) =>
+        (prior.type === "tool_update" || prior.type === "tool_start" || prior.type === "tool_end") &&
+        prior.callId === event.callId)
+      const prior = liveRun.events[index]?.event
+      if (event.type === "tool_update" && event.append) {
+        const base = prior?.type === "tool_update" || prior?.type === "tool_end" ? prior.output : ""
+        replayEntry = { seq, event: { type: "tool_update", callId: event.callId, output: base + event.output } }
+      }
+      if (prior?.type === "tool_update") liveRun.events.splice(index, 1)
+    }
     const last = liveRun.events[liveRun.events.length - 1]
 
     if (last && ((last.event.type === "text_delta" && event.type === "text_delta") || (last.event.type === "thinking_delta" && event.type === "thinking_delta"))) {
       last.seq = seq
       last.event = { type: event.type, delta: last.event.delta + event.delta } as RunEvent
     } else {
-      liveRun.events.push(liveEntry)
+      liveRun.events.push(replayEntry)
       if (liveRun.events.length > MAX_BUFFERED_EVENTS) {
         liveRun.events.splice(0, liveRun.events.length - MAX_BUFFERED_EVENTS)
       }

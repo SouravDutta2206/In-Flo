@@ -39,6 +39,11 @@ export interface ExtendedSettings extends AppSettingsClient {
 const ACTIVE_SPACE_STORAGE_KEY = "inflo:active-space"
 const BUILTIN_AGENT_ID = "builtin"
 
+interface SendOptions {
+  forceQueue?: boolean
+  onThreadCreated?: (threadId: string) => void
+}
+
 interface ChatContextType {
   activeSpace: WorkspaceSpace
   setActiveSpace: (space: WorkspaceSpace) => void
@@ -121,7 +126,7 @@ interface ChatContextType {
   sendMessage: (
     content: string,
     files?: UploadedFileContext[],
-    opts?: { forceQueue?: boolean }
+    opts?: SendOptions
   ) => Promise<void>
   removeQueuedSteer: (steerId: string) => Promise<string | null>
   removeQueuedMessage: (queuedId: string) => Promise<void>
@@ -284,6 +289,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const canSteer = Boolean(
     isGenerating &&
       isRunSteerable &&
+      !(activeSpace === "chat" && deepResearch) &&
       activeRunId &&
       currentThread &&
       activeRunningAgentId === selectedAgentId
@@ -899,7 +905,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                 ...m,
                 parts: m.parts.map((p) =>
                   p.type === "tool_call" && p.callId === event.callId
-                    ? { ...p, output: event.output }
+                    ? { ...p, output: event.append ? (p.output ?? "") + event.output : event.output }
                     : p
                 ),
               }))
@@ -1951,7 +1957,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   )
 
   const sendMessage = useCallback(
-    async (content: string, files?: UploadedFileContext[], opts?: { forceQueue?: boolean }) => {
+    async (content: string, files?: UploadedFileContext[], opts?: SendOptions) => {
       const trimmed = content.trim()
       if (!trimmed) return
 
@@ -1980,6 +1986,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         activeRunIdNow &&
         activeRunIdNow !== "starting" &&
         isRunSteerableRef.current &&
+        !(activeSpaceRef.current === "chat" && deepResearch) &&
         !opts?.forceQueue &&
         !isSlash &&
         activeRunningAgentIdNow === agentId
@@ -1987,7 +1994,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         const steerId = uuidv4()
         const optimisticCreatedAt = new Date().toISOString()
         const newlyAttachedFiles = (files || []).filter(
-          (f) => f.id && !sentFileIdsInRunRef.current.has(f.id)
+          (f) => f.id && (isBuiltin || !sentFileIdsInRunRef.current.has(f.id))
         )
 
         setQueuedSteers((prev) =>
@@ -2032,6 +2039,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const isEphemeral = Boolean(targetThread?.ephemeral)
       if (!isEphemeral && (!targetThread || targetThread.space !== activeSpaceRef.current)) {
         targetThread = await createNewThread({ space: activeSpaceRef.current })
+        if (targetThread) opts?.onThreadCreated?.(targetThread.id)
       }
       if (!targetThread) {
         toast.error("Failed to create conversation")

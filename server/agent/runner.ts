@@ -57,7 +57,7 @@ import {
   piStreamFn,
   resolveThinkingLevelForModel,
 } from "@/server/llm/pi-adapter"
-import { formatRagContext, queryDocuments, registerPdfSources, type RetrievedChunk } from "@/server/rag/documents"
+import { formatRagContext, queryDocuments, registerPdfSources } from "@/server/rag/documents"
 import { searchAndScrapePages } from "@/server/web/search"
 import type {
   AgentCapabilities,
@@ -117,10 +117,12 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     cacheRetention, ephemeral = false, ephemeralHistory,
     userContent, modelId, provider, space, deepResearch,
     thinkingLevel: requestedThinkingLevel, webSearch, enabledToolGroups,
-    approvalPolicy, workspacePath, selectedDocumentBanks, attachedFiles,
+    approvalPolicy, workspacePath, selectedDocumentBanks,
     emit, onPromptAccepted, signal,
   } = params
 
+  if (signal.aborted) return { status: "cancelled", refusedBeforePrompt: true }
+  const attachedFiles = [...params.attachedFiles]
   const thread = ephemeral ? null : getThreadWithMessages(threadId)
   if (!ephemeral && !thread) {
     emit({ type: "run_error", error: "Thread not found" })
@@ -128,6 +130,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
   }
 
   const { model, apiKey } = await buildPiModelAsync(provider, modelId)
+  if (signal.aborted) return { status: "cancelled", refusedBeforePrompt: true }
   const effectiveThinkingLevel = resolveThinkingLevelForModel(model, requestedThinkingLevel || "medium")
   if (provider !== "ollama" && !apiKey) {
     const msg = `Missing API key for provider "${provider}". Please configure it in Settings.`
@@ -157,7 +160,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     (m) =>
       m.id !== precreatedUserMsgId &&
       m.id !== precreatedAssistantMsgId &&
-      !(clearedOrdinal > 0 && m.runOrdinal !== undefined && m.runOrdinal <= clearedOrdinal)
+      !(clearedOrdinal > 0 && (m.runOrdinal ?? 0) <= clearedOrdinal)
   )
 
   const selectedBankIds = selectedDocumentBanks.map(b => b.id)
@@ -165,10 +168,10 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
   const lastAnswer = priorMessages.findLast(m => m.role === "assistant")
   const priorFileIds = Object.entries(lastAnswer?.sources ?? {}).flatMap(([id, source]) =>
     source.fileId && (source.selected || lastAnswer?.content.includes(`[${id}]`)) ? [source.fileId] : [])
-  const retrieve = (query: string, extra: { id?: string }[] = [], context = previous) =>
+  const retrieve = (query: string, context = previous) =>
     queryDocuments({
       query, previous: context, priorFileIds, bankIds: selectedBankIds,
-      fileIds: [...attachedFiles, ...extra].flatMap(file => file.id ? [file.id] : []),
+      fileIds: attachedFiles.map(file => file.id),
       tokenBudget: Math.min(2500, Math.floor((model.contextWindow || 32768) / 5)),
     })
 
@@ -180,8 +183,8 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     addMessage(threadId, { id: assistantMsgId, role: "assistant", content: "", parts: [], model: modelId, provider, runId, agentId: BUILTIN_AGENT_ID })
   }
 
-  const isSteerableRun = !(deepResearch && space === "chat")
-  interface QueuedSteerRecord { id: string; displayContent: string; createdAt: string; piMessage: PiMessage; chunks: RetrievedChunk[] }
+  const isSteerableRun = !(deepResearch && space === "chat") && !forceCompact
+  interface QueuedSteerRecord { id: string; displayContent: string; piMessage: PiMessage; files: UploadedFileContext[] }
   const queuedSteers: QueuedSteerRecord[] = []
   const steerByPiMessage = new WeakMap<object, QueuedSteerRecord>()
   let activeAgent: Agent | null = null
@@ -192,11 +195,11 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       steer: async (input) => {
         if (!acceptingSteers || runAbort.signal.aborted) throw new Error("Run is no longer accepting steer messages")
         const displayContent = input.content.trim()
-        const chunks = await retrieve(displayContent, input.files, userContent)
+        // Enqueue synchronously. The agent awaits retrieval when it consumes this message.
         const steerId = input.steerId?.trim() || uuidv4()
         const createdAt = new Date().toISOString()
         const piMessage: PiMessage = { role: "user", content: expandComposerCitations(displayContent), timestamp: Date.now() }
-        const record: QueuedSteerRecord = { id: steerId, displayContent, createdAt, piMessage, chunks }
+        const record: QueuedSteerRecord = { id: steerId, displayContent, piMessage, files: input.files ?? [] }
         queuedSteers.push(record)
         steerByPiMessage.set(piMessage, record)
         activeAgent?.steer(piMessage)
@@ -206,12 +209,10 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       removeSteer: (steerId) => {
         const idx = queuedSteers.findIndex((item) => item.id === steerId)
         if (idx === -1) return false
+        // A batch already drained by the engine may still be retrieving its first message.
+        if (activeAgent && !activeAgent.removeSteer(queuedSteers[idx].piMessage)) return false
         const [removed] = queuedSteers.splice(idx, 1)
-        if (removed) steerByPiMessage.delete(removed.piMessage)
-        if (activeAgent) {
-          activeAgent.clearSteeringQueue()
-          for (const rem of queuedSteers) activeAgent.steer(rem.piMessage)
-        }
+        steerByPiMessage.delete(removed.piMessage)
         emit({ type: "steer_removed", steerId })
         return true
       },
@@ -268,6 +269,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     }
   }
   const finalizeAndEmitComplete = (includeSources = true): AgentMessage => {
+    runAbort.signal.throwIfAborted()
     acc.ensureAssistantMessage()
     const finalMsg = acc.persist({ sources: includeSources && citations.hasAny() ? citations.getAll() : undefined })!
     emit({ type: "run_complete", message: finalMsg })
@@ -292,7 +294,11 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
 
     // Explicit /compact Epoch Compaction
     if (forceCompact && !ephemeral && builtinSession) {
-      const compacted = await runEpochCompaction({ threadId, provider, modelId, signal: runAbort.signal })
+      const compacted = await runEpochCompaction({
+        threadId, provider, modelId, signal: runAbort.signal,
+        existingMessages: loadBuiltinTranscriptMessages(builtinSession.builtinTranscriptJson, priorMessages, null),
+      })
+      runAbort.signal.throwIfAborted()
       appendText(
         compacted
           ? `Compacted conversation history through turn ${compacted.compactedThroughOrdinal} (~${compacted.estimatedTokens} tokens). Future turns start from a fresh cached prefix.`
@@ -304,6 +310,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     // Pre-retrieval: RAG & optional Chat web search
     let ragContextBlock = pdfSources
     const ragCtx = formatRagContext(await retrieve(userContent), citations)
+    runAbort.signal.throwIfAborted()
     if (ragCtx) ragContextBlock += `### Indexed Document Context (RAG)\n${ragCtx}\n`
 
     if (webSearch && space === "chat") {
@@ -456,7 +463,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
 
     let editedWorkspaceInTurn = false
 
-    agent.subscribe((event) => {
+    agent.subscribe(async (event) => {
       if (event.type === "turn_start") {
         if (acc.isThinkingOpen) finalizeThinking()
         turnStartMs = Date.now()
@@ -486,12 +493,6 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
           streamedThinkingInTurn = false
         }
 
-        // Register only delivered steers, after persisting the preceding response.
-        const selected = registerPdfSources(steerRecord.displayContent, citations)
-        const rag = formatRagContext(steerRecord.chunks, citations)
-        if (selected || rag) {
-          event.message.content = `${selected}${rag}\n---\nUser steering message:\n${event.message.content}`
-        }
         const deliveredAt = new Date().toISOString()
         const userBase = {
           id: steerRecord.id, role: "user" as const, content: steerRecord.displayContent,
@@ -503,6 +504,22 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         wrapUpRequested = false
         pendingContinuationPrompt = null
         emit({ type: "steer_delivered", steerId: steerRecord.id, message: persistedUserMsg, previousAssistantMessage, discardEmptyAssistantId })
+
+        // Update the shared tool scope only on delivery, so removed steers cannot expose files.
+        const added: string[] = []
+        for (const file of steerRecord.files) {
+          if (!file.id || attachedFiles.some(existing => existing.id === file.id)) continue
+          attachedFiles.push(file)
+          added.push(file.name)
+        }
+        const selected = registerPdfSources(steerRecord.displayContent, citations)
+        const chunks = await retrieve(steerRecord.displayContent, userContent)
+        runAbort.signal.throwIfAborted()
+        const rag = formatRagContext(chunks, citations)
+        const files = added.length ? `New attachments available to document tools: ${added.join(", ")}\n` : ""
+        if (files || selected || rag) {
+          event.message.content = `${files}${selected}${rag}\n---\nUser steering message:\n${event.message.content}`
+        }
       } else if (event.type === "message_start" && event.message.role === "assistant") {
         acc.ensureAssistantMessage()
       } else if (event.type === "message_end" && event.message.role === "assistant") {
@@ -558,7 +575,9 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       }
     })
 
+    runAbort.signal.throwIfAborted()
     await onPromptAccepted?.()
+    runAbort.signal.throwIfAborted()
     await agent.prompt(promptMessage)
     await agent.waitForIdle()
     while (agent.hasQueuedMessages() && !runAbort.signal.aborted && !agent.state.errorMessage) {
@@ -568,8 +587,9 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     acceptingSteers = false
     emitSplit(thinkSplitter.flush())
 
-    if (agent.state.errorMessage && !runAbort.signal.aborted) throw new Error(agent.state.errorMessage)
-    acc.finalizeOpenWork(runAbort.signal.aborted ? "error" : "done")
+    runAbort.signal.throwIfAborted()
+    if (agent.state.errorMessage) throw new Error(agent.state.errorMessage)
+    acc.finalizeOpenWork("done")
 
     const totalPromptDenom = totalInputTokens + totalCacheReadTokens + totalCacheWriteTokens
     const cacheHitRatio = totalPromptDenom > 0 ? totalCacheReadTokens / totalPromptDenom : undefined
@@ -579,16 +599,17 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     const contextUsage = { usedTokens: estimatedUsedTokens, maxTokens: model.contextWindow, cacheHitRatio }
 
     if (!ephemeral) {
+      if (space === "code" && workspacePath && (editedWorkspaceInTurn || !thread?.lastEditedBranch)) {
+        const branchRes = await runGitCommand(workspacePath, ["rev-parse", "--abbrev-ref", "HEAD"], 2500)
+        runAbort.signal.throwIfAborted()
+        const branchName = branchRes.ok ? branchRes.stdout.trim() : ""
+        if (branchName) updateThread(threadId, { lastEditedBranch: branchName })
+      }
       if (builtinSession) {
         updateAgentSession(builtinSession.id, {
           builtinTranscriptJson: JSON.stringify(agent.state.messages.filter((m) => m.role !== "system")),
           contextUsage,
         })
-      }
-      if (space === "code" && workspacePath && (editedWorkspaceInTurn || !thread?.lastEditedBranch)) {
-        const branchRes = await runGitCommand(workspacePath, ["rev-parse", "--abbrev-ref", "HEAD"], 2500)
-        const branchName = branchRes.ok ? branchRes.stdout.trim() : ""
-        if (branchName) updateThread(threadId, { lastEditedBranch: branchName })
       }
     }
 
@@ -597,6 +618,15 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     acc.finalizeOpenWork("error")
     const errorMsg = formatCleanError(err instanceof Error ? err.message : String(err))
     if (runAbort.signal.aborted) {
+      for (const part of acc.parts) {
+        if (part.type === "ask_user" && part.status === "pending") {
+          part.status = "answered"
+          part.answers = []
+        } else if (part.type === "research" && part.phase !== "complete") {
+          part.phase = "error"
+          part.statusMessage = "Research cancelled"
+        }
+      }
       const partialMsg = acc.messageId
         ? acc.persist({ sources: citations.hasAny() ? citations.getAll() : undefined }) ?? undefined
         : undefined

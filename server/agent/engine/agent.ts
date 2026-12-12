@@ -118,6 +118,13 @@ class PendingMessageQueue {
     this.messages.push(message)
   }
 
+  remove(message: AgentMessage): boolean {
+    const index = this.messages.indexOf(message)
+    if (index === -1) return false
+    this.messages.splice(index, 1)
+    return true
+  }
+
   hasItems(): boolean {
     return this.messages.length > 0
   }
@@ -211,6 +218,10 @@ export class Agent {
 
   steer(message: AgentMessage): void {
     this.steeringQueue.enqueue(message)
+  }
+
+  removeSteer(message: AgentMessage): boolean {
+    return this.steeringQueue.remove(message)
   }
 
   clearSteeringQueue(): void {

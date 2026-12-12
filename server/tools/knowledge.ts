@@ -57,8 +57,8 @@ export function createDocumentTools(opts: {
   onSourcesUpdated?: (sources: Record<string, SourceItem>) => void
 }): AgentTool<any>[] {
   const selectedBankIds = new Set(opts.selectedBankIds)
-  const fileIds = opts.attachedFiles.map(f => f.id)
-  const allowedFile = (id: string) => scopedFiles({ bankIds: opts.selectedBankIds, fileIds }).find(f => f.id === id)
+  const fileIds = () => opts.attachedFiles.map(f => f.id)
+  const allowedFile = (id: string) => scopedFiles({ bankIds: opts.selectedBankIds, fileIds: fileIds() }).find(f => f.id === id)
   const unavailable = () => textResult("File unavailable. Use list_documents to find an enabled file ID.", { count: 0 })
   function passages(chunks: ReturnType<typeof buildContext>, continuation = "") {
     if (!chunks.length) return textResult("No relevant passages found in indexed documents.", { count: 0 })
@@ -96,7 +96,7 @@ export function createDocumentTools(opts: {
         const bankIds = params.bank_ids
           ? params.bank_ids.filter((id) => selectedBankIds.has(id))
           : Array.from(selectedBankIds)
-        return passages(await queryDocuments({ query: params.query, bankIds, fileIds, topK: clampInt(params.top_k, 20, 1, 20) }))
+        return passages(await queryDocuments({ query: params.query, bankIds, fileIds: fileIds(), topK: clampInt(params.top_k, 20, 1, 20) }))
       },
     }),
     defineTool({

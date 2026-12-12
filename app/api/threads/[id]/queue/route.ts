@@ -32,6 +32,8 @@ export async function POST(
     threadId,
     content,
     files,
+    deepResearch: body.deepResearch === true || body.mode === "research",
+    webSearch: body.webSearch === true,
     targetAgentId: typeof body?.targetAgentId === "string" ? body.targetAgentId : null,
     targetProvider: typeof body?.targetProvider === "string" ? body.targetProvider : null,
     targetModel: typeof body?.targetModel === "string" ? body.targetModel : null,

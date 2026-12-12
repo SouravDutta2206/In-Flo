@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { TurnMessageAccumulator } from "../../turn-accumulator"
+import { RunEventBus, type LiveRun } from "../../run-event-bus"
 import { AcpClientCallbackManager } from "../client-callbacks"
 import { createAcpSessionUpdateHandler, type AcpUpdateHandlerContext } from "../update-mapper"
 import type { RunEvent } from "@/types/agent"
@@ -45,5 +46,38 @@ test("Codex terminal deltas accumulate before and after completion", () => {
   append("...origin/test\n")
   assert.equal(part()?.status, "done")
   assert.equal(part()?.output, "## test...origin/test\n")
-  assert.deepEqual(events.at(-1), { type: "tool_update", callId: "git", output: part()?.output })
+  assert.deepEqual(events.at(-1), { type: "tool_update", callId: "git", output: "...origin/test\n", append: true })
+})
+
+test("interleaved terminal streams send deltas live and retain one snapshot per tool for replay", () => {
+  const { send, part, events } = toolSession()
+  const bus = new RunEventBus()
+  const run = { events: [], nextSeq: 1, subscribers: new Set(), startupPhase: null } as unknown as LiveRun
+  let liveChars = 0
+  const unsubscribe = bus.subscribeRunEvents(run, 0, ({ event }) => {
+    if (event.type === "tool_update") liveChars += event.output.length
+  })
+  bus.pushEvent(run, { type: "run_started", runId: "run", messageId: "msg", provider: "acp", model: "test" })
+  send({ sessionUpdate: "tool_call" })
+  send({ sessionUpdate: "tool_call", toolCallId: "other" })
+  const chunk = "a".repeat(256)
+  for (let i = 0; i < 2000; i++) {
+    send({ sessionUpdate: "tool_call_update", _meta: { terminal_output_delta: { data: chunk } } })
+    send({ sessionUpdate: "tool_call_update", toolCallId: "other", _meta: { terminal_output_delta: { data: "b" } } })
+  }
+  for (const event of events) bus.pushEvent(run, event)
+  unsubscribe()
+  assert.equal(liveChars, 2000 * 257)
+  assert.equal(run.events.length, 5)
+  assert.equal(run.events[0].event.type, "run_started")
+  const replay: RunEvent[] = []
+  bus.subscribeRunEvents(run, 1500, entry => replay.push(entry.event))()
+  assert.deepEqual(replay, [
+    { type: "tool_update", callId: "git", output: chunk.repeat(2000) },
+    { type: "tool_update", callId: "other", output: "b".repeat(2000) },
+  ])
+  assert.equal(part()?.output, chunk.repeat(2000))
+  bus.pushEvent(run, { type: "tool_end", callId: "git", status: "done", output: "complete", durationMs: 10 })
+  bus.pushEvent(run, { type: "tool_update", callId: "git", append: true, output: "!" })
+  assert.deepEqual(run.events.at(-1)?.event, { type: "tool_update", callId: "git", output: "complete!" })
 })

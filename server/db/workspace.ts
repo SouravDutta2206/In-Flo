@@ -645,6 +645,19 @@ export function getDocumentBank(bankId: string): DocumentBank | null {
   return { id: bank.id, name: bank.name, files: files.map(mapDocFile), createdAt: bank.created_at, updatedAt: bank.updated_at }
 }
 
+// Called inside the transaction that persists the first turn using draft uploads.
+export function attachDraftFiles(threadId: string, fileIds: string[]): void {
+  if (!fileIds.length) return
+  const db = getDb()
+  const claimed = stmt(db, `UPDATE document_files SET thread_id = ?, draft_id = NULL
+    WHERE bank_id IS NULL AND thread_id IS NULL AND id IN (SELECT value FROM json_each(?))
+    RETURNING id`).all(threadId, JSON.stringify(fileIds)) as Array<{ id: string }>
+  if (claimed.length) {
+    stmt(db, "UPDATE document_chunks SET thread_id = ? WHERE file_id IN (SELECT value FROM json_each(?))")
+      .run(threadId, JSON.stringify(claimed.map(f => f.id)))
+  }
+}
+
 export function getBankFileId(
   bankId: string,
   filename: string

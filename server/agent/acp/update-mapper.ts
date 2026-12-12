@@ -82,8 +82,13 @@ export function createAcpSessionUpdateHandler(ctx: AcpUpdateHandlerContext): (no
     // Codex can stream terminal bytes even after the call has been marked completed.
     const meta = update._meta as { terminal_output_delta?: { data?: unknown } } | undefined
     const delta = meta?.terminal_output_delta?.data
-    const outputText = extractToolOutputText(update.content)
-      || (typeof delta === "string" && delta ? (existing?.output ?? "") + delta : extractToolOutputText(update.rawOutput))
+    const content = extractToolOutputText(update.content)
+    const append = !content && typeof delta === "string" ? delta : ""
+    const outputText = append ? (existing?.output ?? "") + append : content || extractToolOutputText(update.rawOutput)
+    const emitOutput = () => {
+      if (append) emit({ type: "tool_update", callId, output: append, append: true })
+      else if (outputText) emit({ type: "tool_update", callId, output: outputText })
+    }
 
     if (terminalStatus) {
       const started = toolStartTimes.get(callId) ?? Date.now()
@@ -110,7 +115,7 @@ export function createAcpSessionUpdateHandler(ctx: AcpUpdateHandlerContext): (no
         approvalId: nextStatus === "awaiting_approval" ? existing?.approvalId : undefined,
         output: outputText || existing?.output, diff: existing?.diff, summary, durationMs: existing?.durationMs,
       })
-      if (!isInitial && outputText) emit({ type: "tool_update", callId, output: outputText })
+      if (!isInitial) emitOutput()
       return
     }
 
@@ -119,7 +124,7 @@ export function createAcpSessionUpdateHandler(ctx: AcpUpdateHandlerContext): (no
       output: outputText || existing?.output, diff: existing?.diff, summary,
     })
     if (isInitial || !existing) emit({ type: "tool_start", callId, name, args, summary })
-    if (outputText) emit({ type: "tool_update", callId, output: outputText })
+    emitOutput()
   }
 
   return (notification: unknown) => {

@@ -143,7 +143,9 @@ export async function runEpochCompaction(opts: {
   const thread = getThreadWithMessages(opts.threadId)
   if (!session || !thread) return null
 
-  const allPi = opts.existingMessages ?? loadBuiltinTranscriptMessages(session.builtinTranscriptJson, thread.messages || [], null)
+  const cleared = thread.contextClearedAfterOrdinal || 0
+  const allPi = opts.existingMessages ?? loadBuiltinTranscriptMessages(session.builtinTranscriptJson,
+    (thread.messages || []).filter(m => !cleared || (m.runOrdinal ?? 0) > cleared), null)
   const userIndices = allPi.reduce<number[]>((acc, m, i) => (m.role === "user" ? [...acc, i] : acc), [])
   if (userIndices.length <= KEEP_RECENT_TURNS_ON_COMPACT) return null
   const splitIdx = userIndices[userIndices.length - KEEP_RECENT_TURNS_ON_COMPACT]
@@ -159,6 +161,7 @@ export async function runEpochCompaction(opts: {
     systemPrompt: "You are compacting an ongoing engineering/research conversation into a concise, high-signal working memory summary. Preserve: (1) original user goals & constraints, (2) files created/modified & key architectural decisions, (3) commands/tests run and their outcomes, (4) unresolved issues or next steps. Use crisp bullet points.",
     userPrompt: `Summarize the following earlier conversation turns:\n\n${transcriptChunk}`,
   })).trim()
+  opts.signal?.throwIfAborted()
   if (!summaryText) return null
 
   const nextTranscript: PiMessage[] = [{ role: "user", content: `[Compacted Conversation Summary]\n${summaryText}`, timestamp: Date.now() }, ...allPi.slice(splitIdx)]
@@ -200,7 +203,8 @@ export function scheduleIdleCompaction(threadId: string): void {
       const piMsgs = loadBuiltinTranscriptMessages(session.builtinTranscriptJson, [], null)
       if (!shouldCompactTranscript(piMsgs, model.contextWindow, IDLE_COMPACTION_THRESHOLD)) return
       await rm.withThreadLock(threadId, async () => {
-        if (!rm.hasActiveRun(threadId) && countQueuedMessages(threadId) === 0) {
+        if (!rm.hasActiveRun(threadId) && countQueuedMessages(threadId) === 0 &&
+            getAgentSession(threadId, BUILTIN_AGENT_ID)?.builtinTranscriptJson === session.builtinTranscriptJson) {
           await runEpochCompaction({ threadId, provider, modelId, existingMessages: piMsgs })
         }
       })

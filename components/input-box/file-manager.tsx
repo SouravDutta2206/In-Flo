@@ -100,9 +100,15 @@ export function FileManager({ files, setFiles, isUploading, setIsUploading }: Fi
   const clearAllFiles = async () => {
     try {
       const qs = currentThread?.id ? `?threadId=${encodeURIComponent(currentThread.id)}` : ""
-      await fetch(`/api/files/clear${qs}`, { method: "DELETE" })
+      const res = await fetch(`/api/files/clear${qs}`, {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileIds: files.map(f => f.id) }),
+      })
+      if (!res.ok) throw new Error("Unable to clear attachments")
     } catch (error) {
       console.error("Error clearing files:", error)
+      toast.error("Unable to clear attachments")
+      return
     }
     setFiles([])
     setIsOpen(false)

@@ -195,14 +195,18 @@ export function initializeDatabase(db: DatabaseSync): void {
     ["context_cleared_after_ordinal", "INTEGER NOT NULL DEFAULT 0"],
     ["queue_held", "INTEGER NOT NULL DEFAULT 0"],
   ])
-  ensureColumns(db, "queued_messages", [["config_overrides_json", "TEXT"]])
+  ensureColumns(db, "queued_messages", [
+    ["config_overrides_json", "TEXT"],
+    ["deep_research", "INTEGER NOT NULL DEFAULT 0"],
+    ["web_search", "INTEGER NOT NULL DEFAULT 0"],
+  ])
   ensureColumns(db, "messages", [
     ["run_id", "TEXT"],
     ["agent_id", "TEXT"],
     ["rolled_back", "INTEGER NOT NULL DEFAULT 0"],
   ])
   ensureColumns(db, "document_files", [
-    ["content_hash", "TEXT"], ["original_pdf", "BLOB"], ["source_text", "TEXT"],
+    ["content_hash", "TEXT"], ["original_pdf", "BLOB"], ["source_text", "TEXT"], ["draft_id", "TEXT"],
     ["index_version", "INTEGER NOT NULL DEFAULT 0"], ["embedding_model", "TEXT"],
   ])
 

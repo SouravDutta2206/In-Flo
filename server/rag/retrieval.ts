@@ -108,6 +108,23 @@ function requestedPages(question: string) {
   return [...pages].slice(0, 10)
 }
 
+// Prefer the longest name at a given mention. Keep a shorter name if it is
+// mentioned separately, and keep files from different banks with the same name.
+function namedFiles(files: FileRow[], question: string) {
+  const names = [...new Set(files.map(file => file.name.toLowerCase()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length)
+  const matched = new Set<string>()
+  let remaining = question
+  for (const name of names) {
+    if (!remaining.includes(name)) continue
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const replaced = remaining.replace(new RegExp("(?<![\\p{L}\\p{N}_.-])" + escaped + "(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])", "gu"), "\0")
+    if (replaced !== remaining) matched.add(name)
+    remaining = replaced
+  }
+  return files.filter(file => matched.has(file.name.toLowerCase()))
+}
+
 export async function queryDocuments(opts: Search) {
   const budget = opts.tokenBudget ?? 2500
   const limit = opts.topK ?? 20
@@ -116,7 +133,7 @@ export async function queryDocuments(opts: Search) {
   const files = scopedFiles(opts)
   if (!files.length) return []
   const lower = question.toLowerCase()
-  const named = files.filter(f => lower.includes(f.name.toLowerCase()))
+  const named = namedFiles(files, lower)
   const selected = files.filter(f => selections.some(q => "documentId" in q && q.documentId === f.id))
   const prior = followUp ? files.filter(f => opts.priorFileIds?.includes(f.id)) : []
   const targets = named.length ? named : selected.length ? selected : prior.length ? prior : files
