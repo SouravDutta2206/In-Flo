@@ -3,7 +3,7 @@ import fsp from "node:fs/promises"
 import path from "node:path"
 import { Readable } from "node:stream"
 import { NextRequest, NextResponse } from "next/server"
-import { detectFileLanguage } from "@/lib/file-language"
+import { detectFileLanguage } from "@/shared/documents/file-language"
 import { jsonError } from "@/server/http/route-helpers"
 import {
   ensureValidWorkspace,
@@ -12,30 +12,52 @@ import {
   resolveWorkspacePath,
   resolveWorkspaceTargetAsync,
   toRelativePath,
-} from "@/server/tools/workspace-guard"
+} from "@/server/workspace/access/workspace-guard"
 
 export const runtime = "nodejs"
 
 const IMAGE_MIME: Readonly<Record<string, string>> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-  webp: "image/webp", ico: "image/x-icon", bmp: "image/bmp", avif: "image/avif",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  ico: "image/x-icon",
+  bmp: "image/bmp",
+  avif: "image/avif",
 }
 const VIDEO_MIME: Readonly<Record<string, string>> = {
-  mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", m4v: "video/x-m4v", ogv: "video/ogg",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  m4v: "video/x-m4v",
+  ogv: "video/ogg",
 }
 const AUDIO_MIME: Readonly<Record<string, string>> = {
-  mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", flac: "audio/flac", aac: "audio/aac",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+  aac: "audio/aac",
 }
 const RAW_MIME: Readonly<Record<string, string>> = {
-  ...IMAGE_MIME, ...VIDEO_MIME, ...AUDIO_MIME,
-  svg: "image/svg+xml", pdf: "application/pdf", html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8",
+  ...IMAGE_MIME,
+  ...VIDEO_MIME,
+  ...AUDIO_MIME,
+  svg: "image/svg+xml",
+  pdf: "application/pdf",
+  html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
 }
 
 const PREVIEW_TEXT_BYTES = 1 * 1024 * 1024
 const MAX_FULL_TEXT_BYTES = 8 * 1024 * 1024
 const RANGE_FALLBACK_CHUNK_BYTES = 2 * 1024 * 1024
 
-function detectMediaMeta(ext: string): { kind: "image" | "video" | "audio" | "pdf"; mimeType: string } | null {
+function detectMediaMeta(
+  ext: string
+): { kind: "image" | "video" | "audio" | "pdf"; mimeType: string } | null {
   if (IMAGE_MIME[ext]) return { kind: "image", mimeType: IMAGE_MIME[ext]! }
   if (VIDEO_MIME[ext]) return { kind: "video", mimeType: VIDEO_MIME[ext]! }
   if (AUDIO_MIME[ext]) return { kind: "audio", mimeType: AUDIO_MIME[ext]! }
@@ -77,7 +99,10 @@ function parseByteRange(rangeHeader: string, totalSize: number): { start: number
     : null
 }
 
-function createFileWebStream(filePath: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
+function createFileWebStream(
+  filePath: string,
+  range?: { start: number; end: number }
+): ReadableStream<Uint8Array> {
   const stream = fs.createReadStream(filePath, range)
   return Readable.toWeb(stream, {
     strategy: { highWaterMark: stream.readableHighWaterMark, size: (chunk: Uint8Array) => chunk.byteLength },
@@ -101,7 +126,12 @@ export async function GET(req: NextRequest) {
     if (resolveOnly) {
       return NextResponse.json(
         resolved
-          ? { found: true, relativePath: resolved.relativePath, isDirectory: resolved.isDirectory, resolvedBySearch: resolved.resolvedBySearch }
+          ? {
+              found: true,
+              relativePath: resolved.relativePath,
+              isDirectory: resolved.isDirectory,
+              resolvedBySearch: resolved.resolvedBySearch,
+            }
           : { found: false, relativePath: null }
       )
     }
@@ -110,7 +140,10 @@ export async function GET(req: NextRequest) {
     const targetAbs = resolved.absPath
     const stat = await fsp.stat(targetAbs)
     if (stat.isDirectory()) {
-      return NextResponse.json({ error: "Path is a directory, not a file", isDirectory: true, relativePath: resolved.relativePath }, { status: 400 })
+      return NextResponse.json(
+        { error: "Path is a directory, not a file", isDirectory: true, relativePath: resolved.relativePath },
+        { status: 400 }
+      )
     }
     if (!stat.isFile()) return NextResponse.json({ error: "File not found" }, { status: 404 })
 
@@ -127,7 +160,8 @@ export async function GET(req: NextRequest) {
         "Cache-Control": "no-store",
         "Accept-Ranges": "bytes",
       }
-      if (download) headers["Content-Disposition"] = `attachment; filename="${name.replace(/["\\\r\n]/g, "_")}"`
+      if (download)
+        headers["Content-Disposition"] = `attachment; filename="${name.replace(/["\\\r\n]/g, "_")}"`
 
       const rangeHeader = req.headers.get("range")
       if (rangeHeader && !download && stat.size > 0) {
@@ -135,11 +169,17 @@ export async function GET(req: NextRequest) {
         if (range) {
           return new NextResponse(createFileWebStream(targetAbs, range), {
             status: 206,
-            headers: { ...headers, "Content-Range": `bytes ${range.start}-${range.end}/${stat.size}`, "Content-Length": String(range.end - range.start + 1) },
+            headers: {
+              ...headers,
+              "Content-Range": `bytes ${range.start}-${range.end}/${stat.size}`,
+              "Content-Length": String(range.end - range.start + 1),
+            },
           })
         }
       }
-      return new NextResponse(createFileWebStream(targetAbs), { headers: { ...headers, "Content-Length": String(stat.size) } })
+      return new NextResponse(createFileWebStream(targetAbs), {
+        headers: { ...headers, "Content-Length": String(stat.size) },
+      })
     }
 
     const base = { name, relativePath, size: stat.size, mtimeMs: stat.mtimeMs, ext, rawUrl, downloadUrl }
@@ -149,20 +189,34 @@ export async function GET(req: NextRequest) {
     const readLimit = full ? MAX_FULL_TEXT_BYTES : PREVIEW_TEXT_BYTES
     const truncated = stat.size > readLimit
     const bytesToRead = Math.min(stat.size, readLimit)
-    const buf = bytesToRead === stat.size ? await fsp.readFile(targetAbs) : await readBufferChunk(targetAbs, bytesToRead)
+    const buf =
+      bytesToRead === stat.size
+        ? await fsp.readFile(targetAbs)
+        : await readBufferChunk(targetAbs, bytesToRead)
 
     if (buf.subarray(0, Math.min(buf.length, 8192)).includes(0)) {
-      return NextResponse.json({ kind: "binary", ...base, reason: "Binary file cannot be displayed as text." })
+      return NextResponse.json({
+        kind: "binary",
+        ...base,
+        reason: "Binary file cannot be displayed as text.",
+      })
     }
 
     const kind =
-      ext === "md" || ext === "mdx" || ext === "markdown" ? "markdown"
-        : ext === "csv" || ext === "tsv" ? "csv"
-          : ext === "html" || ext === "htm" ? "html"
-            : ext === "svg" ? "svg" : "code"
+      ext === "md" || ext === "mdx" || ext === "markdown"
+        ? "markdown"
+        : ext === "csv" || ext === "tsv"
+          ? "csv"
+          : ext === "html" || ext === "htm"
+            ? "html"
+            : ext === "svg"
+              ? "svg"
+              : "code"
 
     return NextResponse.json({
-      kind, ...base, byteLength: stat.size,
+      kind,
+      ...base,
+      byteLength: stat.size,
       language: detectFileLanguage(name, ext),
       content: buf.toString("utf-8"),
       truncated,
@@ -186,14 +240,20 @@ export async function PUT(req: NextRequest) {
     const root = ensureValidWorkspace(rawRoot)
     const targetAbs = resolveWorkspacePath(root, relPath)
     try {
-      if (!(await fsp.stat(targetAbs)).isFile()) return NextResponse.json({ error: "Target file not found" }, { status: 404 })
+      if (!(await fsp.stat(targetAbs)).isFile())
+        return NextResponse.json({ error: "Target file not found" }, { status: 404 })
     } catch {
       return NextResponse.json({ error: "Target file not found" }, { status: 404 })
     }
 
     await fsp.writeFile(targetAbs, content, "utf-8")
     const stat = await fsp.stat(targetAbs)
-    return NextResponse.json({ status: "saved", relativePath: toRelativePath(root, targetAbs), size: stat.size, mtimeMs: stat.mtimeMs })
+    return NextResponse.json({
+      status: "saved",
+      relativePath: toRelativePath(root, targetAbs),
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+    })
   } catch (err) {
     return jsonError(err, "Failed to save file", 400)
   }

@@ -4,10 +4,7 @@ import { indexFileIntoBank } from "@/server/rag/documents"
 
 export const runtime = "nodejs"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ bankId: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ bankId: string }> }) {
   try {
     const { bankId } = await context.params
     const upload = await parseDocumentUpload(req)

@@ -1,16 +1,16 @@
 import { getExternalAgent } from "@/server/db"
 import { getAcpBackend } from "@/server/agent/acp/acp-backend"
-import { getAcpSessionPool } from "@/server/agent/acp/session-pool"
+import { getAcpSessionPool } from "@/server/agent/acp/sessions/session-pool"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
 import { BUILTIN_AGENT_ID, registerBackendResolver } from "@/server/agent/backend"
-import { createCheckpointHooks } from "@/server/agent/checkpoints"
-import { createContextHandoffHooks } from "@/server/agent/handoff"
-import { getRunManager } from "@/server/agent/run-manager"
+import { createCheckpointHooks } from "@/server/agent/recovery/checkpoints"
+import { createContextHandoffHooks } from "@/server/agent/recovery/handoff"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 import {
   clearAllIdleCompactionTimers,
-  getBuiltinPiBackend,
   scheduleIdleCompaction,
-} from "@/server/agent/runner"
+} from "@/server/agent/builtin/compaction/compaction"
+import { getBuiltinPiBackend } from "@/server/agent/builtin/builtin-backend"
 
 const globalForBootstrap = globalThis as unknown as {
   __infloRuntimeBootstrapped?: boolean

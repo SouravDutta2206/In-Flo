@@ -8,7 +8,7 @@ import {
   INFLO_BUILTIN_PROMPT_MAX_BYTES,
   utf8ByteLength,
   wrapAcpPromptWithInstructions,
-} from "@/server/agent/instructions"
+} from "@/server/agent/builtin/instructions"
 
 const T3_ONLY_TERMS = [
   "delegate_task",
@@ -100,12 +100,7 @@ test("buildAcpAgentInstructions stays concise, includes In-Flo MCP tools, and ex
   assert.match(text, /thread_read/)
   assert.match(text, /thread_organize/)
 
-  for (const forbidden of [
-    ...T3_ONLY_TERMS,
-    "search_documents",
-    "list_documents",
-    "save_to_document_bank",
-  ]) {
+  for (const forbidden of [...T3_ONLY_TERMS, "search_documents", "list_documents", "save_to_document_bank"]) {
     assert.equal(text.includes(forbidden), false, `ACP prompt must not mention ${forbidden}`)
   }
 
@@ -187,7 +182,10 @@ test("wrapAcpPromptWithInstructions wraps first turn, skips unchanged, and prese
     instructions,
     previousInstructions: null,
   })
-  assert.match(first.text, /^<in_flo_instructions>\n[\s\S]+\n<\/in_flo_instructions>\n\n<user_request>\nFix the bug\n<\/user_request>$/)
+  assert.match(
+    first.text,
+    /^<in_flo_instructions>\n[\s\S]+\n<\/in_flo_instructions>\n\n<user_request>\nFix the bug\n<\/user_request>$/
+  )
   assert.equal(first.delivered, instructions)
 
   // Unchanged second turn does not re-wrap

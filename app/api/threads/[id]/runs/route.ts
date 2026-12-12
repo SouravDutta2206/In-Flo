@@ -1,26 +1,20 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { BUILTIN_AGENT_ID } from "@/server/agent/backend"
-import { getRunManager } from "@/server/agent/run-manager"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 import { getClientSettings, getThreadWithMessages } from "@/server/db"
 import { isValidThinkingLevel, jsonError } from "@/server/http/route-helpers"
 import { streamLiveRunSse } from "@/server/http/sse"
-import type {
-  ApprovalPolicy,
-  SelectedDocumentBank,
-  ThinkingLevel,
-  ToolGroup,
-  UploadedFileContext,
-  WorkspaceSpace,
-} from "@/types/agent"
+import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
+import type { ThinkingLevel } from "@/shared/contracts/models"
+import type { ToolGroup } from "@/shared/contracts/settings"
+import type { WorkspaceSpace } from "@/shared/contracts/projects"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   ensureAgentRuntimeInitialized()
   const { id: threadId } = await context.params
   const body = await req.json().catch(() => null)
@@ -52,7 +46,9 @@ export async function POST(
         : BUILTIN_AGENT_ID
 
   const modelId = String(body.model || settings.activeModel || "").trim()
-  const provider = String(body.provider || settings.activeProvider || "").trim().toLowerCase()
+  const provider = String(body.provider || settings.activeProvider || "")
+    .trim()
+    .toLowerCase()
   if (agentId === BUILTIN_AGENT_ID && (!modelId || !provider)) {
     return NextResponse.json(
       { error: "No active model selected. Please pick a model first." },
@@ -87,9 +83,7 @@ export async function POST(
     : []
   const attachedFiles: UploadedFileContext[] = Array.isArray(body.files) ? body.files : []
   const configOverrides: Record<string, string> | undefined =
-    body.configOverrides && typeof body.configOverrides === "object"
-      ? body.configOverrides
-      : undefined
+    body.configOverrides && typeof body.configOverrides === "object" ? body.configOverrides : undefined
 
   try {
     const dispatchResult = await getRunManager().dispatchTurn({
@@ -119,8 +113,7 @@ export async function POST(
       return NextResponse.json(dispatchResult)
     }
 
-    const wantsAsync =
-      req.nextUrl.searchParams.get("mode") === "async" || Boolean(body.detach)
+    const wantsAsync = req.nextUrl.searchParams.get("mode") === "async" || Boolean(body.detach)
     if (wantsAsync) {
       return NextResponse.json({
         status: "started",

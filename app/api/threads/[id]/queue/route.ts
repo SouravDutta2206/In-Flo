@@ -1,25 +1,19 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
-import { getRunManager } from "@/server/agent/run-manager"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 import { enqueueMessage } from "@/server/db"
 import { queueSnapshotResponse } from "@/server/http/route-helpers"
-import type { UploadedFileContext } from "@/types/agent"
+import type { UploadedFileContext } from "@/shared/contracts/documents"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { id: threadId } = await context.params
   return queueSnapshotResponse(threadId)
 }
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   ensureAgentRuntimeInitialized()
   const { id: threadId } = await context.params
   const body = await req.json().catch(() => null)

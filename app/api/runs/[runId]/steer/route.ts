@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
-import { removeSteerFromRun, steerRun } from "@/server/agent/runtime-store"
-import type { UploadedFileContext } from "@/types/agent"
+import { removeSteerFromRun, steerRun } from "@/server/agent/interactions/steering"
+import type { UploadedFileContext } from "@/shared/contracts/documents"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ runId: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ runId: string }> }) {
   const { runId } = await context.params
   const body = await req.json().catch(() => null)
   const content = typeof body?.content === "string" ? body.content.trim() : ""
@@ -42,10 +39,7 @@ export async function POST(
   }
 }
 
-export async function DELETE(
-  req: NextRequest,
-  context: { params: Promise<{ runId: string }> }
-) {
+export async function DELETE(req: NextRequest, context: { params: Promise<{ runId: string }> }) {
   const { runId } = await context.params
   let steerId = req.nextUrl.searchParams.get("steerId")?.trim() || ""
   if (!steerId) {

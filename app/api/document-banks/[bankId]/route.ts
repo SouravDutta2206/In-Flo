@@ -4,10 +4,7 @@ import { invalidateVectorCache } from "@/server/rag/documents"
 
 export const runtime = "nodejs"
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ bankId: string }> }
-) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ bankId: string }> }) {
   const { bankId } = await context.params
   const body = await req.json().catch(() => ({}))
   const name = typeof body.name === "string" ? body.name.trim() : ""
@@ -21,10 +18,7 @@ export async function PATCH(
   return NextResponse.json(updated)
 }
 
-export async function DELETE(
-  _req: NextRequest,
-  context: { params: Promise<{ bankId: string }> }
-) {
+export async function DELETE(_req: NextRequest, context: { params: Promise<{ bankId: string }> }) {
   const { bankId } = await context.params
   const deleted = deleteDocumentBank(bankId)
   if (!deleted) {

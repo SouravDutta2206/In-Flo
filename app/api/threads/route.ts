@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createThread, listThreads, updateThread } from "@/server/db"
-import { runGitCommand } from "@/server/git"
-import type { WorkspaceSpace } from "@/types/agent"
+import { runGitCommand } from "@/server/workspace/git/git-client"
+import type { WorkspaceSpace } from "@/shared/contracts/projects"
 
 export const runtime = "nodejs"
 
@@ -22,19 +22,13 @@ export async function POST(req: NextRequest) {
       space,
       projectId: typeof body.projectId === "string" ? body.projectId : null,
       workspacePath: typeof body.workspacePath === "string" ? body.workspacePath : undefined,
-      selectedBankIds: Array.isArray(body.selectedBankIds)
-        ? body.selectedBankIds.map(String)
-        : undefined,
+      selectedBankIds: Array.isArray(body.selectedBankIds) ? body.selectedBankIds.map(String) : undefined,
       model: typeof body.model === "string" ? body.model : undefined,
       provider: typeof body.provider === "string" ? body.provider : undefined,
     })
 
     if (space === "code" && thread.workspacePath) {
-      const branchRes = await runGitCommand(
-        thread.workspacePath,
-        ["rev-parse", "--abbrev-ref", "HEAD"],
-        2500
-      )
+      const branchRes = await runGitCommand(thread.workspacePath, ["rev-parse", "--abbrev-ref", "HEAD"], 2500)
       const branchName = branchRes.ok ? branchRes.stdout.trim() : ""
       if (branchName) {
         const updated = updateThread(thread.id, { lastEditedBranch: branchName })

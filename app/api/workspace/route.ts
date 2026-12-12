@@ -3,10 +3,14 @@ import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { NextRequest, NextResponse } from "next/server"
-import { isExplicitRelativePath } from "@/lib/filesystem-browse"
+import { isExplicitRelativePath } from "@/shared/workspace/filesystem-browse"
 import { jsonError } from "@/server/http/route-helpers"
-import { mapConcurrent } from "@/server/lib/async-lock"
-import { ensureOrCreateHostDirectory, expandHomePath, resolveHostDirectoryPath } from "@/server/tools/workspace-guard"
+import { mapConcurrent } from "@/server/infrastructure/async-lock"
+import {
+  ensureOrCreateHostDirectory,
+  expandHomePath,
+  resolveHostDirectoryPath,
+} from "@/server/workspace/access/workspace-guard"
 
 export const runtime = "nodejs"
 
@@ -24,7 +28,10 @@ function statSymlinkWithTimeout(candidate: DirEntry): Promise<DirEntry | null> {
       resolve(value)
     }
     const timer = setTimeout(() => finish(null), SYMLINK_TARGET_STAT_TIMEOUT_MS)
-    fsp.stat(candidate.fullPath).then((s) => finish(s.isDirectory() ? candidate : null), () => finish(null))
+    fsp.stat(candidate.fullPath).then(
+      (s) => finish(s.isDirectory() ? candidate : null),
+      () => finish(null)
+    )
   })
 }
 
@@ -33,11 +40,19 @@ export async function GET(req: NextRequest) {
   const partialPathParam = sp.get("partialPath")
   const legacyPathParam = sp.get("path")
   const cwdParam = sp.get("cwd")
-  const trimmedRaw = (partialPathParam ?? legacyPathParam ?? process.env.INFLO_DEFAULT_WORKSPACE ?? os.homedir()).trim()
+  const trimmedRaw = (
+    partialPathParam ??
+    legacyPathParam ??
+    process.env.INFLO_DEFAULT_WORKSPACE ??
+    os.homedir()
+  ).trim()
   if (!trimmedRaw) return NextResponse.json({ error: "Directory path is required" }, { status: 400 })
 
   const resolvedInputPath = isExplicitRelativePath(trimmedRaw)
-    ? path.resolve(expandHomePath(cwdParam?.trim() || process.env.INFLO_DEFAULT_WORKSPACE || process.cwd()), trimmedRaw)
+    ? path.resolve(
+        expandHomePath(cwdParam?.trim() || process.env.INFLO_DEFAULT_WORKSPACE || process.cwd()),
+        trimmedRaw
+      )
     : resolveHostDirectoryPath(trimmedRaw)
 
   const endsWithSeparator =
@@ -57,7 +72,10 @@ export async function GET(req: NextRequest) {
       const code = (err as NodeJS.ErrnoException | undefined)?.code
       if (code === "EACCES" || code === "EPERM") dirents = []
       else if (code === "ENOENT" || code === "ENOTDIR") {
-        return NextResponse.json({ error: "Directory not found", pathMissing: true, parentPath }, { status: 404 })
+        return NextResponse.json(
+          { error: "Directory not found", pathMissing: true, parentPath },
+          { status: 404 }
+        )
       } else throw err
     }
 
@@ -67,7 +85,11 @@ export async function GET(req: NextRequest) {
     const symlinkCandidates: DirEntry[] = []
 
     for (const d of dirents) {
-      if (!d.name.toLowerCase().startsWith(lowerPrefix) || (!showHidden && d.name.startsWith(".")) || d.name.trimEnd() !== d.name) {
+      if (
+        !d.name.toLowerCase().startsWith(lowerPrefix) ||
+        (!showHidden && d.name.startsWith(".")) ||
+        d.name.trimEnd() !== d.name
+      ) {
         continue
       }
       const fullPath = path.join(parentPath, d.name)
@@ -76,7 +98,11 @@ export async function GET(req: NextRequest) {
     }
 
     if (symlinkCandidates.length > 0) {
-      const resolved = await mapConcurrent(symlinkCandidates, MAX_PENDING_SYMLINK_TARGET_STATS, statSymlinkWithTimeout)
+      const resolved = await mapConcurrent(
+        symlinkCandidates,
+        MAX_PENDING_SYMLINK_TARGET_STATS,
+        statSymlinkWithTimeout
+      )
       for (const item of resolved) if (item) entries.push(item)
     }
 
@@ -100,7 +126,10 @@ export async function POST(req: NextRequest) {
   const rawPath = typeof body.path === "string" ? body.path.trim() : ""
   if (!rawPath) return NextResponse.json({ error: "Workspace path is required" }, { status: 400 })
   try {
-    return NextResponse.json({ path: await ensureOrCreateHostDirectory(rawPath, body.createIfMissing === true), valid: true })
+    return NextResponse.json({
+      path: await ensureOrCreateHostDirectory(rawPath, body.createIfMissing === true),
+      valid: true,
+    })
   } catch (err) {
     return jsonError(err, `Failed to access directory: ${rawPath}`, 400)
   }

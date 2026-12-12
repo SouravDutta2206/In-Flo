@@ -1,10 +1,9 @@
-import ChatInterface from "@/components/interface/main-page"
+import WorkspaceShell from "@/features/workspace/workspace-shell"
 
 export default function Home() {
   return (
     <div className="flex h-screen bg-background">
-      <ChatInterface />
+      <WorkspaceShell />
     </div>
   )
 }
-

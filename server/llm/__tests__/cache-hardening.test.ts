@@ -1,10 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import {
-  type Api,
-  type AssistantMessage,
-  type Model,
-} from "@earendil-works/pi-ai"
+import { type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai"
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
 import { Type } from "typebox"
 import { Agent, type AgentTool, type StreamFn } from "@/server/agent/engine"
@@ -13,7 +9,7 @@ import {
   canonicalizeJson,
   hardenProviderPayload,
   type PrefixDriftEvent,
-} from "@/server/llm/cache-hardening"
+} from "@/server/llm/caching/cache-hardening"
 
 function makeModel(api: Api, provider: string, id: string): Model<Api> {
   return {
@@ -49,7 +45,10 @@ test("hardenProviderPayload enforces cache directives across all 4 pi-ai protoco
     {
       system: [{ type: "text", text: "System" }],
       tools: [
-        { name: "read_file", input_schema: { required: ["path"], type: "object", properties: { path: { type: "string" } } } },
+        {
+          name: "read_file",
+          input_schema: { required: ["path"], type: "object", properties: { path: { type: "string" } } },
+        },
       ],
       messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
     },
@@ -93,10 +92,7 @@ test("hardenProviderPayload enforces cache directives across all 4 pi-ai protoco
   ) as Record<string, any>
 
   assert.deepEqual(Object.keys(gemOut.config.systemInstruction), ["parts", "role"])
-  assert.deepEqual(
-    Object.keys(gemOut.config.tools[0].functionDeclarations[0].parameters),
-    ["a", "z"]
-  )
+  assert.deepEqual(Object.keys(gemOut.config.tools[0].functionDeclarations[0].parameters), ["a", "z"])
 })
 
 test("PrefixStabilityTracker allows append-only turns + moving cache_control, flags real mutations", () => {
@@ -208,7 +204,14 @@ test("byte-prefix regression: multi-turn tool loop + wrap-up turn keeps serializ
             api: m.api,
             provider: m.provider,
             model: m.id,
-            usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 10, totalTokens: 30, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            usage: {
+              input: 10,
+              output: 10,
+              cacheRead: 0,
+              cacheWrite: 10,
+              totalTokens: 30,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
             stopReason: "toolUse",
             timestamp: 1000,
           }
@@ -218,7 +221,14 @@ test("byte-prefix regression: multi-turn tool loop + wrap-up turn keeps serializ
             api: m.api,
             provider: m.provider,
             model: m.id,
-            usage: { input: 10, output: 10, cacheRead: 20, cacheWrite: 0, totalTokens: 40, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            usage: {
+              input: 10,
+              output: 10,
+              cacheRead: 20,
+              cacheWrite: 0,
+              totalTokens: 40,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
             stopReason: "stop",
             timestamp: 2000,
           }

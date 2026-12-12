@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createProject, listProjects } from "@/server/db"
-import { getProjectGitInfo } from "@/server/git"
+import { getProjectGitInfo } from "@/server/workspace/git/git-client"
 import { jsonError } from "@/server/http/route-helpers"
-import { mapConcurrent } from "@/server/lib/async-lock"
-import { ensureOrCreateHostDirectory } from "@/server/tools/workspace-guard"
+import { mapConcurrent } from "@/server/infrastructure/async-lock"
+import { ensureOrCreateHostDirectory } from "@/server/workspace/access/workspace-guard"
 
 export const runtime = "nodejs"
 

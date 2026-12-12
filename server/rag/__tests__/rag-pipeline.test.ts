@@ -96,9 +96,11 @@ test("concurrent uploads reuse persisted fileId and unscoped uploads do not wipe
   deleteThread(thread.id)
 })
 
-test("clear all only deletes the composer's attachments, even before a thread exists", async t => {
-  const { createThread, deleteThread, getDb, createDocumentBank, deleteDocumentBank } = await import("@/server/db")
-  const { indexChatAttachment, clearChatAttachments, deleteChatAttachment, indexFileIntoBank } = await import("@/server/rag/documents")
+test("clear all only deletes the composer's attachments, even before a thread exists", async (t) => {
+  const { createThread, deleteThread, getDb, createDocumentBank, deleteDocumentBank } =
+    await import("@/server/db")
+  const { indexChatAttachment, clearChatAttachments, deleteChatAttachment, indexFileIntoBank } =
+    await import("@/server/rag/documents")
   const saved = createThread()
   const other = createThread()
   const bank = createDocumentBank("Keep")
@@ -115,7 +117,8 @@ test("clear all only deletes the composer's attachments, even before a thread ex
     deleteChatAttachment(draft.id)
     deleteChatAttachment(unrelated.id)
   })
-  const exists = (file: { id: string }) => Boolean(getDb().prepare("SELECT original_pdf FROM document_files WHERE id=?").get(file.id))
+  const exists = (file: { id: string }) =>
+    Boolean(getDb().prepare("SELECT original_pdf FROM document_files WHERE id=?").get(file.id))
   clearChatAttachments(null)
   assert.ok([retained, current, draft, unrelated, bankFile].every(exists))
   clearChatAttachments(null, [draft.id, retained.id, bankFile.id])
@@ -128,49 +131,73 @@ test("clear all only deletes the composer's attachments, even before a thread ex
   assert.ok([unrelated, bankFile].every(exists))
 })
 
-test("explicit pages match whole filenames and preserve separately named overlapping files", async t => {
+test("explicit pages match whole filenames and preserve separately named overlapping files", async (t) => {
   const { createThread, deleteThread } = await import("@/server/db")
   const { indexChatAttachment, queryDocuments } = await import("@/server/rag/documents")
   const thread = createThread()
   t.after(() => deleteThread(thread.id))
   const names = ["report.txt", "annual-report.txt", "Q1 report.txt", "report (2).txt"]
-  const files = await Promise.all(names.map(name => indexChatAttachment(name, Buffer.from(name), thread.id)))
-  const read = async (query: string) => (await queryDocuments({ query, fileIds: files.map(f => f.id) })).map(hit => hit.filename)
+  const files = await Promise.all(
+    names.map((name) => indexChatAttachment(name, Buffer.from(name), thread.id))
+  )
+  const read = async (query: string) =>
+    (await queryDocuments({ query, fileIds: files.map((f) => f.id) })).map((hit) => hit.filename)
   assert.deepEqual(await read("Show page 1 of ANNUAL-report.txt."), ["annual-report.txt"])
   assert.deepEqual(await read("Show page 1 of Q1 report.txt"), ["Q1 report.txt"])
   assert.deepEqual(await read("Show page 1 of report (2).txt"), ["report (2).txt"])
-  assert.deepEqual((await read("Compare page 1 of annual-report.txt and report.txt")).sort(), ["annual-report.txt", "report.txt"])
+  assert.deepEqual((await read("Compare page 1 of annual-report.txt and report.txt")).sort(), [
+    "annual-report.txt",
+    "report.txt",
+  ])
 })
 
 test("document tools search attachments and enabled banks even when an inactive bank ID is supplied", async () => {
   const { createDocumentBank, deleteDocumentBank } = await import("@/server/db")
-  const { indexChatAttachment, indexFileIntoBank, deleteChatAttachment } = await import("@/server/rag/documents")
-  const { createDocumentTools } = await import("@/server/tools/knowledge")
-  const { CitationRegistry } = await import("@/server/agent/runtime-store")
+  const { indexChatAttachment, indexFileIntoBank, deleteChatAttachment } =
+    await import("@/server/rag/documents")
+  const { createDocumentTools } = await import("@/server/tools/documents/document-tools")
+  const { CitationRegistry } = await import("@/server/agent/turns/citation-registry")
   const inactive = createDocumentBank("Inactive bank")
   const enabled = createDocumentBank("Enabled bank")
   const query = "Static knowledge cutoff"
-  const attachment = await indexChatAttachment("proposal.txt", Buffer.from(`${query} in the attached proposal.`))
+  const attachment = await indexChatAttachment(
+    "proposal.txt",
+    Buffer.from(`${query} in the attached proposal.`)
+  )
   try {
     await indexFileIntoBank(inactive.id, "inactive.txt", Buffer.from(`${query} in the inactive bank.`))
     await indexFileIntoBank(enabled.id, "enabled.txt", Buffer.from(`${query} in the enabled bank.`))
 
     const citations = new CitationRegistry()
-    const [list, search] = createDocumentTools({ selectedBankIds: [], attachedFiles: [attachment], citations })
+    const [list, search] = createDocumentTools({
+      selectedBankIds: [],
+      attachedFiles: [attachment],
+      citations,
+    })
     const listing = JSON.stringify(await list.execute("list", {}))
     assert.match(listing, /proposal\.txt/)
     assert.doesNotMatch(listing, /Inactive bank|Enabled bank/)
 
     await search.execute("default", { query })
     await search.execute("explicit", { query, bank_ids: [inactive.id] })
-    assert.deepEqual(Object.values(citations.getAll()).map((source) => source.title), ["proposal.txt"])
+    assert.deepEqual(
+      Object.values(citations.getAll()).map((source) => source.title),
+      ["proposal.txt"]
+    )
 
     const enabledCitations = new CitationRegistry()
     const [, scopedSearch] = createDocumentTools({
-      selectedBankIds: [enabled.id], attachedFiles: [attachment], citations: enabledCitations,
+      selectedBankIds: [enabled.id],
+      attachedFiles: [attachment],
+      citations: enabledCitations,
     })
     await scopedSearch.execute("mixed", { query, bank_ids: [inactive.id, enabled.id] })
-    assert.deepEqual(Object.values(enabledCitations.getAll()).map((source) => source.title).sort(), ["enabled.txt", "proposal.txt"])
+    assert.deepEqual(
+      Object.values(enabledCitations.getAll())
+        .map((source) => source.title)
+        .sort(),
+      ["enabled.txt", "proposal.txt"]
+    )
   } finally {
     deleteChatAttachment(attachment.id)
     deleteDocumentBank(inactive.id)
@@ -193,23 +220,34 @@ function createTestPdf(contents: string) {
     return `${String(offset).padStart(10, "0")} 00000 n \n`
   })
   const xref = pdf.length
-  return Buffer.from(`${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
+  return Buffer.from(
+    `${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  )
 }
 
 test("selected PDF pages get stable source numbers even when retrieval misses them or repeats a page", async () => {
-  const { CitationRegistry } = await import("@/server/agent/runtime-store")
+  const { CitationRegistry } = await import("@/server/agent/turns/citation-registry")
   const { createDocumentBank, deleteDocumentBank } = await import("@/server/db")
-  const { formatRagContext, indexFileIntoBank, queryDocuments, registerPdfSources } = await import("@/server/rag/documents")
-  const { serializeCitation } = await import("@/lib/composer-citation")
+  const { formatRagContext, indexFileIntoBank, queryDocuments, registerPdfSources } =
+    await import("@/server/rag/documents")
+  const { serializeCitation } = await import("@/shared/chat/composer-citation")
   const bank = createDocumentBank("Papers")
   try {
     const pdf = createTestPdf("BT /F1 14 Tf 20 260 Td (An indexed passage with context.) Tj ET\n")
     const { file } = await indexFileIntoBank(bank.id, "report.pdf", pdf)
     const selected = serializeCitation({
-      kind: "pdf", documentId: file.id, relativePath: file.name, page: 1, text: "indexed passage",
+      kind: "pdf",
+      documentId: file.id,
+      relativePath: file.name,
+      page: 1,
+      text: "indexed passage",
     })
     const workspace = serializeCitation({
-      kind: "pdf", workspaceRoot: "D:/Work", relativePath: file.name, page: 37, text: "Unindexed selection",
+      kind: "pdf",
+      workspaceRoot: "D:/Work",
+      relativePath: file.name,
+      page: 37,
+      text: "Unindexed selection",
     })
     const prompt = `Compare ${workspace} with ${selected} and ${workspace}`
     const citations = new CitationRegistry()
@@ -221,9 +259,10 @@ test("selected PDF pages get stable source numbers even when retrieval misses th
     const context = formatRagContext([hit, hit, nextPage], citations)
     assert.deepEqual(context.match(/\[\d+\]/g), ["[2]", "[2]", "[3]"])
     const sources = citations.getAll()
-    assert.deepEqual(Object.values(sources).map(source => source.url), [
-      "report.pdf#page=37", "bank://Papers/report.pdf#page=1", "bank://Papers/report.pdf#page=2",
-    ])
+    assert.deepEqual(
+      Object.values(sources).map((source) => source.url),
+      ["report.pdf#page=37", "bank://Papers/report.pdf#page=1", "bank://Papers/report.pdf#page=2"]
+    )
     assert.equal(sources["2"].snippet, "indexed passage")
   } finally {
     deleteDocumentBank(bank.id)
@@ -260,8 +299,9 @@ test("a PDF attachment with no text can still be opened and deduplicated", async
   try {
     assert.equal(file.chunks, 0)
     assert.equal((await indexChatAttachment("empty-page.pdf", pdf)).id, file.id)
-    const row = getDb().prepare("SELECT original_pdf FROM document_files WHERE id = ?")
-      .get(file.id) as { original_pdf: Uint8Array }
+    const row = getDb().prepare("SELECT original_pdf FROM document_files WHERE id = ?").get(file.id) as {
+      original_pdf: Uint8Array
+    }
     assert.deepEqual(Buffer.from(row.original_pdf), pdf)
   } finally {
     deleteChatAttachment(file.id)
@@ -269,7 +309,7 @@ test("a PDF attachment with no text can still be opened and deduplicated", async
 })
 
 test("offline inference returns no vector instead of caching a lexical substitute", async () => {
-  const { dotProduct, embedQuery, clearQueryEmbedCache } = await import("@/server/rag/embeddings")
+  const { dotProduct, embedQuery, clearQueryEmbedCache } = await import("@/server/rag/embeddings/embeddings")
   clearQueryEmbedCache()
 
   const a = new Float32Array([0.6, 0.8])
@@ -284,12 +324,8 @@ test("offline inference returns no vector instead of caching a lexical substitut
 
 test("end-to-end indexing, content-hash dedup, offline BM25, and cache invalidation", async () => {
   const { createDocumentBank, deleteDocumentBank } = await import("@/server/db")
-  const {
-    indexFileIntoBank,
-    queryDocuments,
-    deleteFileFromBank,
-    invalidateVectorCache,
-  } = await import("@/server/rag/documents")
+  const { indexFileIntoBank, queryDocuments, deleteFileFromBank, invalidateVectorCache } =
+    await import("@/server/rag/documents")
 
   const bank = createDocumentBank("Engineering Docs")
 
@@ -303,10 +339,9 @@ test("end-to-end indexing, content-hash dedup, offline BM25, and cache invalidat
     "utf-8"
   )
   const doc2 = Buffer.from(
-    [
-      "# Frontend Styling",
-      "The composer attachment strip collapses after three uploaded documents.",
-    ].join("\n"),
+    ["# Frontend Styling", "The composer attachment strip collapses after three uploaded documents."].join(
+      "\n"
+    ),
     "utf-8"
   )
 
@@ -341,24 +376,44 @@ test("end-to-end indexing, content-hash dedup, offline BM25, and cache invalidat
 })
 
 test("long Markdown keeps heading ancestry, fences and table headers across the old 4000-character boundary", async () => {
-  const { buildChunksFromPages, extractDocumentPages, cleanPdfPages } = await import("@/server/rag/chunking")
-  const text = "# Guide\n" + "Paragraph. ".repeat(450) + "\n## Config\n```ts\nconst limit = 10\n```\n" +
-    "| Option | Default |\n|---|---|\n" + "| max_connections | 10 |\n".repeat(80)
+  const { buildChunksFromPages } = await import("@/server/rag/ingestion/chunking")
+  const { extractDocumentPages, cleanPdfPages } = await import("@/server/documents/extraction/document-pages")
+  const text =
+    "# Guide\n" +
+    "Paragraph. ".repeat(450) +
+    "\n## Config\n```ts\nconst limit = 10\n```\n" +
+    "| Option | Default |\n|---|---|\n" +
+    "| max_connections | 10 |\n".repeat(80)
   const pages = await extractDocumentPages("guide.md", Buffer.from(text))
   assert.equal(pages.length, 1)
   const { chunks } = buildChunksFromPages("guide.md", pages)
-  assert.ok(chunks.some(c => c.content.includes("```ts\nconst limit = 10\n```")))
-  const tables = chunks.filter(c => c.content.includes("max_connections"))
+  assert.ok(chunks.some((c) => c.content.includes("```ts\nconst limit = 10\n```")))
+  const tables = chunks.filter((c) => c.content.includes("max_connections"))
   assert.ok(tables.length > 1)
-  assert.ok(tables.every(c => c.content.startsWith("Section: Guide > Config\n| Option | Default |")))
-  const pdf = cleanPdfPages([["Header", "First", "Footer"], [""], ["Header", "Third", "Footer"], ["Header", "Fourth", "Footer"]])
-  assert.deepEqual(pdf, [{ page: 1, text: "First" }, { page: 3, text: "Third" }, { page: 4, text: "Fourth" }])
+  assert.ok(tables.every((c) => c.content.startsWith("Section: Guide > Config\n| Option | Default |")))
+  const pdf = cleanPdfPages([
+    ["Header", "First", "Footer"],
+    [""],
+    ["Header", "Third", "Footer"],
+    ["Header", "Fourth", "Footer"],
+  ])
+  assert.deepEqual(pdf, [
+    { page: 1, text: "First" },
+    { page: 3, text: "Third" },
+    { page: 4, text: "Fourth" },
+  ])
 })
 
 test("selections never swallow question terms, and follow-ups use only the previous subject", async () => {
-  const { prepareQuery } = await import("@/server/rag/retrieval")
-  const { serializeCitation } = await import("@/lib/composer-citation")
-  const quote = serializeCitation({ kind: "pdf", documentId: "book", relativePath: "book.pdf", page: 9, text: "Transformer ".repeat(200) })
+  const { prepareQuery } = await import("@/server/rag/retrieval/search")
+  const { serializeCitation } = await import("@/shared/chat/composer-citation")
+  const quote = serializeCitation({
+    kind: "pdf",
+    documentId: "book",
+    relativePath: "book.pdf",
+    page: 9,
+    text: "Transformer ".repeat(200),
+  })
   const query = prepareQuery(quote + " How does this differ from recurrent networks?")
   assert.equal(query.primary, "How does this differ from recurrent networks?")
   assert.match(query.secondary, /Transformer/)
@@ -370,43 +425,75 @@ test("selections never swallow question terms, and follow-ups use only the previ
 test("selected pages, adjacent exceptions and page ranges stay scoped, budgeted and individually citable", async () => {
   const { createDocumentBank, getDb, deleteDocumentBank } = await import("@/server/db")
   const { indexFileIntoBank, queryDocuments, formatRagContext } = await import("@/server/rag/documents")
-  const { CitationRegistry } = await import("@/server/agent/runtime-store")
-  const { serializeCitation } = await import("@/lib/composer-citation")
+  const { CitationRegistry } = await import("@/server/agent/turns/citation-registry")
+  const { serializeCitation } = await import("@/shared/chat/composer-citation")
   const bank = createDocumentBank("Contracts")
   try {
     const pdf = createTestPdf("BT /F1 12 Tf 20 240 Td (Written notice required.) Tj ET\n")
     const { file } = await indexFileIntoBank(bank.id, "terms.pdf", pdf)
     const db = getDb()
-    db.prepare(`INSERT INTO document_chunks (id,file_id,bank_id,filename,page,chunk_index,content,embedding)
-      SELECT 'exception',file_id,bank_id,filename,2,1,'Except in cases of fraud.',embedding FROM document_chunks WHERE file_id=?`).run(file.id)
-    const search = (query: string, tokenBudget = 2500) => queryDocuments({ bankIds: [bank.id], query, tokenBudget })
-    const quote = serializeCitation({ kind: "pdf", documentId: file.id, relativePath: file.name, page: 1, text: "Written notice" })
+    db.prepare(
+      `INSERT INTO document_chunks (id,file_id,bank_id,filename,page,chunk_index,content,embedding)
+      SELECT 'exception',file_id,bank_id,filename,2,1,'Except in cases of fraud.',embedding FROM document_chunks WHERE file_id=?`
+    ).run(file.id)
+    const search = (query: string, tokenBudget = 2500) =>
+      queryDocuments({ bankIds: [bank.id], query, tokenBudget })
+    const quote = serializeCitation({
+      kind: "pdf",
+      documentId: file.id,
+      relativePath: file.name,
+      page: 1,
+      text: "Written notice",
+    })
     const hits = await search(quote + " Explain")
-    assert.deepEqual(hits.map(h => h.page), [1, 2])
+    assert.deepEqual(
+      hits.map((h) => h.page),
+      [1, 2]
+    )
     const registry = new CitationRegistry()
     formatRagContext(hits, registry)
     assert.equal(registry.getAll()["2"].pdf?.page, 2)
-    assert.deepEqual((await search("pages 1-2")).map(h => h.page), [1, 2])
-    assert.deepEqual((await search("What does page 2 say?")).map(h => h.page), [2])
+    assert.deepEqual(
+      (await search("pages 1-2")).map((h) => h.page),
+      [1, 2]
+    )
+    assert.deepEqual(
+      (await search("What does page 2 say?")).map((h) => h.page),
+      [2]
+    )
     assert.deepEqual(await search("page 37"), [])
     assert.deepEqual(await search("nonexistentquasar"), [])
     assert.deepEqual(await queryDocuments({ query: quote, fileIds: [file.id] }), [])
     const tiny = await search("written notice", 27)
     assert.equal(tiny.length, 1)
     assert.ok(formatRagContext(tiny, new CitationRegistry()).length <= 27 * 3.5)
-    db.prepare("UPDATE document_chunks SET content=? WHERE file_id=? AND page=1").run("long passage ".repeat(60), file.id)
+    db.prepare("UPDATE document_chunks SET content=? WHERE file_id=? AND page=1").run(
+      "long passage ".repeat(60),
+      file.id
+    )
     const comparison = await search("Compare pages 1 and 2", 120)
-    assert.deepEqual(comparison.map(hit => hit.page), [1, 2])
+    assert.deepEqual(
+      comparison.map((hit) => hit.page),
+      [1, 2]
+    )
     assert.match(comparison[1].content, /fraud/)
     assert.ok(formatRagContext(comparison, new CitationRegistry()).length <= 120 * 3.5)
     await indexFileIntoBank(bank.id, "other.pdf", pdf)
     const pair = await search("Compare page 1 of terms.pdf and other.pdf", 120)
-    assert.deepEqual(pair.map(hit => hit.filename).sort(), ["other.pdf", "terms.pdf"])
+    assert.deepEqual(pair.map((hit) => hit.filename).sort(), ["other.pdf", "terms.pdf"])
     const followUp = await queryDocuments({
-      bankIds: [bank.id], query: "What about page 2?", previous: "Read the agreement", priorFileIds: [file.id],
+      bankIds: [bank.id],
+      query: "What about page 2?",
+      previous: "Read the agreement",
+      priorFileIds: [file.id],
     })
-    assert.deepEqual(followUp.map(hit => hit.page), [2])
-  } finally { deleteDocumentBank(bank.id) }
+    assert.deepEqual(
+      followUp.map((hit) => hit.page),
+      [2]
+    )
+  } finally {
+    deleteDocumentBank(bank.id)
+  }
 })
 
 test("neighbors merge without overlap and same-name files remain independently searchable", async () => {
@@ -416,24 +503,32 @@ test("neighbors merge without overlap and same-name files remain independently s
   try {
     const text = "preceding ".repeat(60) + "unique overlap marker " + "surrounding ".repeat(50)
     for (const bank of banks) await indexFileIntoBank(bank.id, "report.txt", Buffer.from(text))
-    const hits = await queryDocuments({ query: "Compare unique overlap marker", bankIds: banks.map(b => b.id) })
+    const hits = await queryDocuments({
+      query: "Compare unique overlap marker",
+      bankIds: banks.map((b) => b.id),
+    })
     assert.equal(hits.length, 2)
     assert.notEqual(hits[0].fileId, hits[1].fileId)
-    assert.ok(hits.every(hit => hit.content === text.trim()))
-  } finally { banks.forEach(b => deleteDocumentBank(b.id)) }
+    assert.ok(hits.every((hit) => hit.content === text.trim()))
+  } finally {
+    banks.forEach((b) => deleteDocumentBank(b.id))
+  }
 })
 
 test("read and outline tools reject out-of-scope IDs and paginate within the enabled file", async () => {
   const { indexChatAttachment, deleteChatAttachment } = await import("@/server/rag/documents")
-  const { createDocumentTools } = await import("@/server/tools/knowledge")
-  const { CitationRegistry } = await import("@/server/agent/runtime-store")
-  const file = await indexChatAttachment("outline.md", Buffer.from(Array.from({ length: 12 }, (_, i) => "# Part " + i + "\nbody " + i).join("\n")))
+  const { createDocumentTools } = await import("@/server/tools/documents/document-tools")
+  const { CitationRegistry } = await import("@/server/agent/turns/citation-registry")
+  const file = await indexChatAttachment(
+    "outline.md",
+    Buffer.from(Array.from({ length: 12 }, (_, i) => "# Part " + i + "\nbody " + i).join("\n"))
+  )
   const other = await indexChatAttachment("private.txt", Buffer.from("Private data"))
   try {
     const citations = new CitationRegistry()
     const tools = createDocumentTools({ selectedBankIds: [], attachedFiles: [file], citations })
     const execute = async (name: string, file_id: string, offset = 0) =>
-      JSON.stringify((await tools.find(t => t.name === name)!.execute("test", { file_id, offset })).content)
+      JSON.stringify((await tools.find((t) => t.name === name)!.execute("test", { file_id, offset })).content)
     for (const name of ["read_document", "get_document_outline"]) {
       assert.match(await execute(name, other.id), /unavailable/)
     }
@@ -450,23 +545,34 @@ test("read and outline tools reject out-of-scope IDs and paginate within the ena
 test("versioned migration rebuilds from retained originals and preserves IDs without fabricating vectors", async () => {
   const { getDb } = await import("@/server/db")
   const { indexChatAttachment, deleteChatAttachment, queryDocuments } = await import("@/server/rag/documents")
-  const { INDEX_VERSION, scheduleIndexRefresh } = await import("@/server/rag/indexing")
+  const { INDEX_VERSION, scheduleIndexRefresh } = await import("@/server/rag/ingestion/indexing")
   const file = await indexChatAttachment("legacy.txt", Buffer.from("Original evidence"))
   const db = getDb()
   try {
     db.prepare("UPDATE document_files SET index_version=0,embedding_model='legacy' WHERE id=?").run(file.id)
-    db.prepare("UPDATE document_chunks SET content='stale',embedding=x'00000000' WHERE file_id=?").run(file.id)
+    db.prepare("UPDATE document_chunks SET content='stale',embedding=x'00000000' WHERE file_id=?").run(
+      file.id
+    )
     await scheduleIndexRefresh(file.id)
-    const row = db.prepare(`SELECT index_version,embedding_model,length(embedding) AS size
-      FROM document_files f JOIN document_chunks c ON c.file_id=f.id WHERE f.id=?`).get(file.id)
+    const row = db
+      .prepare(
+        `SELECT index_version,embedding_model,length(embedding) AS size
+      FROM document_files f JOIN document_chunks c ON c.file_id=f.id WHERE f.id=?`
+      )
+      .get(file.id)
     assert.deepEqual({ ...row }, { index_version: INDEX_VERSION, embedding_model: null, size: 0 })
-    assert.equal((await queryDocuments({ fileIds: [file.id], query: "original" }))[0].content, "Original evidence")
+    assert.equal(
+      (await queryDocuments({ fileIds: [file.id], query: "original" }))[0].content,
+      "Original evidence"
+    )
     db.prepare("UPDATE document_files SET index_version=0,source_text=NULL WHERE id=?").run(file.id)
     await scheduleIndexRefresh(file.id)
     assert.equal((await queryDocuments({ fileIds: [file.id], query: "original" }))[0].fileId, file.id)
     const restored = await indexChatAttachment(file.name, Buffer.from("Original evidence"))
     assert.equal(restored.id, file.id)
-  } finally { deleteChatAttachment(file.id) }
+  } finally {
+    deleteChatAttachment(file.id)
+  }
 })
 
 test("punctuated identifiers outrank token-equivalent distractors even after long instructions", async () => {
@@ -476,38 +582,64 @@ test("punctuated identifiers outrank token-equivalent distractors even after lon
   try {
     await indexFileIntoBank(bank.id, "one.txt", Buffer.from("ERR-42 ERR-42 ERR-42"))
     await indexFileIntoBank(bank.id, "two.txt", Buffer.from("Resolver failed with ERR_42"))
-    const prefix = "Explain exactly which issue caused our running application unexpected failures during the last scheduled deployment including possible causes related services obvious warnings expected behavior and any relevant recommendations regarding "
+    const prefix =
+      "Explain exactly which issue caused our running application unexpected failures during the last scheduled deployment including possible causes related services obvious warnings expected behavior and any relevant recommendations regarding "
     const [best] = await queryDocuments({ bankIds: [bank.id], query: prefix + "ERR_42" })
     assert.equal(best.filename, "two.txt")
-  } finally { deleteDocumentBank(bank.id) }
+  } finally {
+    deleteDocumentBank(bank.id)
+  }
 })
 
-test("agent turn shares source IDs across automatic retrieval, optional page reads and persisted replies", async t => {
-  const { runAgentTurn } = await import("@/server/agent/runner")
+test("agent turn shares source IDs across automatic retrieval, optional page reads and persisted replies", async (t) => {
+  const { runAgentTurn } = await import("@/server/agent/builtin/run-turn")
   const { createThread, deleteThread, getThreadWithMessages } = await import("@/server/db")
   const { indexChatAttachment } = await import("@/server/rag/documents")
-  const { serializeCitation } = await import("@/lib/composer-citation")
+  const { serializeCitation } = await import("@/shared/chat/composer-citation")
   const thread = createThread({ space: "chat" })
   t.after(() => deleteThread(thread.id))
-  const selected = await indexChatAttachment("report.pdf",
-    createTestPdf("BT /F1 12 Tf 20 240 Td (Shipping takes five days.) Tj ET\n"), thread.id)
-  const extra = await indexChatAttachment("exception.txt", Buffer.from("Rush orders arrive tomorrow."), thread.id)
-  const quote = serializeCitation({ kind: "pdf", relativePath: selected.name, documentId: selected.id, page: 1, text: "Shipping takes five days." })
+  const selected = await indexChatAttachment(
+    "report.pdf",
+    createTestPdf("BT /F1 12 Tf 20 240 Td (Shipping takes five days.) Tj ET\n"),
+    thread.id
+  )
+  const extra = await indexChatAttachment(
+    "exception.txt",
+    Buffer.from("Rush orders arrive tomorrow."),
+    thread.id
+  )
+  const quote = serializeCitation({
+    kind: "pdf",
+    relativePath: selected.name,
+    documentId: selected.id,
+    page: 1,
+    text: "Shipping takes five days.",
+  })
   const requests: string[] = []
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     if (url.endsWith("/api/show")) return Response.json({ capabilities: ["completion", "tools"] })
     assert.ok(url.endsWith("/api/chat"))
     const body = JSON.parse(String(init.body))
     requests.push(body.messages.at(-1).content)
-    const message = requests.length === 1
-      ? { tool_calls: [{ function: { name: "read_document", arguments: { file_id: extra.id, page: 1 } } }] }
-      : { content: "Standard shipping takes five days [1]. Rush orders arrive tomorrow [2]." }
+    const message =
+      requests.length === 1
+        ? { tool_calls: [{ function: { name: "read_document", arguments: { file_id: extra.id, page: 1 } } }] }
+        : { content: "Standard shipping takes five days [1]. Rush orders arrive tomorrow [2]." }
     return Response.json({ message: { role: "assistant", ...message }, done: true })
   })
   const result = await runAgentTurn({
-    threadId: thread.id, userContent: "Explain this " + quote, modelId: "test-docs", provider: "ollama",
-    space: "chat", enabledToolGroups: ["documents"], approvalPolicy: "ask", workspacePath: null,
-    selectedDocumentBanks: [], attachedFiles: [selected, extra], signal: new AbortController().signal, emit() {},
+    threadId: thread.id,
+    userContent: "Explain this " + quote,
+    modelId: "test-docs",
+    provider: "ollama",
+    space: "chat",
+    enabledToolGroups: ["documents"],
+    approvalPolicy: "ask",
+    workspacePath: null,
+    selectedDocumentBanks: [],
+    attachedFiles: [selected, extra],
+    signal: new AbortController().signal,
+    emit() {},
   })
   assert.equal(result.status, "completed")
   assert.equal(requests.length, 2)

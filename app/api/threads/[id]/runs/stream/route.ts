@@ -1,15 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
-import { getRunManager } from "@/server/agent/run-manager"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 import { streamLiveRunSse } from "@/server/http/sse"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function GET(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   ensureAgentRuntimeInitialized()
   const { id: threadId } = await context.params
   const runId = req.nextUrl.searchParams.get("runId")

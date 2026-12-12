@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
-import { getRunManager } from "@/server/agent/run-manager"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getOllamaBaseUrl } from "@/server/llm/pi-adapter"
+import { getOllamaBaseUrl } from "@/server/llm/adapters/pi-adapter"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"

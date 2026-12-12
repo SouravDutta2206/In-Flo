@@ -34,11 +34,13 @@ app.bat
 # electron & packaging
 /electron/
 electron-builder.yml
-types/electron.d.ts
 scripts/build-electron.mjs
 scripts/generate-icons.mjs
 scripts/prepare-standalone.mjs
 scripts/run-electron-prod.mjs
 
 # internal docs
-/docs/
+/docs/*
+!/docs/architecture/
+/test-results/
+/playwright-report/

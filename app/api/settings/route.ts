@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
-import {
-  getClientSettings,
-  setSettingValue,
-  updateAppPreferences,
-  updateProviderSettings,
-} from "@/server/db"
-import { syncAgentsForApiKeyChange } from "@/server/agent/auth/shared-api-keys"
+import { getClientSettings, setSettingValue, updateAppPreferences, updateProviderSettings } from "@/server/db"
+import { syncAgentsForApiKeyChange } from "@/server/agent/auth/credentials/shared-api-keys"
 import { isValidThinkingLevel, jsonError } from "@/server/http/route-helpers"
-import { getConfiguredOllamaNumCtx, getOllamaBaseUrl } from "@/server/llm/pi-adapter"
+import { getConfiguredOllamaNumCtx, getOllamaBaseUrl } from "@/server/llm/adapters/pi-adapter"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -49,8 +44,7 @@ export async function PATCH(req: NextRequest) {
         clearKey: Boolean(u.clearKey),
         models: Array.isArray(u.models) ? u.models.map(String) : undefined,
       })
-      const cleared =
-        Boolean(u.clearKey) || (typeof u.apiKey === "string" && u.apiKey.trim() === "")
+      const cleared = Boolean(u.clearKey) || (typeof u.apiKey === "string" && u.apiKey.trim() === "")
       if (hasKeyUpdate && provider) {
         await syncAgentsForApiKeyChange(provider, cleared)
       }
@@ -69,31 +63,22 @@ export async function PATCH(req: NextRequest) {
       activeModel: typeof body.activeModel === "string" ? body.activeModel : undefined,
       activeProvider: typeof body.activeProvider === "string" ? body.activeProvider : undefined,
       thinkingLevel: isValidThinkingLevel(body.thinkingLevel) ? body.thinkingLevel : undefined,
-      geminiFreeTier:
-        typeof body.geminiFreeTier === "boolean" ? body.geminiFreeTier : undefined,
-      nvidiaRateLimit:
-        typeof body.nvidiaRateLimit === "boolean" ? body.nvidiaRateLimit : undefined,
-      defaultWorkspace:
-        typeof body.defaultWorkspace === "string" ? body.defaultWorkspace : undefined,
+      geminiFreeTier: typeof body.geminiFreeTier === "boolean" ? body.geminiFreeTier : undefined,
+      nvidiaRateLimit: typeof body.nvidiaRateLimit === "boolean" ? body.nvidiaRateLimit : undefined,
+      defaultWorkspace: typeof body.defaultWorkspace === "string" ? body.defaultWorkspace : undefined,
       approvalPolicy:
         body.approvalPolicy === "ask" ||
         body.approvalPolicy === "auto-edits" ||
         body.approvalPolicy === "auto-all"
           ? body.approvalPolicy
           : undefined,
-      enabledToolGroups: Array.isArray(body.enabledToolGroups)
-        ? body.enabledToolGroups
-        : undefined,
+      enabledToolGroups: Array.isArray(body.enabledToolGroups) ? body.enabledToolGroups : undefined,
       cacheRetention:
-        body.cacheRetention === "short" ||
-        body.cacheRetention === "long" ||
-        body.cacheRetention === "none"
+        body.cacheRetention === "short" || body.cacheRetention === "long" || body.cacheRetention === "none"
           ? body.cacheRetention
           : undefined,
       idleCompactionEnabled:
-        typeof body.idleCompactionEnabled === "boolean"
-          ? body.idleCompactionEnabled
-          : undefined,
+        typeof body.idleCompactionEnabled === "boolean" ? body.idleCompactionEnabled : undefined,
     })
 
     return buildSettingsResponse()

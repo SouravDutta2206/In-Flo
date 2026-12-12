@@ -1,10 +1,10 @@
-export { Agent } from "./agent"
+export { Agent } from "@/server/agent/engine/agent"
 export {
   DEFAULT_AGENT_IDENTITY,
   runAgentLoop,
   runAgentLoopContinue,
   type AgentEventEmit,
-} from "./agent-loop"
+} from "@/server/agent/engine/agent-loop"
 export type {
   AfterToolCallContext,
   AfterToolCallResult,
@@ -34,4 +34,4 @@ export type {
   StreamFn,
   ThinkingLevel,
   ToolExecutionMode,
-} from "./types"
+} from "@/server/agent/engine/types"

@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { extractHistoricalItems } from "@/server/agent/handoff"
-import type { AgentMessage } from "@/types/agent"
+import { extractHistoricalItems } from "@/server/agent/recovery/handoff"
+import type { AgentMessage } from "@/shared/contracts/chat/messages"
 
 test("extractHistoricalItems separates multiple assistant text parts with blank lines", () => {
   const msg: AgentMessage = {
@@ -15,7 +15,13 @@ test("extractHistoricalItems separates multiple assistant text parts with blank 
     createdAt: new Date().toISOString(),
     parts: [
       { type: "text", text: "First chunk." },
-      { type: "tool_call", callId: "c1", name: "git status", args: { command: "git status" }, status: "done" },
+      {
+        type: "tool_call",
+        callId: "c1",
+        name: "git status",
+        args: { command: "git status" },
+        status: "done",
+      },
       { type: "text", text: "Second chunk." },
       { type: "text", text: "Final summary." },
     ],

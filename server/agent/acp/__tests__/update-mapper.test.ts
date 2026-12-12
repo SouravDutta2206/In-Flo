@@ -1,20 +1,33 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { TurnMessageAccumulator } from "../../turn-accumulator"
-import { RunEventBus, type LiveRun } from "../../run-event-bus"
-import { AcpClientCallbackManager } from "../client-callbacks"
-import { createAcpSessionUpdateHandler, type AcpUpdateHandlerContext } from "../update-mapper"
-import type { RunEvent } from "@/types/agent"
+import { TurnMessageAccumulator } from "@/server/agent/turns/turn-accumulator"
+import { RunEventBus, type LiveRun } from "@/server/agent/runs/run-event-bus"
+import { AcpClientCallbackManager } from "@/server/agent/acp/connection/client-callbacks"
+import {
+  createAcpSessionUpdateHandler,
+  type AcpUpdateHandlerContext,
+} from "@/server/agent/acp/connection/update-mapper"
+import type { RunEvent } from "@/shared/contracts/runs/events"
 
 function toolSession() {
   const events: RunEvent[] = []
   const accumulator = new TurnMessageAccumulator({
-    threadId: "thread", runId: "run", agentId: "agent", modelId: "model", provider: "acp", ephemeral: true,
+    threadId: "thread",
+    runId: "run",
+    agentId: "agent",
+    modelId: "model",
+    provider: "acp",
+    ephemeral: true,
   })
   const handle = createAcpSessionUpdateHandler({
     pooled: { callbacks: new AcpClientCallbackManager(process.cwd()) } as AcpUpdateHandlerContext["pooled"],
-    dbSessionId: "session", agentId: "agent", accumulator, toolStartTimes: new Map(),
-    emit: event => events.push(event), onStreamingStarted() {}, onContextUsage() {},
+    dbSessionId: "session",
+    agentId: "agent",
+    accumulator,
+    toolStartTimes: new Map(),
+    emit: (event) => events.push(event),
+    onStreamingStarted() {},
+    onContextUsage() {},
   })
   return {
     send: (update: Record<string, unknown>) => handle({ update: { toolCallId: "git", ...update } }),
@@ -27,26 +40,34 @@ test("OpenCode displays content instead of raw execution metadata", () => {
   const { send, part, events } = toolSession()
   send({ sessionUpdate: "tool_call", status: "pending" })
   send({
-    sessionUpdate: "tool_call_update", status: "completed",
+    sessionUpdate: "tool_call_update",
+    status: "completed",
     content: [{ type: "content", content: { type: "text", text: "On branch test" } }],
     rawOutput: { metadata: { status: "completed", exit: 0 } },
   })
   assert.equal(part()?.output, "On branch test")
-  assert.equal(events.find(e => e.type === "tool_end")?.output, "On branch test")
+  assert.equal(events.find((e) => e.type === "tool_end")?.output, "On branch test")
 })
 
 test("Codex terminal deltas accumulate before and after completion", () => {
   const { send, part, events } = toolSession()
-  const append = (data: string) => send({
-    sessionUpdate: "tool_call_update", _meta: { terminal_output_delta: { terminal_id: "git", data } },
-  })
+  const append = (data: string) =>
+    send({
+      sessionUpdate: "tool_call_update",
+      _meta: { terminal_output_delta: { terminal_id: "git", data } },
+    })
   send({ sessionUpdate: "tool_call", content: [{ type: "terminal", terminalId: "git" }] })
   append("## test")
   send({ sessionUpdate: "tool_call_update", status: "completed" })
   append("...origin/test\n")
   assert.equal(part()?.status, "done")
   assert.equal(part()?.output, "## test...origin/test\n")
-  assert.deepEqual(events.at(-1), { type: "tool_update", callId: "git", output: "...origin/test\n", append: true })
+  assert.deepEqual(events.at(-1), {
+    type: "tool_update",
+    callId: "git",
+    output: "...origin/test\n",
+    append: true,
+  })
 })
 
 test("interleaved terminal streams send deltas live and retain one snapshot per tool for replay", () => {
@@ -63,7 +84,11 @@ test("interleaved terminal streams send deltas live and retain one snapshot per 
   const chunk = "a".repeat(256)
   for (let i = 0; i < 2000; i++) {
     send({ sessionUpdate: "tool_call_update", _meta: { terminal_output_delta: { data: chunk } } })
-    send({ sessionUpdate: "tool_call_update", toolCallId: "other", _meta: { terminal_output_delta: { data: "b" } } })
+    send({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "other",
+      _meta: { terminal_output_delta: { data: "b" } },
+    })
   }
   for (const event of events) bus.pushEvent(run, event)
   unsubscribe()
@@ -71,7 +96,7 @@ test("interleaved terminal streams send deltas live and retain one snapshot per 
   assert.equal(run.events.length, 5)
   assert.equal(run.events[0].event.type, "run_started")
   const replay: RunEvent[] = []
-  bus.subscribeRunEvents(run, 1500, entry => replay.push(entry.event))()
+  bus.subscribeRunEvents(run, 1500, (entry) => replay.push(entry.event))()
   assert.deepEqual(replay, [
     { type: "tool_update", callId: "git", output: chunk.repeat(2000) },
     { type: "tool_update", callId: "other", output: "b".repeat(2000) },

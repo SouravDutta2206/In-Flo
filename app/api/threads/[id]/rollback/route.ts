@@ -1,15 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
-import { rollbackThreadToOrdinal } from "@/server/agent/checkpoints"
+import { rollbackThreadToOrdinal } from "@/server/agent/recovery/checkpoints"
 import { getThreadWithMessages } from "@/server/db"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   ensureAgentRuntimeInitialized()
   const { id: threadId } = await context.params
   const body = await req.json().catch(() => null)

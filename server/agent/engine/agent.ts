@@ -14,7 +14,7 @@ import {
   type ThinkingBudgets,
   type Transport,
 } from "@earendil-works/pi-ai"
-import { runAgentLoop, runAgentLoopContinue } from "./agent-loop"
+import { runAgentLoop, runAgentLoopContinue } from "@/server/agent/engine/agent-loop"
 import type {
   AgentContext,
   AgentEvent,
@@ -29,7 +29,7 @@ import type {
   QueueMode,
   StreamFn,
   ToolExecutionMode,
-} from "./types"
+} from "@/server/agent/engine/types"
 
 function defaultConvertToLlm(messages: AgentMessage[]): Message[] {
   return messages.filter(
@@ -73,10 +73,7 @@ interface MutableAgentState extends AgentState {
 function createMutableAgentState(initialState?: AgentInitialState): MutableAgentState {
   let tools: AgentTool<any>[] = initialState?.tools?.slice() ?? []
   let messages: AgentMessage[] = initialState?.messages?.slice() ?? []
-  const initialMessage = createInitialSystemMessage(
-    initialState?.systemPrompt,
-    tools.map(toToolDeclaration)
-  )
+  const initialMessage = createInitialSystemMessage(initialState?.systemPrompt, tools.map(toToolDeclaration))
   if (messages[0]?.role !== "system" && initialMessage) {
     messages.unshift(initialMessage)
   }
@@ -257,10 +254,7 @@ export class Agent {
     this.clearSteeringQueue()
   }
 
-  async prompt(
-    input: string | AgentMessage | AgentMessage[],
-    images?: ImageContent[]
-  ): Promise<void> {
+  async prompt(input: string | AgentMessage | AgentMessage[], images?: ImageContent[]): Promise<void> {
     if (this.activeRun) {
       throw new Error(
         "Agent is already processing a prompt. Use steer() to queue messages, or wait for completion."
@@ -337,9 +331,7 @@ export class Agent {
     }
   }
 
-  private createLoopConfig(
-    options: { skipInitialSteeringPoll?: boolean } = {}
-  ): AgentLoopConfig {
+  private createLoopConfig(options: { skipInitialSteeringPoll?: boolean } = {}): AgentLoopConfig {
     let skipInitialSteeringPoll = options.skipInitialSteeringPoll === true
     return {
       model: this._state.model,

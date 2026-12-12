@@ -35,10 +35,7 @@ export type StreamFn = (
 export type ToolExecutionMode = "sequential" | "parallel"
 export type QueueMode = "all" | "one-at-a-time"
 
-export type AgentToolCall = Extract<
-  AssistantMessage["content"][number],
-  { type: "toolCall" }
->
+export type AgentToolCall = Extract<AssistantMessage["content"][number], { type: "toolCall" }>
 
 export interface BeforeToolCallResult {
   block?: boolean
@@ -97,10 +94,7 @@ export interface PrepareNextTurnContext extends AgentTurnContext {}
 export interface AgentLoopConfig extends SimpleStreamOptions {
   model: Model<any>
   convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>
-  transformContext?: (
-    messages: AgentMessage[],
-    signal?: AbortSignal
-  ) => Promise<AgentMessage[]>
+  transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>
   getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined
   finishTurn?: FinishTurn
   prepareNextTurn?: (
@@ -158,14 +152,10 @@ export type AgentToolUpdateCallback<T = any> = (partialResult: AgentToolResult<T
 
 type IsAny<T> = boolean extends (T extends never ? true : false) ? true : false
 
-export type AgentToolParams<TParameters> = IsAny<TParameters> extends true
-  ? any
-  : TParameters extends TSchema
-    ? Static<TParameters>
-    : unknown
+export type AgentToolParams<TParameters> =
+  IsAny<TParameters> extends true ? any : TParameters extends TSchema ? Static<TParameters> : unknown
 
-export interface AgentTool<TParameters extends object = object, TDetails = any>
-  extends Tool<TParameters> {
+export interface AgentTool<TParameters extends object = object, TDetails = any> extends Tool<TParameters> {
   label: string
   prepareArguments?: (args: unknown) => AgentToolParams<TParameters>
   outputSchema?: object
@@ -213,10 +203,7 @@ export type AgentEvent =
       durationMs?: number
     }
 
-export type AgentEventListener = (
-  event: AgentEvent,
-  signal: AbortSignal
-) => void | Promise<void>
+export type AgentEventListener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>
 
 export interface AgentInitialState {
   systemPrompt?: string
@@ -229,10 +216,7 @@ export interface AgentInitialState {
 export interface AgentOptions {
   initialState?: AgentInitialState
   convertToLlm?: (messages: AgentMessage[]) => Message[] | Promise<Message[]>
-  transformContext?: (
-    messages: AgentMessage[],
-    signal?: AbortSignal
-  ) => Promise<AgentMessage[]>
+  transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>
   streamFn: StreamFn
   getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined
   onPayload?: SimpleStreamOptions["onPayload"]

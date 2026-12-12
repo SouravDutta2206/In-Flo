@@ -184,10 +184,7 @@ test("beforeToolCall block + afterToolCall override + truncated length tool-call
     if (turn === 2) {
       // Truncated response with a toolCall must NOT execute the tool
       return streamFromMessage(
-        makeAssistantMessage(
-          [{ type: "toolCall", id: "tc_trunc", name: "danger", arguments: {} }],
-          "length"
-        )
+        makeAssistantMessage([{ type: "toolCall", id: "tc_trunc", name: "danger", arguments: {} }], "length")
       )
     }
     return streamFromMessage(makeAssistantMessage([{ type: "text", text: "Finished" }], "stop"))

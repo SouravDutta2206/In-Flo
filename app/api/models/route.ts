@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { jsonError } from "@/server/http/route-helpers"
-import { listAllAvailableModels } from "@/server/llm/models-catalog"
+import { listAllAvailableModels } from "@/server/llm/catalog/models-catalog"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"

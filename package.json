@@ -7,12 +7,17 @@
   "scripts": {
     "dev": "next dev",
     "prebuild": "node scripts/clean-standalone-links.mjs",
-    "build": "next build",
+    "build": "next build && node scripts/verify-standalone.mjs",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint \"{app,server,shared,features,components,hooks,providers,lib,tests}/**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
     "test:rag": "node scripts/run-agent-tests.mjs --rag-benchmark",
-    "test:agent": "node scripts/run-agent-tests.mjs"
+    "test:agent": "node scripts/run-agent-tests.mjs",
+    "check:architecture": "node scripts/check-architecture.mjs",
+    "format:check": "prettier --check eslint.config.mjs playwright.config.ts scripts/{check-architecture,run-agent-tests,start-test-app,verify-standalone}.mjs \"{features,shared,server,app,providers,hooks,lib,tests,components/branding,components/files}/**/*.{ts,tsx}\"",
+    "test": "node scripts/run-agent-tests.mjs",
+    "test:e2e": "playwright test",
+    "check": "pnpm lint && pnpm check:architecture && pnpm format:check && pnpm typecheck && pnpm test"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.1",
@@ -68,14 +73,20 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@next/eslint-plugin-next": "15.2.4",
+    "@playwright/test": "^1.66.0",
     "@types/diff": "^7.0.2",
     "@types/node": "^22",
     "@types/proper-lockfile": "^4.1.4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/turndown": "^5.0.5",
+    "@typescript-eslint/parser": "^8.75.0",
     "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
     "postcss": "^8",
+    "prettier": "^3.10.2",
     "tailwindcss": "^3.4.17",
     "typescript": "^5"
   },

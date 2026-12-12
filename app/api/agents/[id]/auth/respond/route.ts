@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { withAgentAuthRoute } from "@/server/http/route-helpers"
-import type { AgentAuthResponse } from "@/types/agent"
+import type { AgentAuthResponse } from "@/shared/contracts/agents/authentication"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   return withAgentAuthRoute(
     context.params,
     "Failed to submit auth response.",

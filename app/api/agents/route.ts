@@ -9,7 +9,6 @@ export const dynamic = "force-dynamic"
 export async function GET(req: NextRequest) {
   ensureAgentRuntimeInitialized()
   const probe = req.nextUrl.searchParams.get("probe")
-  const agents =
-    probe === "passive" ? await probeAllExternalAgentsPassive() : listExternalAgents()
+  const agents = probe === "passive" ? await probeAllExternalAgentsPassive() : listExternalAgents()
   return NextResponse.json({ agents })
 }

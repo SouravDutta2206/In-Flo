@@ -1,16 +1,11 @@
-import type {
-  AgentCapabilities,
-  AgentKind,
-  AgentMessage,
-  ApprovalPolicy,
-  CacheRetention,
-  RunEvent,
-  SelectedDocumentBank,
-  ThinkingLevel,
-  ToolGroup,
-  UploadedFileContext,
-  WorkspaceSpace,
-} from "@/types/agent"
+import type { AgentCapabilities, AgentKind, CacheRetention } from "@/shared/contracts/agents/configuration"
+import type { AgentMessage } from "@/shared/contracts/chat/messages"
+import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+import type { RunEvent } from "@/shared/contracts/runs/events"
+import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
+import type { ThinkingLevel } from "@/shared/contracts/models"
+import type { ToolGroup } from "@/shared/contracts/settings"
+import type { WorkspaceSpace } from "@/shared/contracts/projects"
 
 export interface TurnStartInput {
   threadId: string
@@ -69,10 +64,7 @@ export interface TurnStartInput {
   }
   signal: AbortSignal
   emit: (event: RunEvent) => void
-  onPromptAccepted?: (
-    nativeSessionId?: string | null,
-    extraHandoffId?: string | null
-  ) => Promise<void>
+  onPromptAccepted?: (nativeSessionId?: string | null, extraHandoffId?: string | null) => Promise<void>
   onWaitingForUser?: (waiting: boolean) => void
 }
 
@@ -112,7 +104,7 @@ export interface AgentBackend {
   closeSession?(threadId: string): Promise<void>
 }
 
-export const BUILTIN_AGENT_ID = "builtin"
+export { BUILTIN_AGENT_ID } from "@/shared/agents/identifiers"
 
 export type BackendResolver = (agentId: string) => AgentBackend | null
 

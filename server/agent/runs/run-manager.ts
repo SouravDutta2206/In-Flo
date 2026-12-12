@@ -1,0 +1,712 @@
+import fs from "node:fs"
+import { v4 as uuidv4 } from "uuid"
+import {
+  addMessage,
+  attachDraftFiles,
+  countQueuedMessages,
+  createRun,
+  deleteMessageById,
+  enqueueMessage,
+  getAgentSession,
+  getClientSettings,
+  getCurrentActiveMaxOrdinal,
+  getDb,
+  getDocumentBank,
+  getExternalAgent,
+  getNextRunOrdinal,
+  getOrCreateAgentSession,
+  getThreadWithMessages,
+  isThreadQueueHeld,
+  listAgentSessionsForThread,
+  markQueuedMessageDispatched,
+  popNextQueuedMessage,
+  requeueDispatchingMessage,
+  resetAgentSessionsForThread,
+  runInTransaction,
+  setThreadQueueHeld,
+  supersedePendingHandoffs,
+  updateAgentSession,
+  updateMessage,
+  updateRun,
+  updateThread,
+} from "@/server/db"
+import {
+  BUILTIN_AGENT_ID,
+  resolveBackendForAgent,
+  type TurnExecutionResult,
+  type TurnStartInput,
+} from "@/server/agent/backend"
+import { RunEventBus, type BufferedRunEvent, type LiveRun } from "@/server/agent/runs/run-event-bus"
+import { cancelRun as cancelRuntimeRun, unregisterRun } from "@/server/agent/runs/run-state"
+import { steerRun } from "@/server/agent/interactions/steering"
+import { expandComposerCitations } from "@/shared/chat/composer-citation"
+import { KeyedMutex } from "@/server/infrastructure/async-lock"
+import type { RunStatus, ThreadRunStatusSummary } from "@/shared/contracts/runs/status"
+import {
+  type DispatchTurnParams,
+  type DispatchTurnResult,
+  type HandoffPrepareResult,
+  type RunManagerHandoffHooks,
+  type CapturedBeforeTurnCheckpoint,
+  type RunManagerCheckpointHooks,
+  type RunManagerAuthHooks,
+} from "@/server/agent/runs/run-contracts"
+
+export type { BufferedRunEvent, LiveRun }
+
+const SLASH_COMMAND_RE = /^\s*\/([^\s/]+)(?:\s|$)/u
+
+class RunManager {
+  private readonly eventBus = new RunEventBus()
+  private readonly threadMutex = new KeyedMutex()
+  private readonly workspaceGitMutex = new KeyedMutex()
+
+  private handoffHooks: RunManagerHandoffHooks | null = null
+  private checkpointHooks: RunManagerCheckpointHooks | null = null
+  private authHooks: RunManagerAuthHooks | null = null
+  private shutdownHooks: Array<() => Promise<void> | void> = []
+  private idleCompactionCallback: ((threadId: string) => void) | null = null
+
+  registerHandoffHooks(hooks: RunManagerHandoffHooks): void {
+    this.handoffHooks = hooks
+  }
+  registerCheckpointHooks(hooks: RunManagerCheckpointHooks): void {
+    this.checkpointHooks = hooks
+  }
+  registerAuthHooks(hooks: RunManagerAuthHooks): void {
+    this.authHooks = hooks
+  }
+  registerIdleCompactionCallback(fn: (threadId: string) => void): void {
+    this.idleCompactionCallback = fn
+  }
+  registerShutdownHook(fn: () => Promise<void> | void): void {
+    if (!this.shutdownHooks.includes(fn)) this.shutdownHooks.push(fn)
+  }
+
+  withThreadLock<T>(threadId: string, task: () => Promise<T>): Promise<T> {
+    return this.threadMutex.run(threadId, task)
+  }
+  withWorkspaceGitLock<T>(repoKey: string, task: () => Promise<T>): Promise<T> {
+    return this.workspaceGitMutex.run(process.platform === "win32" ? repoKey.toLowerCase() : repoKey, task)
+  }
+
+  hasActiveRun(threadId: string) {
+    return this.eventBus.hasActiveRun(threadId)
+  }
+  getActiveRunForThread(threadId: string) {
+    return this.eventBus.getActiveRunForThread(threadId)
+  }
+  getLiveRun(threadId: string, runId?: string | null) {
+    return this.eventBus.getLiveRun(threadId, runId)
+  }
+  getGlobalStatusSnapshot() {
+    return this.eventBus.getGlobalStatusSnapshot()
+  }
+  subscribeGlobalStatus(listener: (summary: ThreadRunStatusSummary) => void) {
+    return this.eventBus.subscribeGlobalStatus(listener)
+  }
+  broadcastThreadStatus(threadId: string) {
+    this.eventBus.broadcastThreadStatus(threadId)
+  }
+  notifyWaitingForUser(runId: string, waiting: boolean) {
+    this.eventBus.notifyWaitingForUser(runId, waiting)
+  }
+  notifyQueueChanged(threadId: string) {
+    this.eventBus.notifyQueueChanged(threadId)
+  }
+  subscribeRunEvents(liveRun: LiveRun, afterSeq: number, listener: (entry: BufferedRunEvent) => void) {
+    return this.eventBus.subscribeRunEvents(liveRun, afterSeq, listener)
+  }
+
+  private enqueueAndNotify(
+    params: DispatchTurnParams,
+    targetAgentId: string,
+    trimmedContent: string
+  ): Extract<DispatchTurnResult, { status: "queued" }> {
+    const queuedTurn = enqueueMessage({
+      threadId: params.threadId,
+      content: trimmedContent,
+      files: params.attachedFiles,
+      deepResearch: params.deepResearch,
+      webSearch: params.webSearch,
+      targetAgentId,
+      targetProvider: params.provider,
+      targetModel: params.modelId,
+      configOverrides: params.configOverrides,
+    })
+    this.notifyQueueChanged(params.threadId)
+    return { status: "queued", queuedTurn, queuedCount: countQueuedMessages(params.threadId) }
+  }
+
+  async dispatchTurn(params: DispatchTurnParams): Promise<DispatchTurnResult> {
+    const { threadId, ephemeral = false } = params
+    const trimmedContent = params.userContent.trim()
+    const targetAgentId =
+      params.space === "code" ? params.agentId?.trim() || BUILTIN_AGENT_ID : BUILTIN_AGENT_ID
+
+    // Human-only /logout interception
+    if (!ephemeral && params.sentByPerson !== false && targetAgentId !== BUILTIN_AGENT_ID && this.authHooks) {
+      const logoutRes = await this.authHooks.tryHandleLogoutCommand(
+        targetAgentId,
+        trimmedContent,
+        params.attachedFiles.length > 0,
+        true
+      )
+      if (logoutRes.handled)
+        return { status: "command_handled", command: "/logout", message: logoutRes.message || "Signed out." }
+    }
+
+    return this.withThreadLock(threadId, () => this.dispatchLocked(params, targetAgentId, trimmedContent))
+  }
+
+  private async dispatchLocked(
+    params: DispatchTurnParams,
+    targetAgentId: string,
+    trimmedContent: string,
+    queuedId?: string
+  ): Promise<DispatchTurnResult> {
+    const { threadId, ephemeral = false } = params
+    const slashMatch = trimmedContent.match(SLASH_COMMAND_RE)
+    const slashName = slashMatch?.[1]?.toLowerCase()
+    const isSingleWordSlash = Boolean(slashMatch && trimmedContent.split(/\s+/).length === 1)
+
+    if (!ephemeral && slashName === "clear" && isSingleWordSlash) {
+      if (this.getActiveRunForThread(threadId))
+        return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
+      await this.handleClearCommand(threadId, queuedId)
+      return {
+        status: "command_handled",
+        command: "/clear",
+        message: "Conversation context cleared. Future turns start fresh.",
+      }
+    }
+
+    const existingActive = !ephemeral ? this.getActiveRunForThread(threadId) : null
+    if (existingActive) {
+      const activeCaps = await existingActive.backend.getCapabilities()
+      const shouldSteer =
+        !params.forceQueue &&
+        !params.deepResearch &&
+        targetAgentId === existingActive.agentId &&
+        !slashMatch &&
+        activeCaps.supportsMidTurnSteer
+      if (shouldSteer) {
+        try {
+          const steerRes = await steerRun(existingActive.runId, {
+            content: trimmedContent,
+            files: params.attachedFiles,
+          })
+          if (steerRes.status === "queued") {
+            return {
+              status: "steered" as const,
+              runId: existingActive.runId,
+              steerId: steerRes.steerId,
+              createdAt: steerRes.createdAt,
+            }
+          }
+        } catch {
+          /* fall through */
+        }
+      }
+      if (this.hasActiveRun(threadId)) return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
+    }
+
+    if (targetAgentId !== BUILTIN_AGENT_ID) {
+      if (this.authHooks?.isAgentChangingCredentials(targetAgentId)) {
+        throw new Error(
+          "This agent is currently updating its sign-in credentials. Please wait a moment and try again."
+        )
+      }
+      if (params.space === "code" && (!params.workspacePath || !fs.existsSync(params.workspacePath))) {
+        throw new Error(
+          `Workspace folder does not exist: ${params.workspacePath || "(none)"}. Please select a valid project folder.`
+        )
+      }
+    }
+
+    const extAgent = targetAgentId !== BUILTIN_AGENT_ID ? getExternalAgent(targetAgentId) : null
+    if (targetAgentId !== BUILTIN_AGENT_ID && (!extAgent || !extAgent.enabled)) {
+      throw new Error(
+        `${extAgent?.name || targetAgentId} is disabled. Enable it in Settings → Providers or select another model.`
+      )
+    }
+
+    const backend = resolveBackendForAgent(targetAgentId)
+    if (!backend) throw new Error(`Agent backend "${targetAgentId}" is not available.`)
+    const resolvedProvider =
+      targetAgentId === BUILTIN_AGENT_ID ? params.provider || "" : extAgent?.kind || "acp"
+    const resolvedModel =
+      targetAgentId === BUILTIN_AGENT_ID
+        ? params.modelId || ""
+        : params.modelId || extAgent?.defaultModel || ""
+
+    const runId = uuidv4()
+    const runOrdinal = ephemeral ? 1 : getNextRunOrdinal(threadId)
+    const userMessageId = uuidv4()
+    const assistantMessageId = uuidv4()
+
+    if (!ephemeral)
+      runInTransaction(getDb(), () => {
+        attachDraftFiles(
+          threadId,
+          params.attachedFiles.map((f) => f.id)
+        )
+        const session = getOrCreateAgentSession({
+          threadId,
+          agentId: targetAgentId,
+          driverKind: backend.kind,
+          workspacePath: params.workspacePath,
+        })
+        createRun({
+          id: runId,
+          threadId,
+          ordinal: runOrdinal,
+          agentId: targetAgentId,
+          provider: resolvedProvider,
+          model: resolvedModel,
+          status: "starting",
+          userMessageId,
+          assistantMessageId,
+          agentSessionId: session.id,
+        })
+        addMessage(threadId, {
+          id: userMessageId,
+          role: "user",
+          content: trimmedContent,
+          parts: [{ type: "text", text: trimmedContent }],
+          runId,
+          agentId: targetAgentId,
+        })
+        addMessage(threadId, {
+          id: assistantMessageId,
+          role: "assistant",
+          content: "",
+          parts: [],
+          model: resolvedModel || undefined,
+          provider: resolvedProvider || undefined,
+          runId,
+          agentId: targetAgentId,
+        })
+        updateThread(threadId, { activeAgentId: targetAgentId })
+        if (queuedId) markQueuedMessageDispatched(queuedId)
+        else setThreadQueueHeld(threadId, false)
+      })
+
+    let resolveDone!: () => void
+    const liveRun: LiveRun = {
+      runId,
+      threadId,
+      agentId: targetAgentId,
+      status: "starting",
+      abortController: new AbortController(),
+      backend,
+      waitingForUser: false,
+      startupPhase: null,
+      startupAgentName: null,
+      events: [],
+      nextSeq: 1,
+      settled: false,
+      subscribers: new Set(),
+      done: new Promise<void>((r) => {
+        resolveDone = r
+      }),
+    }
+    this.eventBus.registerRun(liveRun)
+
+    void this.executeLiveRun({
+      liveRun,
+      params: {
+        ...params,
+        userContent: trimmedContent,
+        agentId: targetAgentId,
+        provider: resolvedProvider,
+        modelId: resolvedModel,
+      },
+      runOrdinal,
+      userMessageId,
+      assistantMessageId,
+      forceCompact: targetAgentId === BUILTIN_AGENT_ID && slashName === "compact" && isSingleWordSlash,
+      resolveDone,
+    })
+
+    return { status: "started" as const, runId, liveRun }
+  }
+
+  private async handleClearCommand(threadId: string, queuedId?: string): Promise<void> {
+    const maxOrd = getCurrentActiveMaxOrdinal(threadId)
+    for (const s of listAgentSessionsForThread(threadId)) {
+      if (s.agentId !== BUILTIN_AGENT_ID) {
+        await resolveBackendForAgent(s.agentId)
+          ?.closeSession?.(threadId)
+          .catch(() => {})
+      }
+    }
+    runInTransaction(getDb(), () => {
+      resetAgentSessionsForThread(threadId)
+      supersedePendingHandoffs(threadId)
+      updateThread(threadId, { contextClearedAfterOrdinal: maxOrd })
+      if (queuedId) markQueuedMessageDispatched(queuedId)
+    })
+  }
+
+  private async executeLiveRun(opts: {
+    liveRun: LiveRun
+    params: DispatchTurnParams & { agentId: string; provider: string; modelId: string }
+    runOrdinal: number
+    userMessageId: string
+    assistantMessageId: string
+    forceCompact: boolean
+    resolveDone: () => void
+  }): Promise<void> {
+    const { liveRun, params, runOrdinal, userMessageId, assistantMessageId, forceCompact, resolveDone } = opts
+    const { threadId, ephemeral = false, agentId } = params
+    let beforeCheckpoint: CapturedBeforeTurnCheckpoint | null = null
+    let preparedHandoff: HandoffPrepareResult | null = null
+    let result: TurnExecutionResult | null = null
+
+    try {
+      liveRun.status = "running"
+      if (!ephemeral) updateRun(liveRun.runId, { status: "running" })
+      this.broadcastThreadStatus(threadId)
+
+      const checkpointPromise: Promise<CapturedBeforeTurnCheckpoint | null> =
+        !ephemeral && params.space === "code" && params.workspacePath && this.checkpointHooks
+          ? this.checkpointHooks
+              .captureBeforeTurn({
+                threadId,
+                runId: liveRun.runId,
+                runOrdinal,
+                workspacePath: params.workspacePath,
+              })
+              .catch((err) => {
+                console.warn("[In-Flo RunManager] Pre-turn checkpoint skipped:", err)
+                return null
+              })
+          : Promise.resolve(null)
+
+      const userPrompt = expandComposerCitations(params.userContent)
+      let promptText = userPrompt
+      let inlineContextLength = 0
+      if (!ephemeral && this.handoffHooks) {
+        preparedHandoff = await this.handoffHooks.prepareForTurn({
+          threadId,
+          runId: liveRun.runId,
+          runOrdinal,
+          targetAgentId: agentId,
+          targetBackend: liveRun.backend,
+          targetModelId: params.modelId,
+          userContent: userPrompt,
+          attachedFiles: params.attachedFiles,
+          workspacePath: params.workspacePath,
+        })
+        promptText = preparedHandoff.promptText
+        inlineContextLength = preparedHandoff.inlineContextLength
+        if (preparedHandoff.divider)
+          this.eventBus.pushEvent(liveRun, { type: "handoff_applied", ...preparedHandoff.divider })
+      }
+
+      const startInput: TurnStartInput = {
+        threadId,
+        runId: liveRun.runId,
+        runOrdinal,
+        agentId,
+        provider: params.provider,
+        modelId: params.modelId,
+        thinkingLevel: params.thinkingLevel,
+        cacheRetention: params.cacheRetention,
+        space: params.space,
+        workspacePath: params.workspacePath,
+        approvalPolicy: params.approvalPolicy,
+        userContent: params.userContent,
+        inlineContextLength,
+        promptText,
+        configOverrides: params.configOverrides,
+        handoffDivider: preparedHandoff?.divider,
+        buildResumeFallbackPrompt:
+          !ephemeral && this.handoffHooks
+            ? (newNativeSessionId: string) =>
+                this.handoffHooks!.buildResumeFallback({
+                  threadId,
+                  runId: liveRun.runId,
+                  runOrdinal,
+                  targetAgentId: agentId,
+                  targetModelId: params.modelId,
+                  newNativeSessionId,
+                  userContent: userPrompt,
+                  attachedFiles: params.attachedFiles,
+                })
+            : undefined,
+        userMessageId,
+        assistantMessageId,
+        builtinOptions: {
+          ephemeral,
+          ephemeralHistory: params.ephemeralHistory,
+          deepResearch: params.deepResearch,
+          webSearch: params.webSearch,
+          enabledToolGroups: params.enabledToolGroups,
+          selectedDocumentBanks: params.selectedDocumentBanks,
+          attachedFiles: params.attachedFiles,
+          forceCompact,
+        },
+        signal: liveRun.abortController.signal,
+        emit: (ev) => this.eventBus.pushEvent(liveRun, ev),
+        onPromptAccepted: async (nativeSessionId, extraHandoffId) => {
+          beforeCheckpoint = await checkpointPromise
+          if (this.handoffHooks) {
+            if (preparedHandoff?.handoffId)
+              this.handoffHooks.markAccepted(preparedHandoff.handoffId, nativeSessionId)
+            if (extraHandoffId) this.handoffHooks.markAccepted(extraHandoffId, nativeSessionId)
+          }
+        },
+        onWaitingForUser: (waiting) => this.notifyWaitingForUser(liveRun.runId, waiting),
+      }
+
+      const executeTurn = () => liveRun.backend.startTurn(startInput)
+      result =
+        agentId !== BUILTIN_AGENT_ID && this.authHooks
+          ? await this.authHooks.withAgentAccess(agentId, executeTurn)
+          : await executeTurn()
+
+      if (beforeCheckpoint === null) beforeCheckpoint = await checkpointPromise
+      if (liveRun.abortController.signal.aborted && result.status === "completed")
+        result = { ...result, status: "cancelled" }
+
+      if (this.handoffHooks) {
+        for (const hId of [preparedHandoff?.handoffId, result.fallbackHandoffId].filter((id): id is string =>
+          Boolean(id)
+        )) {
+          if (result.refusedBeforePrompt || result.promptDropped) this.handoffHooks.markDropped(hId)
+          else if (result.status === "completed") this.handoffHooks.markAccepted(hId, result.nativeSessionId)
+        }
+      }
+
+      const finalStatus: RunStatus = result.status
+      liveRun.status = finalStatus
+
+      if (!ephemeral) {
+        updateRun(liveRun.runId, {
+          status: finalStatus,
+          assistantMessageId: result.assistantMessage?.id ?? assistantMessageId,
+          inputTokens: result.usage?.inputTokens ?? 0,
+          outputTokens: result.usage?.outputTokens ?? 0,
+          cacheReadTokens: result.usage?.cacheReadTokens ?? 0,
+          cacheWriteTokens: result.usage?.cacheWriteTokens ?? 0,
+          errorMessage: result.errorMessage ?? null,
+          completedAt: new Date().toISOString(),
+        })
+        const session = getAgentSession(threadId, agentId)
+        if (session) {
+          const advanceSync = finalStatus === "completed" && !preparedHandoff?.deferred
+          updateAgentSession(session.id, {
+            nativeSessionId:
+              result.nativeSessionId !== undefined ? result.nativeSessionId : session.nativeSessionId,
+            status: finalStatus === "failed" && result.promptDropped ? "broken" : "idle",
+            lastSyncedMessageId: advanceSync
+              ? (result.assistantMessage?.id ?? assistantMessageId)
+              : session.lastSyncedMessageId,
+            lastSyncedRunOrdinal: advanceSync ? runOrdinal : session.lastSyncedRunOrdinal,
+            contextUsage: result.contextUsage ?? session.contextUsage,
+          })
+        }
+        if (finalStatus !== "completed") setThreadQueueHeld(threadId, true)
+        if (finalStatus === "cancelled" && result.refusedBeforePrompt && !result.assistantMessage) {
+          deleteMessageById(assistantMessageId)
+        }
+      }
+
+      // Post-turn Git checkpoint BEFORE draining queued messages
+      if (
+        !ephemeral &&
+        beforeCheckpoint &&
+        params.space === "code" &&
+        params.workspacePath &&
+        this.checkpointHooks
+      ) {
+        try {
+          const cp = await this.checkpointHooks.captureAfterTurn({
+            ...beforeCheckpoint,
+            threadId,
+            runId: liveRun.runId,
+            runOrdinal,
+            workspacePath: params.workspacePath,
+          })
+          if (cp?.status === "ready")
+            this.eventBus.pushEvent(liveRun, { type: "checkpoint_ready", checkpoint: cp })
+        } catch (err) {
+          console.warn("[In-Flo RunManager] Post-turn checkpoint warning:", err)
+        }
+      }
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err)
+      liveRun.status = liveRun.abortController.signal.aborted ? "cancelled" : "failed"
+      if (preparedHandoff?.handoffId && this.handoffHooks)
+        this.handoffHooks.markDropped(preparedHandoff.handoffId)
+      if (!ephemeral) {
+        updateRun(liveRun.runId, {
+          status: liveRun.status,
+          errorMessage: errorMsg,
+          completedAt: new Date().toISOString(),
+        })
+        updateMessage(assistantMessageId, {
+          content: `Error: ${errorMsg}`,
+          parts: [{ type: "text", text: `Error: ${errorMsg}` }],
+        })
+        if (liveRun.status === "failed") setThreadQueueHeld(threadId, true)
+      }
+      this.eventBus.pushEvent(liveRun, { type: "run_error", error: errorMsg })
+    } finally {
+      liveRun.settled = true
+      liveRun.waitingForUser = false
+      liveRun.startupPhase = liveRun.startupAgentName = null
+      unregisterRun(liveRun.runId)
+      this.broadcastThreadStatus(threadId)
+      this.eventBus.scheduleCleanup(liveRun)
+      resolveDone()
+
+      if (!ephemeral && liveRun.status === "completed") {
+        if (!isThreadQueueHeld(threadId) && countQueuedMessages(threadId) > 0) {
+          void this.drainNextQueued(threadId).then((drained) => {
+            if (!drained && agentId === BUILTIN_AGENT_ID) this.idleCompactionCallback?.(threadId)
+          })
+        } else if (agentId === BUILTIN_AGENT_ID) {
+          this.idleCompactionCallback?.(threadId)
+        }
+      }
+    }
+  }
+
+  async drainNextQueued(threadId: string): Promise<boolean> {
+    return this.withThreadLock(threadId, async () => {
+      let dispatched = false
+      while (!this.hasActiveRun(threadId) && !isThreadQueueHeld(threadId)) {
+        const next = popNextQueuedMessage(threadId)
+        if (!next) break
+        try {
+          const thread = getThreadWithMessages(threadId)
+          if (!thread) return dispatched
+          const settings = getClientSettings()
+          const selectedDocumentBanks =
+            thread.space === "chat"
+              ? thread.selectedBankIds.flatMap((id) => {
+                  const bank = getDocumentBank(id)
+                  return bank ? [{ id: bank.id, name: bank.name }] : []
+                })
+              : []
+          const agentId =
+            thread.space === "code"
+              ? next.targetAgentId || thread.activeAgentId || BUILTIN_AGENT_ID
+              : BUILTIN_AGENT_ID
+          // Consume the queue row in the same transaction as the new run or /clear.
+          const result = await this.dispatchLocked(
+            {
+              threadId,
+              userContent: next.content,
+              agentId,
+              provider: next.targetProvider || thread.provider || settings.activeProvider || "",
+              modelId: next.targetModel || thread.model || settings.activeModel || "",
+              space: thread.space,
+              thinkingLevel: settings.thinkingLevel,
+              cacheRetention: settings.cacheRetention,
+              enabledToolGroups: settings.enabledToolGroups,
+              approvalPolicy: settings.approvalPolicy,
+              workspacePath: thread.workspacePath,
+              selectedDocumentBanks,
+              attachedFiles: next.files,
+              deepResearch: next.deepResearch,
+              webSearch: next.webSearch,
+              configOverrides: next.configOverrides,
+              sentByPerson: false,
+            },
+            agentId,
+            next.content.trim(),
+            next.id
+          )
+          dispatched = true
+          this.notifyQueueChanged(threadId)
+          // Commands have no live run to trigger the next drain.
+          if (result.status !== "command_handled") break
+        } catch (err) {
+          console.error("[In-Flo RunManager] Failed draining queued message:", err)
+          requeueDispatchingMessage(next.id)
+          setThreadQueueHeld(threadId, true)
+          this.notifyQueueChanged(threadId)
+          return false
+        }
+      }
+      return dispatched
+    })
+  }
+
+  async resumeQueue(threadId: string): Promise<boolean> {
+    setThreadQueueHeld(threadId, false)
+    this.notifyQueueChanged(threadId)
+    return this.drainNextQueued(threadId)
+  }
+
+  async cancelRun(runId: string): Promise<boolean> {
+    const liveRun = this.eventBus.getLiveRunById(runId)
+    if (!liveRun) return cancelRuntimeRun(runId)
+    if (
+      liveRun.settled ||
+      liveRun.status === "completed" ||
+      liveRun.status === "failed" ||
+      liveRun.status === "interrupted"
+    )
+      return false
+    if (liveRun.threadId !== "ephemeral") setThreadQueueHeld(liveRun.threadId, true)
+    liveRun.status = "cancelled"
+    liveRun.abortController.abort()
+    cancelRuntimeRun(runId)
+    await liveRun.backend.cancelTurn(runId).catch(() => {})
+    this.notifyQueueChanged(liveRun.threadId)
+    this.broadcastThreadStatus(liveRun.threadId)
+    return true
+  }
+
+  private async cancelAndAwait(run: LiveRun): Promise<void> {
+    await this.cancelRun(run.runId)
+    await Promise.race([run.done, new Promise<void>((r) => setTimeout(r, 4_000))])
+  }
+
+  async cancelRunForThread(threadId: string): Promise<void> {
+    const liveRun = this.getActiveRunForThread(threadId)
+    if (liveRun) await this.cancelAndAwait(liveRun)
+  }
+
+  async cancelRunsForAgentIds(agentIds: Set<string>): Promise<void> {
+    await Promise.all(this.eventBus.listActiveRuns(agentIds).map((r) => this.cancelAndAwait(r)))
+  }
+
+  async shutdownAll(): Promise<void> {
+    await Promise.all(this.eventBus.listActiveRuns().map((r) => this.cancelRun(r.runId).catch(() => {})))
+    for (const hook of this.shutdownHooks) {
+      try {
+        await hook()
+      } catch (err) {
+        console.warn("[In-Flo RunManager] Shutdown hook error:", err)
+      }
+    }
+  }
+}
+
+const globalForRunManager = globalThis as unknown as {
+  __infloRunManager?: RunManager
+  __infloSignalsRegistered?: boolean
+}
+
+export function getRunManager(): RunManager {
+  const manager = (globalForRunManager.__infloRunManager ??= new RunManager())
+  if (!globalForRunManager.__infloSignalsRegistered) {
+    globalForRunManager.__infloSignalsRegistered = true
+    const onSignal = () => {
+      void globalForRunManager.__infloRunManager?.shutdownAll()
+    }
+    process.once("SIGTERM", onSignal)
+    process.once("SIGINT", onSignal)
+  }
+  return manager
+}
+
+export function withWorkspaceGitLock<T>(repoKey: string, task: () => Promise<T>): Promise<T> {
+  return getRunManager().withWorkspaceGitLock(repoKey, task)
+}

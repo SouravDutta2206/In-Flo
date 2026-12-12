@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getRunManager } from "@/server/agent/run-manager"
-import { resolveUserAnswers } from "@/server/agent/runtime-store"
+import { getRunManager } from "@/server/agent/runs/run-manager"
+import { resolveUserAnswers } from "@/server/agent/interactions/questions"
 
 export const runtime = "nodejs"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ runId: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ runId: string }> }) {
   const { runId } = await context.params
   const body = await req.json().catch(() => ({}))
   const requestId = typeof body.requestId === "string" ? body.requestId : ""

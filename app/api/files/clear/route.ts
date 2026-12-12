@@ -12,7 +12,10 @@ export async function DELETE(req: NextRequest) {
     deleteChatAttachment(fileId)
   } else {
     const body = req.body ? await req.json().catch(() => null) : undefined
-    if (body !== undefined && (!Array.isArray(body?.fileIds) || !body.fileIds.every((id: unknown) => typeof id === "string" && id))) {
+    if (
+      body !== undefined &&
+      (!Array.isArray(body?.fileIds) || !body.fileIds.every((id: unknown) => typeof id === "string" && id))
+    ) {
       return NextResponse.json({ error: "Invalid attachment IDs" }, { status: 400 })
     }
     if (!threadId && !body?.fileIds?.length) {

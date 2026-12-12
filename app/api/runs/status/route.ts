@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
-import { getRunManager } from "@/server/agent/run-manager"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 import { createSseResponse } from "@/server/http/sse"
 
 export const runtime = "nodejs"

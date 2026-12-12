@@ -1,45 +1,85 @@
 import { v4 as uuidv4 } from "uuid"
 import type {
-  AfterToolCallContext, AfterToolCallResult, AgentTool,
-  BeforeToolCallContext, BeforeToolCallResult,
+  AfterToolCallContext,
+  AfterToolCallResult,
+  AgentTool,
+  BeforeToolCallContext,
+  BeforeToolCallResult,
 } from "@/server/agent/engine"
-import { CitationRegistry, isThreadAutoApproved, setThreadAutoApproved, waitForApproval } from "@/server/agent/runtime-store"
-import { truncateKeepEnds } from "@/server/agent/turn-accumulator"
-import { computeCodingDiffPreview, createCodingTools } from "@/server/tools/coding"
-import { createGitReadTools } from "@/server/tools/git"
-import { createHtmlRenderTool } from "@/server/tools/html"
-import { createDocumentTools, createWebTools } from "@/server/tools/knowledge"
-import { createMetaTools } from "@/server/tools/meta"
-import { createThreadTools } from "@/server/tools/thread"
+import { CitationRegistry } from "@/server/agent/turns/citation-registry"
+import {
+  isThreadAutoApproved,
+  setThreadAutoApproved,
+  waitForApproval,
+} from "@/server/agent/interactions/approvals"
+import { truncateKeepEnds } from "@/server/agent/turns/output-formatting"
+import { computeCodingDiffPreview, createCodingTools } from "@/server/tools/coding/coding-tools"
+import { createGitReadTools } from "@/server/tools/git/git-tools"
+import { createHtmlRenderTool } from "@/server/tools/rendering/html-tools"
+import { createDocumentTools } from "@/server/tools/documents/document-tools"
+import { createWebTools } from "@/server/tools/web/web-tools"
+import { createMetaTools } from "@/server/tools/shared/meta"
+import { createThreadTools } from "@/server/tools/thread/thread-tools"
+import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
 import type {
-  ApprovalPolicy, ClarificationQuestionInput, MessagePart, PlanStep,
-  RunEvent, SourceItem, UploadedFileContext, WorkspaceSpace,
-} from "@/types/agent"
+  ClarificationQuestionInput,
+  MessagePart,
+  PlanStep,
+  SourceItem,
+} from "@/shared/contracts/chat/messages"
+import type { RunEvent } from "@/shared/contracts/runs/events"
+import type { UploadedFileContext } from "@/shared/contracts/documents"
+import type { WorkspaceSpace } from "@/shared/contracts/projects"
 
 export const MAX_SINGLE_TOOL_OUTPUT_CHARS = 24_576
 
 const WEB_TOOLS = new Set(["web_search", "web_fetch"])
-const DOCUMENT_TOOLS = new Set(["list_documents", "search_documents", "get_document_outline", "read_document", "save_to_document_bank"])
+const DOCUMENT_TOOLS = new Set([
+  "list_documents",
+  "search_documents",
+  "get_document_outline",
+  "read_document",
+  "save_to_document_bank",
+])
 const APPROVAL_TOOLS = new Set(["write_file", "edit_file", "run_command", "save_to_document_bank"])
 const EDIT_TOOLS = new Set(["write_file", "edit_file", "save_to_document_bank"])
 
 export function summarizeToolArgs(name: string, args: Record<string, unknown>): string {
   switch (name) {
-    case "read_file": case "write_file": case "edit_file": case "list_dir":
+    case "read_file":
+    case "write_file":
+    case "edit_file":
+    case "list_dir":
       return String(args.path || ".")
-    case "glob_files": return String(args.pattern || "")
-    case "grep_search": return `"${String(args.pattern || "")}"${args.path ? ` in ${args.path}` : ""}`
-    case "run_command": return String(args.command || "").slice(0, 90)
-    case "web_search": case "search_documents": return `"${String(args.query || "").slice(0, 80)}"`
-    case "read_document": case "get_document_outline": return String(args.file_id || "")
-    case "web_fetch": return String(args.url || "").slice(0, 80)
-    case "save_to_document_bank": return String(args.filename || "")
-    case "html_render": return String(args.title || "Visual")
-    case "thread_search": return `"${String(args.query || "").slice(0, 60)}"`
-    case "thread_read": case "thread_organize": return String(args.threadId || "").slice(0, 12)
-    case "git_diff": return String(args.path || (args.staged ? "--cached" : "HEAD"))
-    case "git_log": return `last ${String(args.limit || 15)} commits`
-    default: return ""
+    case "glob_files":
+      return String(args.pattern || "")
+    case "grep_search":
+      return `"${String(args.pattern || "")}"${args.path ? ` in ${args.path}` : ""}`
+    case "run_command":
+      return String(args.command || "").slice(0, 90)
+    case "web_search":
+    case "search_documents":
+      return `"${String(args.query || "").slice(0, 80)}"`
+    case "read_document":
+    case "get_document_outline":
+      return String(args.file_id || "")
+    case "web_fetch":
+      return String(args.url || "").slice(0, 80)
+    case "save_to_document_bank":
+      return String(args.filename || "")
+    case "html_render":
+      return String(args.title || "Visual")
+    case "thread_search":
+      return `"${String(args.query || "").slice(0, 60)}"`
+    case "thread_read":
+    case "thread_organize":
+      return String(args.threadId || "").slice(0, 12)
+    case "git_diff":
+      return String(args.path || (args.staged ? "--cached" : "HEAD"))
+    case "git_log":
+      return `last ${String(args.limit || 15)} commits`
+    default:
+      return ""
   }
 }
 
@@ -63,7 +103,16 @@ export interface AssembleBuiltinToolsOptions {
  * token-0 tool schemas; runtime availability is enforced via `[Turn Context]` + `beforeToolCall`).
  */
 export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTool<any>[] {
-  const { space, runId, workspacePath, tavilyKey, selectedBankIds, attachedFiles, citations, onSourcesUpdated } = opts
+  const {
+    space,
+    runId,
+    workspacePath,
+    tavilyKey,
+    selectedBankIds,
+    attachedFiles,
+    citations,
+    onSourcesUpdated,
+  } = opts
   const tools: AgentTool<any>[] = [
     ...createWebTools({ tavilyApiKey: tavilyKey, citations, onSourcesUpdated }),
     ...createDocumentTools({ selectedBankIds, attachedFiles, citations, onSourcesUpdated }),
@@ -87,14 +136,23 @@ export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTo
   return tools.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export function createAfterToolCallCap(): (ctx: AfterToolCallContext) => Promise<AfterToolCallResult | undefined> {
+export function createAfterToolCallCap(): (
+  ctx: AfterToolCallContext
+) => Promise<AfterToolCallResult | undefined> {
   return async ({ result }) => {
     if (!result || !Array.isArray(result.content)) return undefined
     let changed = false
     const capped = result.content.map((block) => {
       if (block.type === "text" && block.text.length > MAX_SINGLE_TOOL_OUTPUT_CHARS) {
         changed = true
-        return { ...block, text: truncateKeepEnds(block.text, MAX_SINGLE_TOOL_OUTPUT_CHARS, "tool output capped at capture time") }
+        return {
+          ...block,
+          text: truncateKeepEnds(
+            block.text,
+            MAX_SINGLE_TOOL_OUTPUT_CHARS,
+            "tool output capped at capture time"
+          ),
+        }
       }
       return block
     })
@@ -122,14 +180,29 @@ export function createBeforeToolCallGate(
   opts: BeforeToolCallGateOptions
 ): (ctx: BeforeToolCallContext, signal?: AbortSignal) => Promise<BeforeToolCallResult | undefined> {
   const {
-    threadId, runId, space, webSearch, selectedBankIds, attachedFiles,
-    approvalPolicy, workspacePath, isWrapUpRequested, finalizeThinking, upsertToolPart, getToolPart, emit,
+    threadId,
+    runId,
+    space,
+    webSearch,
+    selectedBankIds,
+    attachedFiles,
+    approvalPolicy,
+    workspacePath,
+    isWrapUpRequested,
+    finalizeThinking,
+    upsertToolPart,
+    getToolPart,
+    emit,
   } = opts
 
   return async ({ toolCall, args }, toolSignal) => {
     const name = toolCall.name
     if (isWrapUpRequested()) {
-      return { block: true, reason: "Tool step limit reached for this turn. Do not call any more tools — synthesize your findings and write your final response now." }
+      return {
+        block: true,
+        reason:
+          "Tool step limit reached for this turn. Do not call any more tools — synthesize your findings and write your final response now.",
+      }
     }
     if (space !== "code") {
       if (!webSearch && WEB_TOOLS.has(name)) {
@@ -147,16 +220,35 @@ export function createBeforeToolCallGate(
       approvalPolicy === "auto-all" ||
       (approvalPolicy === "auto-edits" && EDIT_TOOLS.has(name)) ||
       isThreadAutoApproved(threadId)
-    ) return undefined
+    )
+      return undefined
 
     finalizeThinking()
     const approvalId = uuidv4()
-    const diff = workspacePath && (name === "write_file" || name === "edit_file")
-      ? await computeCodingDiffPreview(workspacePath, name, typedArgs)
-      : undefined
+    const diff =
+      workspacePath && (name === "write_file" || name === "edit_file")
+        ? await computeCodingDiffPreview(workspacePath, name, typedArgs)
+        : undefined
 
-    upsertToolPart({ type: "tool_call", callId: toolCall.id, name, args: typedArgs, status: "awaiting_approval", diff, summary, approvalId })
-    emit({ type: "tool_approval_required", callId: toolCall.id, approvalId, name, args: typedArgs, diff, summary })
+    upsertToolPart({
+      type: "tool_call",
+      callId: toolCall.id,
+      name,
+      args: typedArgs,
+      status: "awaiting_approval",
+      diff,
+      summary,
+      approvalId,
+    })
+    emit({
+      type: "tool_approval_required",
+      callId: toolCall.id,
+      approvalId,
+      name,
+      args: typedArgs,
+      diff,
+      summary,
+    })
 
     const decision = await waitForApproval(approvalId, runId, toolSignal)
     emit({ type: "tool_approval_resolved", callId: toolCall.id, approvalId, decision })
@@ -164,9 +256,29 @@ export function createBeforeToolCallGate(
 
     if (decision === "deny") {
       const prev = getToolPart(toolCall.id)
-      upsertToolPart({ type: "tool_call", callId: toolCall.id, name, args: typedArgs, status: "denied", output: "Action denied by user.", diff: prev?.diff ?? diff, summary })
-      emit({ type: "tool_end", callId: toolCall.id, status: "denied", output: "Action denied by user.", diff, durationMs: 0 })
-      return { block: true, reason: "The user denied permission to run this tool. Acknowledge and continue without performing this action." }
+      upsertToolPart({
+        type: "tool_call",
+        callId: toolCall.id,
+        name,
+        args: typedArgs,
+        status: "denied",
+        output: "Action denied by user.",
+        diff: prev?.diff ?? diff,
+        summary,
+      })
+      emit({
+        type: "tool_end",
+        callId: toolCall.id,
+        status: "denied",
+        output: "Action denied by user.",
+        diff,
+        durationMs: 0,
+      })
+      return {
+        block: true,
+        reason:
+          "The user denied permission to run this tool. Acknowledge and continue without performing this action.",
+      }
     }
     return undefined
   }

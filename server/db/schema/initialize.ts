@@ -1,0 +1,239 @@
+import fs from "node:fs"
+import path from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+import { v4 as uuidv4 } from "uuid"
+import { getDefaultWorkspaceFallback } from "@/server/db/core/database-paths"
+import { nowIso } from "@/server/db/core/serialization"
+import { stmt } from "@/server/db/core/statements"
+import { seedPresetExternalAgents } from "@/server/db/schema/seeds/external-agents"
+import { ensureFtsBackfilled } from "@/server/db/schema/migrations/search-index"
+import { migrateLegacyData } from "@/server/db/schema/migrations/legacy-data"
+import { recoverOrphanedRunsOnBoot } from "@/server/db/schema/recover-orphaned-runs"
+
+function ensureColumns(
+  db: DatabaseSync,
+  table: string,
+  columns: ReadonlyArray<readonly [name: string, definition: string]>
+): void {
+  const existing = new Set(
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+  )
+  for (const [name, definition] of columns) {
+    if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition};`)
+  }
+}
+
+export function initializeDatabase(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS providers (
+      provider TEXT PRIMARY KEY, api_key TEXT NOT NULL DEFAULT '',
+      models_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL UNIQUE,
+      pinned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS threads (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, space TEXT NOT NULL DEFAULT 'chat',
+      project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, workspace_path TEXT,
+      selected_bank_ids_json TEXT NOT NULL DEFAULT '[]', pinned INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0, model TEXT, provider TEXT,
+      active_agent_id TEXT NOT NULL DEFAULT 'builtin', parent_thread_id TEXT,
+      context_cleared_after_ordinal INTEGER NOT NULL DEFAULT 0, queue_held INTEGER NOT NULL DEFAULT 0,
+      last_edited_branch TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      role TEXT NOT NULL, content TEXT NOT NULL, parts_json TEXT NOT NULL DEFAULT '[]',
+      sources_json TEXT, model TEXT, provider TEXT, run_id TEXT, agent_id TEXT,
+      rolled_back INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_messages_thread_created ON messages(thread_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS document_banks (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS document_files (
+      id TEXT PRIMARY KEY, bank_id TEXT REFERENCES document_banks(id) ON DELETE CASCADE,
+      thread_id TEXT REFERENCES threads(id) ON DELETE CASCADE, name TEXT NOT NULL,
+      tokens INTEGER NOT NULL DEFAULT 0, chunks INTEGER NOT NULL DEFAULT 0,
+      content_hash TEXT, original_pdf BLOB, uploaded_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_doc_files_bank_name ON document_files(bank_id, name);
+    CREATE INDEX IF NOT EXISTS idx_doc_files_thread_name ON document_files(thread_id, name);
+
+    CREATE TABLE IF NOT EXISTS document_chunks (
+      id TEXT PRIMARY KEY, file_id TEXT NOT NULL REFERENCES document_files(id) ON DELETE CASCADE,
+      bank_id TEXT, thread_id TEXT, filename TEXT NOT NULL, page INTEGER NOT NULL DEFAULT 1,
+      chunk_index INTEGER NOT NULL, content TEXT NOT NULL, embedding BLOB NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_chunks_bank ON document_chunks(bank_id);
+    CREATE INDEX IF NOT EXISTS idx_chunks_thread ON document_chunks(thread_id);
+    CREATE INDEX IF NOT EXISTS idx_chunks_file_position ON document_chunks(file_id, chunk_index);
+    CREATE INDEX IF NOT EXISTS idx_chunks_bank_filename ON document_chunks(bank_id, filename);
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_fts USING fts5(
+      content, filename, content='document_chunks', content_rowid='rowid', tokenize='porter unicode61'
+    );
+    CREATE TRIGGER IF NOT EXISTS trg_document_chunks_ai AFTER INSERT ON document_chunks BEGIN
+      INSERT INTO document_chunks_fts(rowid, content, filename) VALUES (new.rowid, new.content, new.filename);
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_document_chunks_ad AFTER DELETE ON document_chunks BEGIN
+      INSERT INTO document_chunks_fts(document_chunks_fts, rowid, content, filename)
+      VALUES ('delete', old.rowid, old.content, old.filename);
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_document_chunks_au AFTER UPDATE ON document_chunks BEGIN
+      INSERT INTO document_chunks_fts(document_chunks_fts, rowid, content, filename)
+      VALUES ('delete', old.rowid, old.content, old.filename);
+      INSERT INTO document_chunks_fts(rowid, content, filename) VALUES (new.rowid, new.content, new.filename);
+    END;
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+      thread_id UNINDEXED, message_id UNINDEXED, thread_title, content
+    );
+
+    CREATE TABLE IF NOT EXISTS external_agents (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'acp',
+      command TEXT NOT NULL, args_json TEXT NOT NULL DEFAULT '[]', env_json TEXT NOT NULL DEFAULT '{}',
+      secret_env_keys_json TEXT NOT NULL DEFAULT '[]', auth_driver TEXT NOT NULL DEFAULT 'opencode',
+      auth_method_id TEXT, auth_config_json TEXT NOT NULL DEFAULT '{}', auth_status_json TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1, is_preset INTEGER NOT NULL DEFAULT 0, icon TEXT,
+      default_model TEXT, capabilities_cache_json TEXT, last_probed_at TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS agent_sessions (
+      id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      agent_id TEXT NOT NULL, driver_kind TEXT NOT NULL, native_session_id TEXT, workspace_path TEXT,
+      status TEXT NOT NULL DEFAULT 'idle', last_synced_message_id TEXT,
+      last_synced_run_ordinal INTEGER NOT NULL DEFAULT 0, negotiated_capabilities_json TEXT,
+      config_options_json TEXT, context_usage_json TEXT, builtin_transcript_json TEXT,
+      builtin_system_date TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      UNIQUE(thread_id, agent_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_thread ON agent_sessions(thread_id);
+
+    CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      ordinal INTEGER NOT NULL, parent_run_id TEXT, agent_id TEXT NOT NULL, provider TEXT NOT NULL,
+      model TEXT NOT NULL, status TEXT NOT NULL, user_message_id TEXT, assistant_message_id TEXT,
+      agent_session_id TEXT REFERENCES agent_sessions(id) ON DELETE SET NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT, started_at TEXT, completed_at TEXT, created_at TEXT NOT NULL,
+      UNIQUE(thread_id, ordinal)
+    );
+    CREATE INDEX IF NOT EXISTS idx_runs_thread_ordinal ON runs(thread_id, ordinal);
+    CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+
+    CREATE TABLE IF NOT EXISTS context_handoffs (
+      id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      target_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      from_agent_ids_json TEXT NOT NULL DEFAULT '[]',
+      to_agent_session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+      strategy TEXT NOT NULL, covered_from_ordinal INTEGER NOT NULL, covered_to_ordinal INTEGER NOT NULL,
+      selected_message_ids_json TEXT NOT NULL DEFAULT '[]', omitted_message_ids_json TEXT NOT NULL DEFAULT '[]',
+      rendered_text TEXT NOT NULL, delivery_status TEXT NOT NULL DEFAULT 'pending',
+      delivery_native_session_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_handoffs_thread_session ON context_handoffs(thread_id, to_agent_session_id);
+
+    CREATE TABLE IF NOT EXISTS queued_messages (
+      id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      content TEXT NOT NULL, files_json TEXT NOT NULL DEFAULT '[]', target_agent_id TEXT,
+      target_provider TEXT, target_model TEXT, config_overrides_json TEXT,
+      position INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'queued', created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_queued_messages_thread ON queued_messages(thread_id, status, position);
+
+    CREATE TABLE IF NOT EXISTS checkpoints (
+      id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, run_ordinal INTEGER NOT NULL,
+      workspace_path TEXT NOT NULL, git_ref_before TEXT, git_ref_after TEXT,
+      files_changed_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_checkpoints_thread_ordinal ON checkpoints(thread_id, run_ordinal);
+
+    CREATE TABLE IF NOT EXISTS thread_compactions (
+      id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      agent_id TEXT NOT NULL DEFAULT 'builtin', compacted_through_message_id TEXT NOT NULL,
+      compacted_through_ordinal INTEGER NOT NULL, summary_text TEXT NOT NULL,
+      estimated_tokens INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_thread_compactions_thread ON thread_compactions(thread_id, created_at DESC);
+  `)
+
+  ensureColumns(db, "threads", [
+    ["space", "TEXT NOT NULL DEFAULT 'chat'"],
+    ["project_id", "TEXT REFERENCES projects(id) ON DELETE SET NULL"],
+    ["selected_bank_ids_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ["pinned", "INTEGER NOT NULL DEFAULT 0"],
+    ["archived", "INTEGER NOT NULL DEFAULT 0"],
+    ["last_edited_branch", "TEXT"],
+    ["active_agent_id", "TEXT NOT NULL DEFAULT 'builtin'"],
+    ["parent_thread_id", "TEXT"],
+    ["context_cleared_after_ordinal", "INTEGER NOT NULL DEFAULT 0"],
+    ["queue_held", "INTEGER NOT NULL DEFAULT 0"],
+  ])
+  ensureColumns(db, "queued_messages", [
+    ["config_overrides_json", "TEXT"],
+    ["deep_research", "INTEGER NOT NULL DEFAULT 0"],
+    ["web_search", "INTEGER NOT NULL DEFAULT 0"],
+  ])
+  ensureColumns(db, "messages", [
+    ["run_id", "TEXT"],
+    ["agent_id", "TEXT"],
+    ["rolled_back", "INTEGER NOT NULL DEFAULT 0"],
+  ])
+  ensureColumns(db, "document_files", [
+    ["content_hash", "TEXT"],
+    ["original_pdf", "BLOB"],
+    ["source_text", "TEXT"],
+    ["draft_id", "TEXT"],
+    ["index_version", "INTEGER NOT NULL DEFAULT 0"],
+    ["embedding_model", "TEXT"],
+  ])
+
+  try {
+    const chunkCount = (stmt(db, "SELECT COUNT(*) AS count FROM document_chunks").get() as { count: number })
+      .count
+    if (
+      chunkCount > 0 &&
+      !stmt(db, "SELECT value FROM app_settings WHERE key = 'document_chunks_fts_seeded'").get()
+    ) {
+      db.exec("INSERT INTO document_chunks_fts(document_chunks_fts) VALUES('rebuild');")
+      stmt(
+        db,
+        "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('document_chunks_fts_seeded', '1')"
+      ).run()
+    }
+  } catch (err) {
+    console.warn("[In-Flo DB] document_chunks_fts backfill skipped:", err)
+  }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_threads_space_updated ON threads(space, pinned DESC, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_threads_project ON threads(project_id);
+    CREATE INDEX IF NOT EXISTS idx_messages_run ON messages(run_id);
+  `)
+
+  const projectCount = (stmt(db, "SELECT COUNT(*) AS count FROM projects").get() as { count: number }).count
+  if (projectCount === 0) {
+    const defaultRow = stmt(db, "SELECT value FROM app_settings WHERE key = 'default_workspace'").get() as
+      { value: string } | undefined
+    const rootPath = path.resolve(defaultRow?.value || getDefaultWorkspaceFallback())
+    if (fs.existsSync(rootPath)) {
+      const now = nowIso()
+      stmt(
+        db,
+        "INSERT OR IGNORE INTO projects (id, name, root_path, pinned, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)"
+      ).run(uuidv4(), path.basename(rootPath) || rootPath, rootPath, now, now)
+    }
+  }
+
+  seedPresetExternalAgents(db)
+  migrateLegacyData(db)
+  ensureFtsBackfilled(db)
+  recoverOrphanedRunsOnBoot(db)
+}

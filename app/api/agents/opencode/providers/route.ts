@@ -4,7 +4,7 @@ import {
   listOpenCodeCatalogProviders,
   removeOpenCodeCatalogApiKey,
   saveOpenCodeCatalogApiKey,
-} from "@/server/agent/auth/opencode-catalog"
+} from "@/server/agent/auth/providers/opencode/opencode-catalog"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -29,15 +29,8 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   ensureAgentRuntimeInitialized()
   const body = await req.json().catch(() => null)
-  if (
-    !body ||
-    typeof body.providerId !== "string" ||
-    typeof body.apiKey !== "string"
-  ) {
-    return NextResponse.json(
-      { error: "providerId and apiKey are required." },
-      { status: 400 }
-    )
+  if (!body || typeof body.providerId !== "string" || typeof body.apiKey !== "string") {
+    return NextResponse.json({ error: "providerId and apiKey are required." }, { status: 400 })
   }
 
   try {
@@ -46,9 +39,7 @@ export async function POST(req: NextRequest) {
       apiKey: body.apiKey,
       label: typeof body.label === "string" ? body.label : undefined,
       answer:
-        body.answer && typeof body.answer === "object"
-          ? (body.answer as Record<string, string>)
-          : undefined,
+        body.answer && typeof body.answer === "object" ? (body.answer as Record<string, string>) : undefined,
       replaceCredentialId:
         typeof body.replaceCredentialId === "string" ? body.replaceCredentialId : undefined,
     })

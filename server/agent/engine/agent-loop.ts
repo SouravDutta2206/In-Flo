@@ -24,7 +24,7 @@ import type {
   AgentToolResult,
   AgentTurnContext,
   StreamFn,
-} from "./types"
+} from "@/server/agent/engine/types"
 
 export const DEFAULT_AGENT_IDENTITY: ClientIdentity = {
   attribution: PI_ATTRIBUTION,
@@ -117,10 +117,7 @@ async function runLoop(
       await emit({ type: "turn_start" })
     }
 
-    for (const message of declareToolChanges(currentContext, [
-      ...preparedMessages,
-      ...pendingMessages,
-    ])) {
+    for (const message of declareToolChanges(currentContext, [...preparedMessages, ...pendingMessages])) {
       await emit({ type: "message_start", message })
       await emit({ type: "message_end", message })
       currentContext.messages.push(message)
@@ -128,13 +125,7 @@ async function runLoop(
     }
     pendingMessages = []
 
-    const message = await streamAssistantResponse(
-      currentContext,
-      config,
-      signal,
-      emit,
-      streamFunction
-    )
+    const message = await streamAssistantResponse(currentContext, config, signal, emit, streamFunction)
     newMessages.push(message)
 
     if (message.stopReason === "error" || message.stopReason === "aborted") {
@@ -184,8 +175,7 @@ async function runLoop(
     }
 
     pendingMessages = (await config.getSteeringMessages?.()) || []
-    continueLoop =
-      hasMoreToolCalls || pendingMessages.length > 0 || decision?.action === "continue"
+    continueLoop = hasMoreToolCalls || pendingMessages.length > 0 || decision?.action === "continue"
   }
 
   await emit({ type: "agent_end", messages: newMessages })
@@ -206,10 +196,7 @@ function withToolChanges(message: SystemMessage, changes: ToolStateChanges): Sys
  * Keep the transcript's declared tool set synchronized with `context.tools`
  * via append-only system delta messages so earlier transcript entries are never mutated.
  */
-function declareToolChanges(
-  context: AgentContext,
-  pendingMessages: AgentMessage[]
-): AgentMessage[] {
+function declareToolChanges(context: AgentContext, pendingMessages: AgentMessage[]): AgentMessage[] {
   let systemIndex = -1
   for (let i = pendingMessages.length - 1; i >= 0; i--) {
     if (pendingMessages[i].role === "system") {
@@ -244,10 +231,7 @@ function declareToolChanges(
     return pendingMessages
   }
 
-  const update = withToolChanges(
-    { role: "system", content: "", timestamp: Date.now() },
-    changes
-  )
+  const update = withToolChanges({ role: "system", content: "", timestamp: Date.now() }, changes)
   const insertIndex = pendingMessages.findIndex((message) => message.role !== "system")
   const index = insertIndex === -1 ? pendingMessages.length : insertIndex
   return [...pendingMessages.slice(0, index), update, ...pendingMessages.slice(index)]
@@ -269,8 +253,7 @@ async function streamAssistantResponse(
   const llmContext = normalizeContext({ messages: llmMessages })
 
   const resolvedApiKey =
-    (config.getApiKey ? await config.getApiKey(config.model.provider) : undefined) ||
-    config.apiKey
+    (config.getApiKey ? await config.getApiKey(config.model.provider) : undefined) || config.apiKey
 
   const response = await streamFunction(config.model, llmContext, {
     ...config,
@@ -369,21 +352,12 @@ async function executeToolCalls(
   signal: AbortSignal | undefined,
   emit: AgentEventEmit
 ): Promise<{ messages: ToolResultMessage[]; terminate: boolean }> {
-  const toolCalls = assistantMessage.content.filter(
-    (c): c is AgentToolCall => c.type === "toolCall"
-  )
+  const toolCalls = assistantMessage.content.filter((c): c is AgentToolCall => c.type === "toolCall")
   const hasSequentialToolCall = toolCalls.some(
     (tc) => currentContext.tools?.find((t) => t.name === tc.name)?.executionMode === "sequential"
   )
   if (config.toolExecution === "sequential" || hasSequentialToolCall) {
-    return executeToolCallsSequential(
-      currentContext,
-      assistantMessage,
-      toolCalls,
-      config,
-      signal,
-      emit
-    )
+    return executeToolCallsSequential(currentContext, assistantMessage, toolCalls, config, signal, emit)
   }
   return executeToolCallsParallel(currentContext, assistantMessage, toolCalls, config, signal, emit)
 }
@@ -407,13 +381,7 @@ async function executeToolCallsSequential(
       args: toolCall.arguments,
     })
 
-    const preparation = await prepareToolCall(
-      currentContext,
-      assistantMessage,
-      toolCall,
-      config,
-      signal
-    )
+    const preparation = await prepareToolCall(currentContext, assistantMessage, toolCall, config, signal)
 
     let finalized: AgentToolCallOutcome
     if (preparation.kind === "immediate") {
@@ -469,13 +437,7 @@ async function executeToolCallsParallel(
       args: toolCall.arguments,
     })
 
-    const preparation = await prepareToolCall(
-      currentContext,
-      assistantMessage,
-      toolCall,
-      config,
-      signal
-    )
+    const preparation = await prepareToolCall(currentContext, assistantMessage, toolCall, config, signal)
 
     if (preparation.kind === "immediate") {
       const finalized: AgentToolCallOutcome = {
@@ -534,10 +496,7 @@ async function executeToolCallsParallel(
 }
 
 function shouldTerminateToolBatch(finalizedCalls: AgentToolCallOutcome[]): boolean {
-  return (
-    finalizedCalls.length > 0 &&
-    finalizedCalls.every((finalized) => finalized.result.terminate === true)
-  )
+  return finalizedCalls.length > 0 && finalizedCalls.every((finalized) => finalized.result.terminate === true)
 }
 
 function prepareToolCallArguments(tool: AgentTool<any>, toolCall: AgentToolCall): AgentToolCall {
@@ -610,9 +569,7 @@ async function prepareToolCall(
         }
       }
       if (beforeResult?.block) {
-        const result = createErrorToolResult(
-          beforeResult.reason || "Tool execution was blocked"
-        )
+        const result = createErrorToolResult(beforeResult.reason || "Tool execution was blocked")
         if (beforeResult.terminate === true) {
           result.terminate = true
         }
@@ -714,8 +671,7 @@ async function finalizeExecutedToolCall(
       )
       if (afterResult) {
         const structuredContent =
-          afterResult.structuredContent ??
-          (afterResult.content ? undefined : result.structuredContent)
+          afterResult.structuredContent ?? (afterResult.content ? undefined : result.structuredContent)
         result = {
           ...result,
           content: afterResult.content ?? result.content,
@@ -751,10 +707,7 @@ function createErrorToolResult(message: string): AgentToolResult<Record<string, 
   }
 }
 
-async function emitToolExecutionEnd(
-  finalized: AgentToolCallOutcome,
-  emit: AgentEventEmit
-): Promise<void> {
+async function emitToolExecutionEnd(finalized: AgentToolCallOutcome, emit: AgentEventEmit): Promise<void> {
   await emit({
     type: "tool_execution_end",
     toolCallId: finalized.toolCall.id,

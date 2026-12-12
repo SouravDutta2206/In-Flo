@@ -1,17 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
-import {
-  probeExternalAgentActive,
-  probeExternalAgentPassive,
-} from "@/server/agent/registry"
+import { probeExternalAgentActive, probeExternalAgentPassive } from "@/server/agent/registry"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   ensureAgentRuntimeInitialized()
   const { id } = await context.params
   const agentId = decodeURIComponent(id)
@@ -29,9 +23,6 @@ export async function POST(
     }
     return NextResponse.json({ agent, ok: true })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Probe failed" },
-      { status: 400 }
-    )
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Probe failed" }, { status: 400 })
   }
 }

@@ -6,10 +6,7 @@ import { getExternalAgent } from "@/server/db"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   ensureAgentRuntimeInitialized()
   const { id } = await context.params
   const agentId = decodeURIComponent(id)

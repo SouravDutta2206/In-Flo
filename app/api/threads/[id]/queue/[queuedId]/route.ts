@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getRunManager } from "@/server/agent/run-manager"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 import { removeQueuedMessage, updateQueuedMessage } from "@/server/db"
 import { queueSnapshotResponse } from "@/server/http/route-helpers"
 

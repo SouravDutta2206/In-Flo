@@ -9,7 +9,7 @@ import {
   registerAcpMcpTurnSink,
   unregisterAcpMcpTurnSink,
   type HtmlRenderPayload,
-} from "@/server/agent/acp/inflo-mcp-bridge"
+} from "@/server/agent/acp/mcp/inflo-mcp-bridge"
 
 test("isInfloSafeMcpToolPermission allows only safe In-Flo MCP tool titles", () => {
   // Real Antigravity payload shape: kind="execute" + rawInput.ServerName="inflo" + ToolName

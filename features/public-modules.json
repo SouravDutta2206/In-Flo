@@ -1,0 +1,64 @@
+{
+  "agents": [
+    "authentication/agent-auth-banner",
+    "authentication/agent-auth-section",
+    "catalog/use-external-agents",
+    "configuration/use-agent-actions",
+    "selection/use-agent-selection"
+  ],
+  "chat": [
+    "chat-contract",
+    "chat-defaults",
+    "chat-header",
+    "chat-provider",
+    "composer/chat-composer",
+    "messages/activity/work-summary",
+    "messages/citations/assistant-quote-navigation",
+    "messages/message-list",
+    "streaming/run-status",
+    "use-chat",
+    "use-chat-state",
+    "welcome-screen"
+  ],
+  "document-banks": [
+    "catalog/document-banks-surface",
+    "catalog/use-bank-catalog",
+    "details/bank-detail-surface",
+    "selection/use-bank-selection"
+  ],
+  "navigation": [
+    "command-palette",
+    "workspace-sidebar"
+  ],
+  "projects": [
+    "listing/use-load-projects",
+    "management/project-menu",
+    "management/use-project-actions"
+  ],
+  "settings": [
+    "preferences/use-preferences",
+    "preferences/use-refresh-settings",
+    "settings-modal-store",
+    "settings-page"
+  ],
+  "threads": [
+    "creation/use-create-thread",
+    "details/branch-list",
+    "details/thread-details-panel",
+    "listing/thread-row",
+    "listing/use-load-threads",
+    "management/use-thread-actions",
+    "rollback/use-thread-rollback",
+    "selection/use-thread-selection"
+  ],
+  "workspace": [
+    "browsing/folder-browser",
+    "external-editors/open-in-picker",
+    "external-editors/workspace-file-open",
+    "git/use-git-actions",
+    "git/workspace-git-store",
+    "panel/right-panel-store",
+    "use-active-workspace",
+    "workspace-shell"
+  ]
+}

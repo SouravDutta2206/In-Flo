@@ -1,8 +1,12 @@
 import fsp from "node:fs/promises"
 import { NextRequest, NextResponse } from "next/server"
-import { getWorkspaceChanges, runGitCommand } from "@/server/git"
+import { getWorkspaceChanges, runGitCommand } from "@/server/workspace/git/git-client"
 import { jsonError } from "@/server/http/route-helpers"
-import { ensureValidWorkspace, resolveDefaultWorkspaceRoot, resolveWorkspacePath } from "@/server/tools/workspace-guard"
+import {
+  ensureValidWorkspace,
+  resolveDefaultWorkspaceRoot,
+  resolveWorkspacePath,
+} from "@/server/workspace/access/workspace-guard"
 
 export const runtime = "nodejs"
 
@@ -11,7 +15,11 @@ const MAX_FULL_PATCH_BYTES = 4 * 1024 * 1024
 const GIT_DIFF_TIMEOUT_MS = 6_000
 const GIT_PATCH_MAX_BUFFER = MAX_FULL_PATCH_BYTES + 1024 * 1024
 
-async function runGitStdout(cwd: string, args: string[], maxBuffer = 8 * 1024 * 1024): Promise<string | null> {
+async function runGitStdout(
+  cwd: string,
+  args: string[],
+  maxBuffer = 8 * 1024 * 1024
+): Promise<string | null> {
   const res = await runGitCommand(cwd, args, { timeout: GIT_DIFF_TIMEOUT_MS, maxBuffer })
   return res.ok ? res.stdout : null
 }
@@ -26,7 +34,11 @@ async function synthesizeUntrackedPatch(root: string, relPath: string, maxBytes:
     const fh = await fsp.open(abs, "r")
     const buf = Buffer.allocUnsafe(readSize)
     let bytesRead = 0
-    try { bytesRead = (await fh.read(buf, 0, readSize, 0)).bytesRead } finally { await fh.close() }
+    try {
+      bytesRead = (await fh.read(buf, 0, readSize, 0)).bytesRead
+    } finally {
+      await fh.close()
+    }
 
     const slice = buf.subarray(0, bytesRead)
     if (slice.subarray(0, Math.min(slice.length, 4096)).includes(0)) {
@@ -47,14 +59,26 @@ async function synthesizeUntrackedPatch(root: string, relPath: string, maxBytes:
   }
 }
 
-async function handleSingleFilePatch(root: string, filePath: string, status: string, full: boolean, ignoreWs: boolean) {
+async function handleSingleFilePatch(
+  root: string,
+  filePath: string,
+  status: string,
+  full: boolean,
+  ignoreWs: boolean
+) {
   const byteCap = full ? MAX_FULL_PATCH_BYTES : MAX_PATCH_BYTES
   if (status === "untracked") {
     return NextResponse.json({ path: filePath, ...(await synthesizeUntrackedPatch(root, filePath, byteCap)) })
   }
 
   const diffArgs = (ref: "HEAD" | "--cached") => [
-    "diff", ref, "--no-color", "--unified=3", ...(ignoreWs ? ["-w"] : []), "--", filePath,
+    "diff",
+    ref,
+    "--no-color",
+    "--unified=3",
+    ...(ignoreWs ? ["-w"] : []),
+    "--",
+    filePath,
   ]
   const rawPatch =
     (await runGitStdout(root, diffArgs("HEAD"), GIT_PATCH_MAX_BUFFER)) ??

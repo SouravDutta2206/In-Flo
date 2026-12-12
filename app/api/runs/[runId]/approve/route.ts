@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getRunManager } from "@/server/agent/run-manager"
-import { resolveApproval } from "@/server/agent/runtime-store"
-import type { ApprovalDecision } from "@/types/agent"
+import { getRunManager } from "@/server/agent/runs/run-manager"
+import { resolveApproval } from "@/server/agent/interactions/approvals"
+import type { ApprovalDecision } from "@/shared/contracts/agents/permissions"
 
 export const runtime = "nodejs"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ runId: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ runId: string }> }) {
   const { runId } = await context.params
   const body = await req.json().catch(() => ({}))
   const approvalId = typeof body.approvalId === "string" ? body.approvalId : ""

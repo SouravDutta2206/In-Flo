@@ -1,32 +1,76 @@
 import { v4 as uuidv4 } from "uuid"
-import { addMessage, deleteMessageById, getAgentSession, getExternalAgent, getOrCreateAgentSession, updateAgentSession } from "@/server/db"
-import { CitationRegistry, registerRun, registerRunSteerHandlers, unregisterRun } from "@/server/agent/runtime-store"
+import {
+  addMessage,
+  deleteMessageById,
+  getAgentSession,
+  getExternalAgent,
+  getOrCreateAgentSession,
+  updateAgentSession,
+} from "@/server/db"
+import { CitationRegistry } from "@/server/agent/turns/citation-registry"
+import { registerRun, unregisterRun } from "@/server/agent/runs/run-state"
+import { registerRunSteerHandlers } from "@/server/agent/interactions/steering"
 import { registerPdfSources } from "@/server/rag/documents"
-import { isAcpAuthRequiredError } from "@/server/agent/acp/acp-connection"
-import { applySessionConfigOption, normalizeConfigOptions } from "@/server/agent/acp/config-options"
-import { buildInfloAcpMcpServers, registerAcpMcpTurnSink, unregisterAcpMcpTurnSink } from "@/server/agent/acp/inflo-mcp-bridge"
-import { mapApprovalPolicyToAcpMode } from "@/lib/acp-mode-mapping"
-import { expandComposerCitations } from "@/lib/composer-citation"
-import { raceWithChildError } from "@/server/agent/acp/process-utils"
-import { attachNativeAcpSession, openOrReusePooledSession } from "@/server/agent/acp/session-lifecycle"
-import { getAcpSessionPool, isPooledSessionAlive, type PooledAcpSession } from "@/server/agent/acp/session-pool"
-import { createAcpSessionUpdateHandler, isSettledToolStatus, resolveAcpTerminalToolStatus } from "@/server/agent/acp/update-mapper"
+import { isAcpAuthRequiredError } from "@/server/agent/acp/connection/acp-connection"
+import {
+  applySessionConfigOption,
+  normalizeConfigOptions,
+} from "@/server/agent/acp/configuration/config-options"
+import {
+  buildInfloAcpMcpServers,
+  registerAcpMcpTurnSink,
+  unregisterAcpMcpTurnSink,
+} from "@/server/agent/acp/mcp/inflo-mcp-bridge"
+import { mapApprovalPolicyToAcpMode } from "@/shared/agents/acp-mode-mapping"
+import { expandComposerCitations } from "@/shared/chat/composer-citation"
+import { raceWithChildError } from "@/server/agent/acp/processes/process-utils"
+import {
+  attachNativeAcpSession,
+  openOrReusePooledSession,
+} from "@/server/agent/acp/sessions/session-lifecycle"
+import {
+  getAcpSessionPool,
+  isPooledSessionAlive,
+  type PooledAcpSession,
+} from "@/server/agent/acp/sessions/session-pool"
+import {
+  createAcpSessionUpdateHandler,
+  isSettledToolStatus,
+  resolveAcpTerminalToolStatus,
+} from "@/server/agent/acp/connection/update-mapper"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
-import { buildAcpAgentInstructions, getAcpHarnessLabel, wrapAcpPromptWithInstructions } from "@/server/agent/instructions"
-import { TurnMessageAccumulator } from "@/server/agent/turn-accumulator"
+import {
+  buildAcpAgentInstructions,
+  getAcpHarnessLabel,
+  wrapAcpPromptWithInstructions,
+} from "@/server/agent/builtin/instructions"
+import { TurnMessageAccumulator } from "@/server/agent/turns/turn-accumulator"
 import type { AgentBackend, TurnExecutionResult, TurnStartInput } from "@/server/agent/backend"
-import type { AgentCapabilities, AgentMessage, AgentStartupPhase, ExternalAgentConfig, MessagePart } from "@/types/agent"
+import type { AgentCapabilities, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
+import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
+import type { AgentStartupPhase } from "@/shared/contracts/runs/status"
 
 export { normalizeConfigOptions, resolveAcpTerminalToolStatus }
 
 const CANCEL_ESCALATE_MS = 10_000
 const DEFAULT_ACP_CAPABILITIES: AgentCapabilities = {
-  supportsPersistentSession: true, supportsNativeResume: false, supportsSessionLoad: false,
-  supportsMidTurnSteer: true, supportsModelSwitchInSession: true, supportsModeSwitchInSession: true,
-  supportsNativeHistoryInjection: false, supportsNativeRollback: false, supportedPermissionModes: [],
+  supportsPersistentSession: true,
+  supportsNativeResume: false,
+  supportsSessionLoad: false,
+  supportsMidTurnSteer: true,
+  supportsModelSwitchInSession: true,
+  supportsModeSwitchInSession: true,
+  supportsNativeHistoryInjection: false,
+  supportsNativeRollback: false,
+  supportedPermissionModes: [],
 }
 
-interface QueuedAcpSteer { id: string; displayContent: string; promptContent: string; createdAt: string }
+interface QueuedAcpSteer {
+  id: string
+  displayContent: string
+  promptContent: string
+  createdAt: string
+}
 
 export class AcpBackend implements AgentBackend {
   readonly id: string
@@ -83,14 +127,30 @@ export class AcpBackend implements AgentBackend {
     let contextUsage: { usedTokens?: number; maxTokens?: number } | undefined
 
     const acc = new TurnMessageAccumulator({
-      threadId: input.threadId, runId: input.runId, agentId: this.id, modelId: resolvedModelName,
-      provider: "acp", runOrdinal: input.runOrdinal, initialMessageId: assistantMsgId,
+      threadId: input.threadId,
+      runId: input.runId,
+      agentId: this.id,
+      modelId: resolvedModelName,
+      provider: "acp",
+      runOrdinal: input.runOrdinal,
+      initialMessageId: assistantMsgId,
       initialParts: input.handoffDivider ? [{ type: "handoff_divider", ...input.handoffDivider }] : undefined,
       onAssistantMessageCreated: ({ id }) =>
-        input.emit({ type: "assistant_turn_started", messageId: id, model: resolvedModelName, provider: "acp" }),
+        input.emit({
+          type: "assistant_turn_started",
+          messageId: id,
+          model: resolvedModelName,
+          provider: "acp",
+        }),
       onThinkingDone: (durationMs) => input.emit({ type: "thinking_done", durationMs }),
       onToolSettled: (part) =>
-        input.emit({ type: "tool_end", callId: part.callId, status: part.status === "done" ? "done" : "error", output: part.output || "", durationMs: part.durationMs ?? 0 }),
+        input.emit({
+          type: "tool_end",
+          callId: part.callId,
+          status: part.status === "done" ? "done" : "error",
+          output: part.output || "",
+          durationMs: part.durationMs ?? 0,
+        }),
     })
 
     const isPromptInFlight = () =>
@@ -103,9 +163,12 @@ export class AcpBackend implements AgentBackend {
           throw new Error("Run is no longer accepting steer messages")
         }
         const displayContent = steerInput.content.trim()
-        const fileNames = Array.isArray(steerInput.files) ? steerInput.files.map((f) => f.name).filter(Boolean) : []
+        const fileNames = Array.isArray(steerInput.files)
+          ? steerInput.files.map((f) => f.name).filter(Boolean)
+          : []
         const prompt = expandComposerCitations(displayContent)
-        const promptContent = fileNames.length > 0 ? `[Attached files: ${fileNames.join(", ")}]\n\n${prompt}` : prompt
+        const promptContent =
+          fileNames.length > 0 ? `[Attached files: ${fileNames.join(", ")}]\n\n${prompt}` : prompt
         const steerId = steerInput.steerId?.trim() || uuidv4()
         const createdAt = new Date().toISOString()
         queuedSteers.push({ id: steerId, displayContent, promptContent, createdAt })
@@ -114,7 +177,9 @@ export class AcpBackend implements AgentBackend {
         if (isPromptInFlight() && !steerCancelPending) {
           steerCancelPending = true
           pooled!.callbacks.cancelPendingApprovalsForSteer()
-          void pooled!.connection.agent.notify("session/cancel", { sessionId: pooled!.nativeSessionId }).catch(() => {})
+          void pooled!.connection.agent
+            .notify("session/cancel", { sessionId: pooled!.nativeSessionId })
+            .catch(() => {})
         }
         return { steerId, createdAt }
       },
@@ -140,7 +205,9 @@ export class AcpBackend implements AgentBackend {
     this.activeCancels.set(input.runId, async () => {
       cancelRequested = true
       if (isPromptInFlight()) {
-        await pooled!.connection.agent.notify("session/cancel", { sessionId: pooled!.nativeSessionId }).catch(() => {})
+        await pooled!.connection.agent
+          .notify("session/cancel", { sessionId: pooled!.nativeSessionId })
+          .catch(() => {})
       }
     })
 
@@ -161,10 +228,14 @@ export class AcpBackend implements AgentBackend {
       let discardEmptyAssistantId: string | undefined
       const currentMsgId = acc.messageId ?? assistantMsgId
       if (acc.hasVisibleOutput) previousAssistantMessage = persistSegment()
-      else { deleteMessageById(currentMsgId); discardEmptyAssistantId = currentMsgId }
+      else {
+        deleteMessageById(currentMsgId)
+        discardEmptyAssistantId = currentMsgId
+      }
 
       drained.forEach((steerItem, i) => {
-        steerItem.promptContent = registerPdfSources(steerItem.displayContent, citations) + steerItem.promptContent
+        steerItem.promptContent =
+          registerPdfSources(steerItem.displayContent, citations) + steerItem.promptContent
         const persistedUserMsg = addMessage(input.threadId, {
           id: steerItem.id,
           role: "user",
@@ -196,41 +267,70 @@ export class AcpBackend implements AgentBackend {
 
     try {
       input.emit({
-        type: "run_started", runId: input.runId, messageId: assistantMsgId, model: resolvedModelName,
-        provider: "acp", agentId: this.id, runOrdinal: input.runOrdinal, steerable: true,
+        type: "run_started",
+        runId: input.runId,
+        messageId: assistantMsgId,
+        model: resolvedModelName,
+        provider: "acp",
+        agentId: this.id,
+        runOrdinal: input.runOrdinal,
+        steerable: true,
       })
 
       const opened = await openOrReusePooledSession({
-        threadId: input.threadId, agentId: this.id, workspacePath, agent,
+        threadId: input.threadId,
+        agentId: this.id,
+        workspacePath,
+        agent,
         onColdLaunch: () => reportStartupPhase("launch"),
       })
       pooled = opened.pooled
       pool.pinActiveTurn(pooled, true)
       pooled.callbacks.setActiveTurn({
-        threadId: input.threadId, runId: input.runId, approvalPolicy: input.approvalPolicy, signal: input.signal,
+        threadId: input.threadId,
+        runId: input.runId,
+        approvalPolicy: input.approvalPolicy,
+        signal: input.signal,
         emit: (event) => {
           if (event.type === "tool_approval_required") {
             acc.finalizeThinking()
             if (!toolStartTimes.has(event.callId)) toolStartTimes.set(event.callId, Date.now())
             const prev = acc.getToolPart(event.callId)
             acc.upsertToolPart({
-              type: "tool_call", callId: event.callId, name: prev?.name || event.name,
+              type: "tool_call",
+              callId: event.callId,
+              name: prev?.name || event.name,
               args: Object.keys(event.args).length > 0 ? event.args : prev?.args || {},
-              status: "awaiting_approval", approvalId: event.approvalId,
-              diff: event.diff ?? prev?.diff, summary: event.summary ?? prev?.summary, output: prev?.output,
+              status: "awaiting_approval",
+              approvalId: event.approvalId,
+              diff: event.diff ?? prev?.diff,
+              summary: event.summary ?? prev?.summary,
+              output: prev?.output,
             })
           } else if (event.type === "tool_approval_resolved") {
             const base: Extract<MessagePart, { type: "tool_call" }> = acc.getToolPart(event.callId) || {
-              type: "tool_call", callId: event.callId, name: "tool", args: {}, status: "running",
+              type: "tool_call",
+              callId: event.callId,
+              name: "tool",
+              args: {},
+              status: "running",
             }
             if (event.decision === "deny") {
               const started = toolStartTimes.get(event.callId)
               acc.upsertToolPart({
-                ...base, status: "denied", approvalId: undefined, output: base.output || "Action denied by user.",
-                durationMs: base.durationMs ?? (started !== undefined ? Math.max(0, Date.now() - started) : 0),
+                ...base,
+                status: "denied",
+                approvalId: undefined,
+                output: base.output || "Action denied by user.",
+                durationMs:
+                  base.durationMs ?? (started !== undefined ? Math.max(0, Date.now() - started) : 0),
               })
             } else {
-              acc.upsertToolPart({ ...base, status: isSettledToolStatus(base.status) ? base.status : "running", approvalId: undefined })
+              acc.upsertToolPart({
+                ...base,
+                status: isSettledToolStatus(base.status) ? base.status : "running",
+                approvalId: undefined,
+              })
             }
           }
           input.emit(event)
@@ -250,7 +350,13 @@ export class AcpBackend implements AgentBackend {
       const mcpServers = await buildInfloAcpMcpServers(input.threadId, this.id)
 
       const { discoveredOptions, openedNewAfterFailedResume } = await attachNativeAcpSession({
-        pooled, dbSession, agent, workspacePath, mcpServers, spawnedNew: opened.spawnedNew, reportStartupPhase,
+        pooled,
+        dbSession,
+        agent,
+        workspacePath,
+        mcpServers,
+        spawnedNew: opened.spawnedNew,
+        reportStartupPhase,
       })
       if (discoveredOptions.length > 0) {
         input.emit({ type: "config_options_updated", configOptions: discoveredOptions })
@@ -296,10 +402,18 @@ export class AcpBackend implements AgentBackend {
 
       reportStartupPhase(null)
       pooled.onSessionUpdate = createAcpSessionUpdateHandler({
-        pooled, dbSessionId: dbSession.id, agentId: agent.id, accumulator: acc, toolStartTimes,
+        pooled,
+        dbSessionId: dbSession.id,
+        agentId: agent.id,
+        accumulator: acc,
+        toolStartTimes,
         emit: input.emit,
-        onStreamingStarted: () => { if (turnState === "prompt_sent") turnState = "streaming" },
-        onContextUsage: (usage) => { contextUsage = usage },
+        onStreamingStarted: () => {
+          if (turnState === "prompt_sent") turnState = "streaming"
+        },
+        onContextUsage: (usage) => {
+          contextUsage = usage
+        },
       })
 
       await input.onPromptAccepted?.(pooled.nativeSessionId, fallbackHandoffId)
@@ -323,7 +437,10 @@ export class AcpBackend implements AgentBackend {
       let nextPromptText: string | null = promptTextToSend
       if (queuedSteers.length > 0 && !cancelRequested) {
         const earlyDrained = queuedSteers.splice(0, queuedSteers.length)
-        deliverSteersAndRotateSegment(earlyDrained, { isBeforeFirstPrompt: true, wasInterruptedForSteer: false })
+        deliverSteersAndRotateSegment(earlyDrained, {
+          isBeforeFirstPrompt: true,
+          wasInterruptedForSteer: false,
+        })
         nextPromptText = `${promptTextToSend}\n\n[User follow-up]:\n${earlyDrained.map((s) => s.promptContent).join("\n\n")}`
       }
 
@@ -344,7 +461,11 @@ export class AcpBackend implements AgentBackend {
         let onAbortForEscalate: (() => void) | null = null
         const cancelEscalatePromise = new Promise<{ stopReason: "cancelled"; escalated: true }>((resolve) => {
           const startTimer = () => {
-            if (!cancelTimeout) cancelTimeout = setTimeout(() => resolve({ stopReason: "cancelled", escalated: true }), CANCEL_ESCALATE_MS)
+            if (!cancelTimeout)
+              cancelTimeout = setTimeout(
+                () => resolve({ stopReason: "cancelled", escalated: true }),
+                CANCEL_ESCALATE_MS
+              )
           }
           onAbortForEscalate = startTimer
           if (cancelRequested) startTimer()
@@ -352,7 +473,10 @@ export class AcpBackend implements AgentBackend {
         })
 
         try {
-          lastPromptRes = (await Promise.race([promptPromise, cancelEscalatePromise])) as { stopReason?: string; escalated?: boolean }
+          lastPromptRes = (await Promise.race([promptPromise, cancelEscalatePromise])) as {
+            stopReason?: string
+            escalated?: boolean
+          }
         } catch (promptErr) {
           const errRec = promptErr as { code?: number; message?: string } | null
           const errMsg = String(errRec?.message || promptErr || "").toLowerCase()
@@ -381,7 +505,10 @@ export class AcpBackend implements AgentBackend {
 
         if (queuedSteers.length > 0) {
           const drained = queuedSteers.splice(0, queuedSteers.length)
-          deliverSteersAndRotateSegment(drained, { isBeforeFirstPrompt: false, wasInterruptedForSteer: steerCancelPending })
+          deliverSteersAndRotateSegment(drained, {
+            isBeforeFirstPrompt: false,
+            wasInterruptedForSteer: steerCancelPending,
+          })
           nextPromptText = drained.map((s) => s.promptContent).join("\n\n")
         } else {
           nextPromptText = null
@@ -390,7 +517,8 @@ export class AcpBackend implements AgentBackend {
 
       acceptingSteers = false
       turnState = "settled"
-      const isCancelled = cancelRequested || (lastPromptRes?.stopReason === "cancelled" && !steerCancelPending)
+      const isCancelled =
+        cancelRequested || (lastPromptRes?.stopReason === "cancelled" && !steerCancelPending)
       acc.finalizeOpenWork(isCancelled ? "error" : "done")
       const finalMsg = persistSegment()
       input.emit({ type: "run_complete", message: finalMsg })
@@ -409,18 +537,32 @@ export class AcpBackend implements AgentBackend {
         const authMsg = `${agent.name} requires sign-in. Open Settings → Providers to authenticate.`
         if (pooled) await pool.closeSession(input.threadId, this.id, pooled)
         await getAgentAuthService().markUnauthenticated(this.id, "Sign-in required")
-        persistSegment({ content: acc.content || authMsg, parts: acc.parts.length > 0 ? acc.parts : [{ type: "text", text: authMsg }] })
+        persistSegment({
+          content: acc.content || authMsg,
+          parts: acc.parts.length > 0 ? acc.parts : [{ type: "text", text: authMsg }],
+        })
         input.emit({ type: "auth_required", agentId: this.id, message: authMsg })
         input.emit({ type: "run_error", error: authMsg })
-        return { status: "failed", errorMessage: authMsg, refusedBeforePrompt: turnState === "before_prompt", authRequired: true }
+        return {
+          status: "failed",
+          errorMessage: authMsg,
+          refusedBeforePrompt: turnState === "before_prompt",
+          authRequired: true,
+        }
       }
       if (pooled && !isPooledSessionAlive(pooled)) {
         updateAgentSession(dbSession.id, { status: "broken" })
         await pool.closeSession(input.threadId, this.id, pooled)
       }
       const stderrTail = pooled?.process.getStderrTail()
-      const cleanErr = stderrTail && !rawMessage.includes(stderrTail) ? `${rawMessage}\n\nAgent stderr:\n${stderrTail}` : rawMessage
-      persistSegment({ content: acc.content || `Error: ${cleanErr}`, parts: acc.parts.length > 0 ? acc.parts : [{ type: "text", text: `Error: ${cleanErr}` }] })
+      const cleanErr =
+        stderrTail && !rawMessage.includes(stderrTail)
+          ? `${rawMessage}\n\nAgent stderr:\n${stderrTail}`
+          : rawMessage
+      persistSegment({
+        content: acc.content || `Error: ${cleanErr}`,
+        parts: acc.parts.length > 0 ? acc.parts : [{ type: "text", text: `Error: ${cleanErr}` }],
+      })
       input.emit({ type: "run_error", error: cleanErr })
       return {
         status: cancelRequested ? "cancelled" : "failed",
@@ -452,7 +594,12 @@ export class AcpBackend implements AgentBackend {
     await this.closeSession(threadId)
     const dbSession = getAgentSession(threadId, this.id)
     if (dbSession) {
-      updateAgentSession(dbSession.id, { nativeSessionId: null, status: "idle", lastSyncedMessageId: null, lastSyncedRunOrdinal: 0 })
+      updateAgentSession(dbSession.id, {
+        nativeSessionId: null,
+        status: "idle",
+        lastSyncedMessageId: null,
+        lastSyncedRunOrdinal: 0,
+      })
     }
     return false
   }

@@ -3,10 +3,7 @@ import { queryDocuments } from "@/server/rag/documents"
 
 export const runtime = "nodejs"
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ bankId: string }> }
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ bankId: string }> }) {
   const { bankId } = await context.params
   const body = await req.json().catch(() => ({}))
   const query = typeof body.query === "string" ? body.query.trim() : ""

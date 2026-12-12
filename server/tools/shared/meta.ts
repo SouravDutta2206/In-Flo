@@ -1,0 +1,141 @@
+import { Type } from "typebox"
+import { v4 as uuidv4 } from "uuid"
+import type { AgentTool } from "@/server/agent/engine"
+import type {
+  ClarificationQuestion,
+  ClarificationQuestionInput,
+  PlanStep,
+} from "@/shared/contracts/chat/messages"
+import { normalizeClarificationQuestions } from "@/shared/chat/clarification"
+import { waitForUserAnswers } from "@/server/agent/interactions/questions"
+import { defineTool, textResult } from "@/server/tools/shared/helpers"
+
+const ClarificationOptionSchema = Type.Union([
+  Type.String(),
+  Type.Object({
+    label: Type.String({
+      description: "Short option label (prefix recommended choice with '(Recommended)').",
+    }),
+    value: Type.Optional(Type.String()),
+    description: Type.Optional(Type.String({ description: "Optional concise description of this option." })),
+  }),
+])
+
+const ClarificationQuestionSchema = Type.Union([
+  Type.String(),
+  Type.Object({
+    id: Type.Optional(Type.String()),
+    header: Type.Optional(Type.String({ description: "Short 1-2 word chip label, e.g. 'Scope', 'Format'." })),
+    question: Type.String({ description: "The clarifying question to ask the user." }),
+    options: Type.Optional(
+      Type.Array(ClarificationOptionSchema, {
+        description: "2-5 multiple-choice options. Put the recommended choice first.",
+      })
+    ),
+    multiSelect: Type.Optional(
+      Type.Boolean({ description: "Set true if the user can pick multiple options." })
+    ),
+    allowCustom: Type.Optional(
+      Type.Boolean({ description: "Defaults to true; allows typing a custom answer." })
+    ),
+  }),
+])
+
+const STATUS_MAP: Record<string, PlanStep["status"]> = {
+  done: "done",
+  completed: "done",
+  complete: "done",
+  finished: "done",
+  in_progress: "in_progress",
+  running: "in_progress",
+  active: "in_progress",
+  working: "in_progress",
+  failed: "failed",
+  error: "failed",
+  cancelled: "failed",
+  canceled: "failed",
+}
+const normalizeStatus = (raw: unknown): PlanStep["status"] =>
+  (typeof raw === "string" &&
+    STATUS_MAP[
+      raw
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_")
+    ]) ||
+  "pending"
+
+export function createMetaTools(opts: {
+  runId: string
+  includePlan?: boolean
+  onPlanUpdate: (steps: PlanStep[]) => void
+  onAskUser: (requestId: string, questions: ClarificationQuestion[]) => void
+  onAskUserAnswered: (requestId: string, answers: string[]) => void
+}): AgentTool<any>[] {
+  const tools: AgentTool<any>[] = []
+  if (opts.includePlan !== false) {
+    tools.push(
+      defineTool({
+        name: "update_plan",
+        label: "Update Plan",
+        description: "Publish or update a visible step-by-step task checklist for complex multi-step work.",
+        parameters: Type.Object({
+          steps: Type.Array(
+            Type.Object({
+              id: Type.String(),
+              title: Type.String(),
+              status: Type.String({
+                description: 'Step status: "pending", "in_progress", "done", or "failed".',
+              }),
+            })
+          ),
+        }),
+        async execute(_id, params) {
+          const steps: PlanStep[] = (Array.isArray(params.steps) ? params.steps : []).map((s, i) => ({
+            id: typeof s.id === "string" && s.id.trim() ? s.id : String(i + 1),
+            title: typeof s.title === "string" ? s.title : "",
+            status: normalizeStatus(s.status),
+          }))
+          opts.onPlanUpdate(steps)
+          return textResult(`Plan updated (${steps.length} steps).`, { steps })
+        },
+      })
+    )
+  }
+  tools.push(
+    defineTool({
+      name: "ask_user",
+      label: "Ask User",
+      description:
+        "Pause execution and ask the user 1-4 concise clarifying questions when requirements are ambiguous. Prefer structured questions with 2-4 concrete multiple-choice options (with the recommended choice first). Returns the user's answers.",
+      executionMode: "sequential",
+      parameters: Type.Object({
+        questions: Type.Array(ClarificationQuestionSchema, {
+          description:
+            "List of 1-4 structured clarifying questions (each with header, question, and optional multiple-choice options).",
+        }),
+      }),
+      async execute(_id, params, signal) {
+        const questions = normalizeClarificationQuestions(
+          params.questions as unknown as readonly ClarificationQuestionInput[]
+        ).slice(0, 4)
+        if (questions.length === 0) return textResult("No questions provided.")
+        const requestId = uuidv4()
+        opts.onAskUser(requestId, questions)
+        const answers = await waitForUserAnswers(requestId, opts.runId, signal)
+        opts.onAskUserAnswered(requestId, answers)
+        if (answers.length === 0)
+          return textResult("User skipped or cancelled the clarifying questions.", {
+            requestId,
+            questions,
+            answers: [],
+          })
+        const formatted = questions
+          .map((q, i) => `Q: ${q.question}\nA: ${answers[i] || "(no answer)"}`)
+          .join("\n\n")
+        return textResult(`User answers:\n\n${formatted}`, { requestId, questions, answers })
+      },
+    })
+  )
+  return tools
+}

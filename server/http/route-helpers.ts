@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
-import { AgentAuthError } from "@/server/agent/auth/auth-flow"
+import { AgentAuthError } from "@/server/agent/auth/flow/auth-flow"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
 import { isThreadQueueHeld, listQueuedMessages } from "@/server/db"
 import { isSupportedDocumentFilename } from "@/server/rag/documents"
-import type { ThinkingLevel } from "@/types/agent"
+import type { ThinkingLevel } from "@/shared/contracts/models"
 
 export const VALID_THINKING_LEVELS: ReadonlySet<ThinkingLevel> = new Set<ThinkingLevel>([
-  "off", "minimal", "low", "medium", "high", "xhigh", "max",
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
 ])
 
 export const isValidThinkingLevel = (value: unknown): value is ThinkingLevel =>
@@ -39,22 +45,36 @@ export async function parseDocumentUpload(req: NextRequest): Promise<ParsedDocum
 }
 
 export const queueSnapshotResponse = (threadId: string, extra?: Record<string, unknown>): NextResponse =>
-  NextResponse.json({ ...extra, queued: listQueuedMessages(threadId), queueHeld: isThreadQueueHeld(threadId) })
+  NextResponse.json({
+    ...extra,
+    queued: listQueuedMessages(threadId),
+    queueHeld: isThreadQueueHeld(threadId),
+  })
 
 export async function withAgentAuthRoute<P extends { id: string }>(
   paramsPromise: Promise<P>,
   fallbackError: string,
-  handler: (ctx: { agentId: string; params: P; authService: ReturnType<typeof getAgentAuthService> }) => Promise<unknown>,
+  handler: (ctx: {
+    agentId: string
+    params: P
+    authService: ReturnType<typeof getAgentAuthService>
+  }) => Promise<unknown>,
   opts?: { exposeAnyError?: boolean }
 ): Promise<NextResponse> {
   ensureAgentRuntimeInitialized()
   const params = await paramsPromise
   try {
-    const result = await handler({ agentId: decodeURIComponent(params.id), params, authService: getAgentAuthService() })
+    const result = await handler({
+      agentId: decodeURIComponent(params.id),
+      params,
+      authService: getAgentAuthService(),
+    })
     return result instanceof NextResponse ? result : NextResponse.json(result)
   } catch (err) {
     const message =
-      err instanceof AgentAuthError || (opts?.exposeAnyError && err instanceof Error) ? err.message : fallbackError
+      err instanceof AgentAuthError || (opts?.exposeAnyError && err instanceof Error)
+        ? err.message
+        : fallbackError
     return NextResponse.json({ error: message }, { status: 400 })
   }
 }

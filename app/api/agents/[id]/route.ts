@@ -1,16 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
-import { setAgentSecretEnvValue } from "@/server/agent/auth/secret-store"
+import { setAgentSecretEnvValue } from "@/server/agent/auth/credentials/secret-store"
 import { getExternalAgent, updateExternalAgent } from "@/server/db"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   ensureAgentRuntimeInitialized()
   const { id } = await context.params
   const agent = getExternalAgent(decodeURIComponent(id))
@@ -20,10 +17,7 @@ export async function GET(
   return NextResponse.json({ agent })
 }
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   ensureAgentRuntimeInitialized()
   const { id } = await context.params
   const agentId = decodeURIComponent(id)
@@ -52,8 +46,7 @@ export async function PATCH(
 
   const updated = updateExternalAgent(agentId, {
     name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined,
-    command:
-      typeof body.command === "string" && body.command.trim() ? body.command.trim() : undefined,
+    command: typeof body.command === "string" && body.command.trim() ? body.command.trim() : undefined,
     args: Array.isArray(body.args) ? body.args.map(String) : undefined,
     env:
       body.env && typeof body.env === "object"
@@ -63,23 +56,16 @@ export async function PATCH(
         : undefined,
     secretEnvKeys: Array.from(nextSecretKeys),
     authMethodId:
-      body.authMethodId === null || typeof body.authMethodId === "string"
-        ? body.authMethodId
-        : undefined,
+      body.authMethodId === null || typeof body.authMethodId === "string" ? body.authMethodId : undefined,
     authConfig:
       body.authConfig && typeof body.authConfig === "object"
         ? Object.fromEntries(
-            Object.entries(body.authConfig as Record<string, unknown>).map(([k, v]) => [
-              k,
-              String(v),
-            ])
+            Object.entries(body.authConfig as Record<string, unknown>).map(([k, v]) => [k, String(v)])
           )
         : undefined,
     enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
     defaultModel:
-      body.defaultModel === null || typeof body.defaultModel === "string"
-        ? body.defaultModel
-        : undefined,
+      body.defaultModel === null || typeof body.defaultModel === "string" ? body.defaultModel : undefined,
   })
 
   // If launch command, args, env, authMethodId, or authConfig changed, stop runs/sessions & recycle controller

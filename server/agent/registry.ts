@@ -1,11 +1,15 @@
 import { getExternalAgent, listExternalAgents, updateExternalAgent } from "@/server/db"
-import { verifyAcpSession } from "@/server/agent/acp/acp-connection"
-import { normalizeConfigOptions, parseAcpCapabilities } from "@/server/agent/acp/config-options"
-import { buildDriverLaunchSpec } from "@/server/agent/acp/process-manager"
-import { execCrossPlatform } from "@/server/agent/acp/process-utils"
+import { verifyAcpSession } from "@/server/agent/acp/connection/acp-connection"
+import { normalizeConfigOptions, parseAcpCapabilities } from "@/server/agent/acp/configuration/config-options"
+import { buildDriverLaunchSpec } from "@/server/agent/acp/processes/process-manager"
+import { execCrossPlatform } from "@/server/agent/acp/processes/process-utils"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
-import { buildAgentProcessEnv, refreshSystemPathCache, resolveExecutablePath } from "@/server/agent/auth/env-hygiene"
-import type { ExternalAgentConfig } from "@/types/agent"
+import {
+  buildAgentProcessEnv,
+  refreshSystemPathCache,
+  resolveExecutablePath,
+} from "@/server/agent/auth/credentials/env-hygiene"
+import type { ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 
 async function detectFirstBinary(
   candidates: string[],
@@ -16,7 +20,10 @@ async function detectFirstBinary(
     if (!resolved) continue
     try {
       const { stdout, stderr } = await execCrossPlatform(resolved, ["--version"], { env, timeoutMs: 3_000 })
-      const firstLine = (stdout || stderr || "").split(/\r?\n/).map((l) => l.trim()).find(Boolean)
+      const firstLine = (stdout || stderr || "")
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find(Boolean)
       return { detected: true, version: firstLine ? firstLine.slice(0, 80) : null }
     } catch {
       return { detected: true, version: null }
@@ -45,7 +52,11 @@ export async function probeExternalAgentPassive(
   const env = buildAgentProcessEnv(agent)
   const { detected, version } = await detectFirstBinary(getPassiveBinaryCandidates(agent), env)
   let authStatus = agent.authStatus ?? null
-  try { authStatus = await getAgentAuthService().probePassiveStatus(agentId) } catch { /* keep previous */ }
+  try {
+    authStatus = await getAgentAuthService().probePassiveStatus(agentId)
+  } catch {
+    /* keep previous */
+  }
 
   return updateExternalAgent(agentId, {
     binaryDetected: detected,
