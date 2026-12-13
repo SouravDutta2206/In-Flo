@@ -61,5 +61,6 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ id:
   if (!ok) {
     return NextResponse.json({ error: "Thread not found" }, { status: 404 })
   }
+  getRunManager().clearThreadGoal(id)
   return NextResponse.json({ status: "deleted" })
 }

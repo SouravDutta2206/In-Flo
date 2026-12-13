@@ -30,7 +30,17 @@ import { useListViewport } from "@/features/chat/composer/model-selector/present
 import { useModelSelection } from "@/features/chat/composer/model-selector/selection/use-model-selection"
 import { useSearchShortcuts } from "@/features/chat/composer/model-selector/search/use-search-shortcuts"
 
-export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {}) {
+export function ModelSelector({
+  align = "end",
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+  initialSearchQuery,
+}: {
+  align?: "start" | "end"
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  initialSearchQuery?: string
+} = {}) {
   const {
     activeSpace,
     isEphemeral,
@@ -57,7 +67,18 @@ export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {
     setAgentConfigOverride: state.setAgentConfigOverride,
   }))
 
-  const [open, setOpen] = useState(false)
+  const [internalOpen, setInternalOpen] = useState(false)
+  const open = controlledOpen ?? internalOpen
+  const openRef = useRef(open)
+  openRef.current = open
+  const setOpen = useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
+    (next) => {
+      const resolved = typeof next === "function" ? next(openRef.current) : next
+      if (controlledOpen === undefined) setInternalOpen(resolved)
+      controlledOnOpenChange?.(resolved)
+    },
+    [controlledOnOpenChange, controlledOpen]
+  )
   const [selectedTab, setSelectedTab] = useState<ModelPickerTabId>("")
   const [searchTerm, setSearchTerm] = useState("")
   const [freeOnly, setFreeOnly] = useState(false)
@@ -141,7 +162,7 @@ export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {
       setOpen(nextOpen)
       if (nextOpen) {
         void fetchIfStale()
-        setSearchTerm("")
+        setSearchTerm(initialSearchQuery ?? "")
         const activeIsFav = Boolean(
           selectedModelObj && isPinned(selectedModelObj.provider, selectedModelObj.model_id)
         )
@@ -160,8 +181,52 @@ export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {
         })
       }
     },
-    [allFavorites.length, fetchIfStale, isExternalSelected, isPinned, resolvedTabId, selectedModelObj]
+    [
+      allFavorites.length,
+      fetchIfStale,
+      initialSearchQuery,
+      isExternalSelected,
+      isPinned,
+      resolvedTabId,
+      selectedModelObj,
+      setOpen,
+    ]
   )
+
+  const prevControlledOpenRef = useRef(false)
+  useEffect(() => {
+    const isNowOpen = Boolean(controlledOpen)
+    if (isNowOpen && !prevControlledOpenRef.current) {
+      void fetchIfStale()
+      setSearchTerm(initialSearchQuery ?? "")
+      const activeIsFav = Boolean(
+        selectedModelObj && isPinned(selectedModelObj.provider, selectedModelObj.model_id)
+      )
+      setSelectedTab(
+        isExternalSelected
+          ? activeIsFav
+            ? "favorites"
+            : resolvedTabId
+          : allFavorites.length > 0
+            ? "favorites"
+            : resolvedTabId
+      )
+      setHighlightedKey(selectedModelObj ? modelItemKey(selectedModelObj) : null)
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus({ preventScroll: true })
+      })
+    }
+    prevControlledOpenRef.current = isNowOpen
+  }, [
+    allFavorites.length,
+    controlledOpen,
+    fetchIfStale,
+    initialSearchQuery,
+    isExternalSelected,
+    isPinned,
+    resolvedTabId,
+    selectedModelObj,
+  ])
 
   // Global shortcut: Ctrl+Shift+M / Cmd+Shift+M toggles model picker
   useEffect(() => {

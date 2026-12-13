@@ -39,7 +39,16 @@ import {
 import { RunEventBus, type BufferedRunEvent, type LiveRun } from "@/server/agent/runs/run-event-bus"
 import { cancelRun as cancelRuntimeRun, unregisterRun } from "@/server/agent/runs/run-state"
 import { steerRun } from "@/server/agent/interactions/steering"
+import { resolveBuiltinSlashCommand } from "@/server/agent/builtin/slash-commands"
+import { getAcpSessionPool } from "@/server/agent/acp/sessions/session-pool"
 import { expandComposerCitations } from "@/shared/chat/composer-citation"
+import {
+  advertisesGoal,
+  isAcpMaintenanceCommand,
+  parseGoalSlashCommand,
+  parseSlashCommand,
+  type GoalCommand,
+} from "@/shared/chat/slash-commands"
 import { KeyedMutex } from "@/server/infrastructure/async-lock"
 import type { RunStatus, ThreadRunStatusSummary } from "@/shared/contracts/runs/status"
 import {
@@ -54,7 +63,12 @@ import {
 
 export type { BufferedRunEvent, LiveRun }
 
-const SLASH_COMMAND_RE = /^\s*\/([^\s/]+)(?:\s|$)/u
+type CompactCommandHook = (opts: {
+  threadId: string
+  provider: string
+  modelId: string
+  instructions?: string
+}) => Promise<{ summaryText: string; compactedThroughOrdinal: number; estimatedTokens: number } | null>
 
 class RunManager {
   private readonly eventBus = new RunEventBus()
@@ -64,6 +78,7 @@ class RunManager {
   private handoffHooks: RunManagerHandoffHooks | null = null
   private checkpointHooks: RunManagerCheckpointHooks | null = null
   private authHooks: RunManagerAuthHooks | null = null
+  private compactCommandHook: CompactCommandHook | null = null
   private shutdownHooks: Array<() => Promise<void> | void> = []
   private idleCompactionCallback: ((threadId: string) => void) | null = null
 
@@ -75,6 +90,9 @@ class RunManager {
   }
   registerAuthHooks(hooks: RunManagerAuthHooks): void {
     this.authHooks = hooks
+  }
+  registerCompactCommandHook(fn: CompactCommandHook): void {
+    this.compactCommandHook = fn
   }
   registerIdleCompactionCallback(fn: (threadId: string) => void): void {
     this.idleCompactionCallback = fn
@@ -166,11 +184,12 @@ class RunManager {
     queuedId?: string
   ): Promise<DispatchTurnResult> {
     const { threadId, ephemeral = false } = params
-    const slashMatch = trimmedContent.match(SLASH_COMMAND_RE)
-    const slashName = slashMatch?.[1]?.toLowerCase()
-    const isSingleWordSlash = Boolean(slashMatch && trimmedContent.split(/\s+/).length === 1)
+    const parsedSlash = parseSlashCommand(trimmedContent)
+    const slashName = parsedSlash?.name
+    const hasAttachments = params.attachedFiles.length > 0
+    const isSingleWordSlash = Boolean(parsedSlash && !parsedSlash.args)
 
-    if (!ephemeral && slashName === "clear" && isSingleWordSlash) {
+    if (!ephemeral && !hasAttachments && slashName === "clear" && isSingleWordSlash) {
       if (this.getActiveRunForThread(threadId))
         return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
       await this.handleClearCommand(threadId, queuedId)
@@ -181,14 +200,45 @@ class RunManager {
       }
     }
 
-    const existingActive = !ephemeral ? this.getActiveRunForThread(threadId) : null
+    const extAgent = targetAgentId !== BUILTIN_AGENT_ID ? getExternalAgent(targetAgentId) : null
+    const pooledSession =
+      !ephemeral && targetAgentId !== BUILTIN_AGENT_ID
+        ? getAcpSessionPool().get(threadId, targetAgentId)
+        : null
+    const supportsGoal =
+      targetAgentId !== BUILTIN_AGENT_ID &&
+      advertisesGoal(
+        pooledSession?.availableCommands.length
+          ? pooledSession.availableCommands
+          : extAgent?.advertisedSlashCommands
+      )
+    const goalCommand =
+      !ephemeral && !hasAttachments && targetAgentId !== BUILTIN_AGENT_ID
+        ? parseGoalSlashCommand(trimmedContent)
+        : null
+
+    let existingActive = !ephemeral ? this.getActiveRunForThread(threadId) : null
+    if (existingActive && goalCommand && goalCommand.action !== "show") {
+      const currentGoal = this.eventBus.getGoal(threadId)
+      const shouldInterruptForGoal =
+        goalCommand.action === "set" ||
+        goalCommand.action === "resume" ||
+        ((goalCommand.action === "pause" || goalCommand.action === "clear") &&
+          (currentGoal?.status === "active" || existingActive.agentId === targetAgentId))
+      if (shouldInterruptForGoal) {
+        await this.cancelAndAwait(existingActive)
+        existingActive = this.getActiveRunForThread(threadId)
+      }
+    }
+
     if (existingActive) {
       const activeCaps = await existingActive.backend.getCapabilities()
       const shouldSteer =
         !params.forceQueue &&
         !params.deepResearch &&
+        !existingActive.maintenance &&
         targetAgentId === existingActive.agentId &&
-        !slashMatch &&
+        !parsedSlash &&
         activeCaps.supportsMidTurnSteer
       if (shouldSteer) {
         try {
@@ -211,6 +261,54 @@ class RunManager {
       if (this.hasActiveRun(threadId)) return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
     }
 
+    // Built-in silent /compact command (runs compaction without inserting messages)
+    if (
+      !ephemeral &&
+      !hasAttachments &&
+      targetAgentId === BUILTIN_AGENT_ID &&
+      slashName === "compact" &&
+      this.compactCommandHook
+    ) {
+      const compacted = await this.compactCommandHook({
+        threadId,
+        provider: params.provider || "",
+        modelId: params.modelId || "",
+        instructions: parsedSlash?.args || undefined,
+      })
+      if (queuedId) markQueuedMessageDispatched(queuedId)
+      return {
+        status: "command_handled",
+        command: "/compact",
+        message: compacted
+          ? `Compacted conversation through turn ${compacted.compactedThroughOrdinal} (~${compacted.estimatedTokens.toLocaleString("en-US")} tokens).`
+          : "Not enough conversation history to compact yet.",
+      }
+    }
+
+    // Built-in /context, /usage, /plan, /review resolution
+    let promptOverride: string | undefined
+    let planMode = false
+    if (targetAgentId === BUILTIN_AGENT_ID && parsedSlash) {
+      const resolved = await resolveBuiltinSlashCommand({
+        parsed: parsedSlash,
+        threadId,
+        ephemeral,
+        space: params.space,
+        provider: params.provider || "",
+        modelId: params.modelId || "",
+        attachedFiles: params.attachedFiles,
+        selectedDocumentBanks: params.selectedDocumentBanks,
+      })
+      if (resolved?.kind === "command_handled") {
+        if (queuedId) markQueuedMessageDispatched(queuedId)
+        return { status: "command_handled", command: resolved.command, message: resolved.message }
+      }
+      if (resolved?.kind === "turn_override") {
+        promptOverride = resolved.promptText
+        planMode = Boolean(resolved.planMode)
+      }
+    }
+
     if (targetAgentId !== BUILTIN_AGENT_ID) {
       if (this.authHooks?.isAgentChangingCredentials(targetAgentId)) {
         throw new Error(
@@ -224,7 +322,6 @@ class RunManager {
       }
     }
 
-    const extAgent = targetAgentId !== BUILTIN_AGENT_ID ? getExternalAgent(targetAgentId) : null
     if (targetAgentId !== BUILTIN_AGENT_ID && (!extAgent || !extAgent.enabled)) {
       throw new Error(
         `${extAgent?.name || targetAgentId} is disabled. Enable it in Settings → Providers or select another model.`
@@ -292,6 +389,12 @@ class RunManager {
         else setThreadQueueHeld(threadId, false)
       })
 
+    const forceCompact = targetAgentId === BUILTIN_AGENT_ID && !hasAttachments && slashName === "compact"
+    const isMaintenance =
+      forceCompact ||
+      (targetAgentId !== BUILTIN_AGENT_ID &&
+        isAcpMaintenanceCommand(trimmedContent, params.attachedFiles.length))
+
     let resolveDone!: () => void
     const liveRun: LiveRun = {
       runId,
@@ -305,6 +408,7 @@ class RunManager {
       startupAgentName: null,
       events: [],
       nextSeq: 1,
+      maintenance: isMaintenance,
       settled: false,
       subscribers: new Set(),
       done: new Promise<void>((r) => {
@@ -325,7 +429,12 @@ class RunManager {
       runOrdinal,
       userMessageId,
       assistantMessageId,
-      forceCompact: targetAgentId === BUILTIN_AGENT_ID && slashName === "compact" && isSingleWordSlash,
+      forceCompact,
+      compactInstructions: forceCompact ? parsedSlash?.args || undefined : undefined,
+      planMode,
+      promptOverride,
+      goal: goalCommand,
+      supportsGoal,
       resolveDone,
     })
 
@@ -347,6 +456,7 @@ class RunManager {
       updateThread(threadId, { contextClearedAfterOrdinal: maxOrd })
       if (queuedId) markQueuedMessageDispatched(queuedId)
     })
+    this.clearThreadGoal(threadId)
   }
 
   private async executeLiveRun(opts: {
@@ -356,15 +466,57 @@ class RunManager {
     userMessageId: string
     assistantMessageId: string
     forceCompact: boolean
+    compactInstructions?: string
+    planMode?: boolean
+    promptOverride?: string
+    goal: GoalCommand | null
+    supportsGoal: boolean
     resolveDone: () => void
   }): Promise<void> {
-    const { liveRun, params, runOrdinal, userMessageId, assistantMessageId, forceCompact, resolveDone } = opts
+    const {
+      liveRun,
+      params,
+      runOrdinal,
+      userMessageId,
+      assistantMessageId,
+      forceCompact,
+      compactInstructions,
+      planMode,
+      promptOverride,
+      goal,
+      resolveDone,
+    } = opts
     const { threadId, ephemeral = false, agentId } = params
     let beforeCheckpoint: CapturedBeforeTurnCheckpoint | null = null
     let preparedHandoff: HandoffPrepareResult | null = null
     let result: TurnExecutionResult | null = null
 
+    const previousGoal = this.eventBus.getGoal(threadId)
+    const applyGoalSupport = (supported: boolean) => {
+      if (liveRun.supportsGoal === supported) return
+      const wasSupported = liveRun.supportsGoal
+      liveRun.supportsGoal = supported
+      if (!goal || goal.action === "show") return
+      if (!supported) {
+        if (wasSupported) this.eventBus.setGoal(threadId, previousGoal)
+        return
+      }
+      const objective =
+        goal.action === "set"
+          ? goal.objective
+          : previousGoal?.agentId === agentId
+            ? previousGoal.objective
+            : undefined
+      this.eventBus.setGoal(
+        threadId,
+        goal.action === "clear"
+          ? undefined
+          : { agentId, objective, status: goal.action === "pause" ? "paused" : "active" }
+      )
+    }
+
     try {
+      applyGoalSupport(opts.supportsGoal)
       liveRun.status = "running"
       if (!ephemeral) updateRun(liveRun.runId, { status: "running" })
       this.broadcastThreadStatus(threadId)
@@ -384,7 +536,7 @@ class RunManager {
               })
           : Promise.resolve(null)
 
-      const userPrompt = expandComposerCitations(params.userContent)
+      const userPrompt = expandComposerCitations(promptOverride ?? params.userContent)
       let promptText = userPrompt
       let inlineContextLength = 0
       if (!ephemeral && this.handoffHooks) {
@@ -441,15 +593,22 @@ class RunManager {
         builtinOptions: {
           ephemeral,
           ephemeralHistory: params.ephemeralHistory,
-          deepResearch: params.deepResearch,
+          deepResearch: !forceCompact && params.deepResearch,
           webSearch: params.webSearch,
           enabledToolGroups: params.enabledToolGroups,
           selectedDocumentBanks: params.selectedDocumentBanks,
           attachedFiles: params.attachedFiles,
           forceCompact,
+          compactInstructions,
+          planMode,
         },
         signal: liveRun.abortController.signal,
-        emit: (ev) => this.eventBus.pushEvent(liveRun, ev),
+        emit: (ev) => {
+          if (ev.type === "available_commands_updated" && !liveRun.settled) {
+            applyGoalSupport(advertisesGoal(ev.commands))
+          }
+          this.eventBus.pushEvent(liveRun, ev)
+        },
         onPromptAccepted: async (nativeSessionId, extraHandoffId) => {
           beforeCheckpoint = await checkpointPromise
           if (this.handoffHooks) {
@@ -555,6 +714,7 @@ class RunManager {
       }
       this.eventBus.pushEvent(liveRun, { type: "run_error", error: errorMsg })
     } finally {
+      if (liveRun.status === "failed" || result?.refusedBeforePrompt) applyGoalSupport(false)
       liveRun.settled = true
       liveRun.waitingForUser = false
       liveRun.startupPhase = liveRun.startupAgentName = null
@@ -663,9 +823,23 @@ class RunManager {
     return true
   }
 
-  private async cancelAndAwait(run: LiveRun): Promise<void> {
+  clearThreadGoal(threadId: string): void {
+    this.eventBus.setGoal(threadId)
+  }
+
+  private async cancelAndAwait(run: LiveRun, timeoutMs = 4_000): Promise<void> {
     await this.cancelRun(run.runId)
-    await Promise.race([run.done, new Promise<void>((r) => setTimeout(r, 4_000))])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        run.done,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs)
+        }),
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
   async cancelRunForThread(threadId: string): Promise<void> {

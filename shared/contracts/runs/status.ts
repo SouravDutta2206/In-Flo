@@ -10,6 +10,12 @@ export type RunStatus =
 
 export type AgentStartupPhase = "launch" | "resume"
 
+export interface ThreadGoal {
+  agentId: string
+  status: "active" | "paused"
+  objective?: string
+}
+
 export interface ThreadRunStatusSummary {
   threadId: string
   runId: string | null
@@ -20,6 +26,7 @@ export interface ThreadRunStatusSummary {
   queueHeld: boolean
   startupPhase?: AgentStartupPhase | null
   startupAgentName?: string | null
+  goal?: ThreadGoal
 }
 
 export interface CheckpointSummary {

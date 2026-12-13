@@ -169,6 +169,7 @@ export interface BeforeToolCallGateOptions {
   attachedFiles: UploadedFileContext[]
   approvalPolicy: ApprovalPolicy
   workspacePath: string | null
+  planMode?: boolean
   isWrapUpRequested: () => boolean
   finalizeThinking: () => void
   upsertToolPart: (part: Extract<MessagePart, { type: "tool_call" }>) => void
@@ -183,6 +184,7 @@ export function createBeforeToolCallGate(
     threadId,
     runId,
     space,
+    planMode = false,
     webSearch,
     selectedBankIds,
     attachedFiles,
@@ -213,6 +215,13 @@ export function createBeforeToolCallGate(
       }
     }
 
+    if (planMode && (APPROVAL_TOOLS.has(name) || name === "update_plan")) {
+      return {
+        block: true,
+        reason:
+          "Read-only planning/review mode is active: do not modify files, run mutating commands, or call update_plan. Write your response directly in Markdown.",
+      }
+    }
     const typedArgs = (args && typeof args === "object" ? args : {}) as Record<string, unknown>
     const summary = summarizeToolArgs(name, typedArgs)
     if (!APPROVAL_TOOLS.has(name)) return undefined

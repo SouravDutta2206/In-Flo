@@ -11,8 +11,10 @@ import {
   type Ref,
 } from "react"
 import { Globe, Library, Telescope, X } from "lucide-react"
+import { toast } from "sonner"
 import { useActiveWorkspace } from "@/features/workspace/use-active-workspace"
 import { ModelSelector } from "@/features/chat/composer/model-selector/model-selector"
+import { GoalStatusBanner } from "@/features/chat/composer/goal-status-banner"
 import { AgentAuthBanner } from "@/features/agents/authentication/agent-auth-banner"
 import { ComposerQueuedTurnsStrip } from "@/features/chat/queue/queued-turns-strip"
 import { ComposerPendingUserInputPanel } from "@/features/chat/interactions/question-panel"
@@ -31,9 +33,27 @@ import {
   ComposerAttachmentFileList,
 } from "@/features/chat/composer/attachments/composer-attachment-strip"
 import {
+  buildSlashCommandItems,
   ComposerCommandMenu,
   type ComposerCommandItem,
 } from "@/features/chat/composer/editor/composer-command-menu"
+import { exportThreadMarkdown } from "@/features/chat/composer/editor/export-thread-markdown"
+import { SlashHelpDialog } from "@/features/chat/composer/editor/slash-help-dialog"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { parseSlashCommand } from "@/shared/chat/slash-commands"
+import {
+  findAcpThoughtOption,
+  THINKING_LEVEL_LABELS,
+  toThinkingLevel,
+} from "@/features/chat/composer/model-selector/selection/thinking-level"
 import {
   ComposerStashBadge,
   ComposerStashMenu,
@@ -81,6 +101,7 @@ export function ChatComposer({
     settings,
     sendMessage,
     currentThread,
+    goal,
     createNewThread,
     stopRun,
     isGenerating,
@@ -96,6 +117,12 @@ export function ChatComposer({
     resumeQueue,
     selectedAgentId,
     externalAgents,
+    discoverAgentCommands,
+    activeAgentConfigOptions,
+    agentConfigOverrides,
+    setAgentConfigOverride,
+    updatePreferences,
+    rollbackToTurn,
     authRequiredBanner,
     dismissAuthRequiredBanner,
     webSearch,
@@ -113,6 +140,7 @@ export function ChatComposer({
     settings: state.settings,
     sendMessage: state.sendMessage,
     currentThread: state.currentThread,
+    goal: state.currentThread ? state.threadRuns[state.currentThread.id]?.goal : undefined,
     createNewThread: state.createNewThread,
     stopRun: state.stopRun,
     isGenerating: state.isGenerating,
@@ -128,6 +156,12 @@ export function ChatComposer({
     resumeQueue: state.resumeQueue,
     selectedAgentId: state.selectedAgentId,
     externalAgents: state.externalAgents,
+    discoverAgentCommands: state.discoverAgentCommands,
+    activeAgentConfigOptions: state.activeAgentConfigOptions,
+    agentConfigOverrides: state.agentConfigOverrides,
+    setAgentConfigOverride: state.setAgentConfigOverride,
+    updatePreferences: state.updatePreferences,
+    rollbackToTurn: state.rollbackToTurn,
     authRequiredBanner: state.authRequiredBanner,
     dismissAuthRequiredBanner: state.dismissAuthRequiredBanner,
     webSearch: state.webSearch,
@@ -174,8 +208,16 @@ export function ChatComposer({
   const [isDragOver, setIsDragOver] = useState(false)
   const dragDepthRef = useRef(0)
 
-  // Permissions popover control (also openable via /permissions)
+  // Popover & modal controls (also openable via slash commands)
   const [permissionsOpen, setPermissionsOpen] = useState(false)
+  const [modelSelectorOpen, setModelSelectorOpen] = useState(false)
+  const [modelSelectorInitialQuery, setModelSelectorInitialQuery] = useState("")
+  const [helpDialogOpen, setHelpDialogOpen] = useState(false)
+  const [rewind, setRewind] = useState<{ threadId: string; target: number; latest: number } | null>(null)
+  const [isRewinding, setIsRewinding] = useState(false)
+  const latestTurn = currentThread?.messages?.reduce((max, m) => Math.max(max, m.runOrdinal ?? 0), 0) ?? 0
+  const rewindTargetOrdinal =
+    rewind && rewind.threadId === currentThread?.id && rewind.latest === latestTurn ? rewind.target : null
 
   // Validation error message (T3 Code ComposerPromptLengthValidation)
   const [validationMessage, setValidationMessage] = useState<string | null>(null)
@@ -262,6 +304,50 @@ export function ChatComposer({
     isGenerating && (!activeRunThreadId || activeRunThreadId === currentThread?.id)
   const visibleQueuedSteers = currentThread?.id && activeRunThreadId === currentThread.id ? queuedSteers : []
 
+  const isChatSpace = activeSpace === "chat"
+  const isCodeSpace = activeSpace === "code"
+  const isExternalAgent = isCodeSpace && selectedAgentId !== "builtin"
+  const selectedExternalAgent = isExternalAgent
+    ? (externalAgents.find((a) => a.id === selectedAgentId && a.enabled) ?? null)
+    : null
+  const hasConversationHistory = Boolean(currentThread?.messages?.length)
+
+  const currentThinkingLabel = useMemo(() => {
+    if (isExternalAgent) {
+      const thoughtOpt = findAcpThoughtOption(activeAgentConfigOptions)
+      if (!thoughtOpt || thoughtOpt.options.length === 0) return null
+      const currentVal = agentConfigOverrides[thoughtOpt.id] || thoughtOpt.currentValue
+      return thoughtOpt.options.find((o) => o.value === currentVal)?.name || currentVal || null
+    }
+    return THINKING_LEVEL_LABELS[settings.thinkingLevel || "medium"]
+  }, [activeAgentConfigOptions, agentConfigOverrides, isExternalAgent, settings.thinkingLevel])
+
+  const discoveryAgentId =
+    selectedExternalAgent &&
+    !selectedExternalAgent.advertisedSlashCommands?.length &&
+    selectedExternalAgent.authStatus?.status !== "unauthenticated"
+      ? selectedExternalAgent.id
+      : null
+  const [discoveringCommands, setDiscoveringCommands] = useState(false)
+  useEffect(() => {
+    if (!discoveryAgentId) {
+      setDiscoveringCommands(false)
+      return
+    }
+    let active = true
+    setDiscoveringCommands(true)
+    void discoverAgentCommands(discoveryAgentId, { workspacePath: workspaceRoot }).finally(() => {
+      if (active) setDiscoveringCommands(false)
+    })
+    return () => {
+      active = false
+    }
+  }, [discoverAgentCommands, discoveryAgentId, workspaceRoot])
+  const agentNotice =
+    discoveringCommands && selectedExternalAgent && !selectedExternalAgent.advertisedSlashCommands?.length
+      ? `Loading ${selectedExternalAgent.name} commands…`
+      : null
+
   const { trigger, triggerDismissKey, commandMenuVisible, commandMenuItems, resolvedActiveMenuItem } =
     useCommandMenu({
       activeSpace,
@@ -279,8 +365,35 @@ export function ChatComposer({
       pathItems,
       webSearch,
       deepResearch,
+      selectedAgentId,
+      activeExternalAgent: selectedExternalAgent,
+      hasConversationHistory,
+      currentThinkingLabel,
       activeMenuItemId,
     })
+
+  const helpDialogCommands = useMemo(
+    () =>
+      buildSlashCommandItems({
+        space: activeSpace,
+        query: "",
+        webSearch,
+        deepResearch,
+        selectedAgentId,
+        activeExternalAgent: selectedExternalAgent,
+        hasConversationHistory,
+        currentThinkingLabel,
+      }),
+    [
+      activeSpace,
+      currentThinkingLabel,
+      deepResearch,
+      hasConversationHistory,
+      selectedAgentId,
+      selectedExternalAgent,
+      webSearch,
+    ]
+  )
 
   const { uploadSelectedFiles, handleRemoveFile, handleClearAllFiles } = useAttachments({
     currentThread,
@@ -289,6 +402,122 @@ export function ChatComposer({
     updateFiles,
     draftIds,
   })
+
+  const handleExecuteClear = useCallback(() => {
+    const hadFiles = files.length > 0 || uploadingNames.length > 0
+    if (hadFiles) void handleClearAllFiles()
+    if (!currentThread || currentThread.ephemeral) {
+      toast.info(hadFiles ? "Cleared attached files." : "Nothing to clear in this conversation yet.")
+      return
+    }
+    void sendMessage("/clear", [])
+  }, [currentThread, files.length, handleClearAllFiles, sendMessage, uploadingNames.length])
+
+  const handleExecuteExport = useCallback(() => {
+    if (!currentThread?.messages?.length) {
+      toast.info("No messages to export in this thread.")
+      return
+    }
+    void exportThreadMarkdown(currentThread)
+      .then(({ method, filename }) => {
+        toast.success(
+          method === "download" ? `Exported ${filename}` : "Copied Markdown transcript to clipboard"
+        )
+      })
+      .catch(() => toast.error("Failed to export thread transcript."))
+  }, [currentThread])
+
+  const handleExecuteRewind = useCallback(() => {
+    if (activeSpace !== "code") {
+      toast.info("/rewind is only available in Code space.")
+      return
+    }
+    if (isCurrentThreadGenerating) {
+      toast.warning("Stop the active run before rewinding.")
+      return
+    }
+    const checkpoints = currentThread?.checkpoints ?? []
+    if (!currentThread || currentThread.ephemeral || checkpoints.length === 0) {
+      toast.info("No checkpoints available to rewind in this thread.")
+      return
+    }
+    const target =
+      currentThread.messages?.reduce(
+        (max, m) => (m.runOrdinal && m.runOrdinal < latestTurn ? Math.max(max, m.runOrdinal) : max),
+        0
+      ) ?? 0
+    if (
+      !latestTurn ||
+      !checkpoints.some((c) => c.runOrdinal === (target || latestTurn) && c.status === "ready")
+    ) {
+      toast.info("No ready checkpoint for the previous turn.")
+      return
+    }
+    setRewind({ threadId: currentThread.id, target, latest: latestTurn })
+  }, [activeSpace, currentThread, isCurrentThreadGenerating, latestTurn])
+
+  const handleExecuteThink = useCallback(
+    (rawArg: string) => {
+      const arg = rawArg.trim().toLowerCase()
+      if (isExternalAgent) {
+        const thoughtOpt = findAcpThoughtOption(activeAgentConfigOptions)
+        if (!thoughtOpt || thoughtOpt.options.length === 0) {
+          toast.info(
+            `${selectedExternalAgent?.name || "This agent"} does not expose a thinking effort setting.`
+          )
+          return
+        }
+        if (!arg) {
+          const available = thoughtOpt.options.map((o) => o.value).join(", ")
+          toast.info(
+            `Current effort: ${agentConfigOverrides[thoughtOpt.id] || thoughtOpt.currentValue}. Available: ${available}`
+          )
+          return
+        }
+        const match = thoughtOpt.options.find(
+          (o) => o.value.toLowerCase() === arg || o.name.toLowerCase() === arg
+        )
+        if (!match) {
+          toast.error(
+            `Unknown effort "${rawArg.trim()}". Choose one of: ${thoughtOpt.options.map((o) => o.value).join(", ")}`
+          )
+          return
+        }
+        setAgentConfigOverride(thoughtOpt.id, match.value)
+        toast.success(
+          `Thinking effort set to ${match.name || match.value}${isCurrentThreadGenerating ? " (applies to next turn)" : ""}`
+        )
+        return
+      }
+
+      if (!arg) {
+        const current = settings.thinkingLevel || "medium"
+        toast.info(
+          `Current thinking effort: ${THINKING_LEVEL_LABELS[current]}. Use /think off|low|medium|high`
+        )
+        return
+      }
+      const normalized = toThinkingLevel(arg)
+      if (!normalized) {
+        toast.error(`Unknown thinking effort "${rawArg.trim()}". Use: off, low, medium, or high`)
+        return
+      }
+      void updatePreferences({ thinkingLevel: normalized }).then((saved) => {
+        if (!saved) return toast.error("Failed to save thinking effort.")
+        toast.success(`Thinking effort set to ${THINKING_LEVEL_LABELS[normalized]}`)
+      })
+    },
+    [
+      activeAgentConfigOptions,
+      agentConfigOverrides,
+      isCurrentThreadGenerating,
+      isExternalAgent,
+      selectedExternalAgent?.name,
+      setAgentConfigOverride,
+      settings.thinkingLevel,
+      updatePreferences,
+    ]
+  )
 
   const { stashCurrentPrompt, handleRestoreStash, handleDeleteStash } = usePromptStash({
     inputRef,
@@ -302,7 +531,7 @@ export function ChatComposer({
     movePromptCursor,
   })
 
-  const { handleSelectCommandItem } = useCommandSelection({
+  const { executeLocalSlashCommand, handleSelectCommandItem } = useCommandSelection({
     activeSpace,
     activeDraftKey,
     inputRef,
@@ -320,9 +549,16 @@ export function ChatComposer({
     openSurface,
     threadKey,
     setPermissionsOpen,
+    setModelSelectorOpen,
+    setModelSelectorInitialQuery,
+    setHelpDialogOpen,
     setWebSearch,
     setDeepResearch,
     onBankIndicatorClick,
+    onExecuteClear: handleExecuteClear,
+    onExecuteExport: handleExecuteExport,
+    onExecuteRewind: handleExecuteRewind,
+    onExecuteThink: handleExecuteThink,
   })
 
   const handleRecallQueuedSteer = useCallback(
@@ -344,6 +580,48 @@ export function ChatComposer({
     }
     const trimmed = input.trim()
     if (!trimmed || hasPendingQuestions || uploadingNames.length) return
+
+    const parsed = parseSlashCommand(trimmed)
+    if (parsed) {
+      const normalizedName =
+        parsed.name === "models"
+          ? "model"
+          : parsed.name === "effort"
+            ? "think"
+            : parsed.name === "undo"
+              ? "rewind"
+              : parsed.name
+      const localItem = helpDialogCommands.find(
+        (item): item is Extract<ComposerCommandItem, { type: "slash-command" }> =>
+          item.type === "slash-command" && item.command === normalizedName
+      )
+      if (localItem && localItem.command !== "logout") {
+        const acceptsArgs = localItem.command === "model" || localItem.command === "think"
+        if (!acceptsArgs && parsed.args) {
+          setValidationMessage("This command does not take arguments.")
+          return
+        }
+        setValidationMessage(null)
+        setHistoryIndex(-1)
+        setOriginalInput(null)
+        setStashMenuOpen(false)
+        executeLocalSlashCommand(localItem.command, parsed.args)
+        return
+      }
+      if (normalizedName === "compact" && !hasConversationHistory) {
+        setValidationMessage("Send a message before compacting this conversation.")
+        return
+      }
+      if (
+        selectedExternalAgent?.advertisedSlashCommands?.some(
+          (c) => c.name.toLowerCase() === normalizedName
+        ) &&
+        !helpDialogCommands.some((item) => item.label.toLowerCase() === `/${normalizedName}`)
+      ) {
+        setValidationMessage("This agent command is unavailable in In-Flo.")
+        return
+      }
+    }
 
     if (canSteer || willQueue) {
       if (isSteering) return
@@ -440,12 +718,6 @@ export function ChatComposer({
     setIsDragOver,
   })
 
-  const isChatSpace = activeSpace === "chat"
-  const isCodeSpace = activeSpace === "code"
-  const isExternalAgent = isCodeSpace && selectedAgentId !== "builtin"
-  const selectedExternalAgent = isExternalAgent
-    ? (externalAgents.find((a) => a.id === selectedAgentId && a.enabled) ?? null)
-    : null
   const [dismissedUnauthKey, setDismissedUnauthKey] = useState<string | null>(null)
   const unauthNoticeKey =
     selectedExternalAgent?.authStatus?.status === "unauthenticated"
@@ -510,6 +782,9 @@ export function ChatComposer({
         {/* T3 Code ComposerBanner.Dock: tucked banners + Stash shoulder tab */}
         <ComposerBanner.Dock>
           <ComposerBanner.Column>
+            {goal && selectedExternalAgent?.id === goal.agentId && (
+              <GoalStatusBanner goal={goal} onCommand={(action) => void sendMessage(`/goal ${action}`, [])} />
+            )}
             {activeAuthNotice && selectedExternalAgent && (
               <AgentAuthBanner
                 agentId={activeAuthNotice.agentId}
@@ -579,6 +854,7 @@ export function ChatComposer({
             {commandMenuVisible && trigger && (
               <ComposerCommandMenu
                 items={commandMenuItems}
+                agentNotice={agentNotice}
                 isLoading={pathLoading}
                 triggerKind={trigger.kind}
                 activeItemId={resolvedActiveMenuItem?.id ?? null}
@@ -751,7 +1027,15 @@ export function ChatComposer({
                   data-chat-composer-actions="right"
                   className="flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1.5"
                 >
-                  <ModelSelector align="end" />
+                  <ModelSelector
+                    align="end"
+                    open={modelSelectorOpen}
+                    onOpenChange={(next) => {
+                      setModelSelectorOpen(next)
+                      if (!next) setModelSelectorInitialQuery("")
+                    }}
+                    initialSearchQuery={modelSelectorInitialQuery}
+                  />
 
                   <ComposerPrimaryActions
                     isGenerating={isCurrentThreadGenerating}
@@ -770,6 +1054,54 @@ export function ChatComposer({
           </div>
         </ComposerSurface.Host>
       </form>
+
+      <SlashHelpDialog
+        open={helpDialogOpen}
+        onOpenChange={setHelpDialogOpen}
+        agentLabel={selectedExternalAgent?.name || "Built-in Agent"}
+        agentNotice={agentNotice}
+        commands={helpDialogCommands}
+      />
+
+      <Dialog
+        open={rewindTargetOrdinal !== null}
+        onOpenChange={(next) => {
+          if (!next && !isRewinding) setRewind(null)
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Rewind to previous turn?</DialogTitle>
+            <DialogDescription>
+              {rewindTargetOrdinal === 0
+                ? "This will restore the workspace files to their state before the first turn and remove all messages."
+                : `This will restore workspace files and conversation history to Turn ${rewindTargetOrdinal}. Later messages and file edits will be discarded.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={isRewinding} onClick={() => setRewind(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={isRewinding || isCurrentThreadGenerating}
+              onClick={async () => {
+                if (rewindTargetOrdinal === null || isCurrentThreadGenerating) return
+                setIsRewinding(true)
+                try {
+                  await rollbackToTurn(rewindTargetOrdinal)
+                } finally {
+                  setIsRewinding(false)
+                  setRewind(null)
+                }
+              }}
+            >
+              {isRewinding ? "Rewinding..." : "Rewind"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </ComposerSurface.Shell>
   )
 }

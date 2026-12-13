@@ -1,3 +1,4 @@
+import { isSkillReloadSlashCommand, parseSlashCommand } from "@/shared/chat/slash-commands"
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { useCallback } from "react"
 import { v4 as uuidv4 } from "uuid"
@@ -40,6 +41,10 @@ interface SendMessageOptions extends Pick<
   | "approvalPolicy"
 > {
   refreshExternalAgents: (probePassive?: boolean) => Promise<void>
+  discoverAgentCommands?: (
+    agentId: string,
+    opts?: { workspacePath?: string | null; force?: boolean }
+  ) => Promise<unknown>
   detachCurrentStream: () => void
   consumeRunStream: (opts: {
     res: Response
@@ -71,6 +76,7 @@ export function useSendMessage({
   isRunSteerableRef,
   setIsRunSteerable,
   refreshExternalAgents,
+  discoverAgentCommands,
   sentFileIdsInRunRef,
   detachCurrentStream,
   consumeRunStream,
@@ -297,10 +303,22 @@ export function useSendMessage({
       }
 
       // 3. Start fresh turn on idle thread (NEVER cancels background runs on OTHER threads!)
-      const isClearOrLogout = trimmed === "/clear" || trimmed === "/logout"
+      const parsedCmd = parseSlashCommand(trimmed)
+      const hasFiles = Boolean(files && files.length > 0)
+      const isImmediateServerCommand =
+        !hasFiles &&
+        Boolean(
+          parsedCmd &&
+          (parsedCmd.name === "clear" ||
+            parsedCmd.name === "logout" ||
+            (agentId === BUILTIN_AGENT_ID &&
+              (parsedCmd.name === "compact" || parsedCmd.name === "context" || parsedCmd.name === "usage")))
+        )
+      const shouldRefreshSkillsAfterTurn =
+        agentId !== BUILTIN_AGENT_ID && isSkillReloadSlashCommand(trimmed, files?.length ?? 0)
 
       const tempAssistantId = uuidv4()
-      const pair = isClearOrLogout
+      const pair = isImmediateServerCommand
         ? undefined
         : optimisticMessages(
             threadId,
@@ -359,6 +377,9 @@ export function useSendMessage({
           initialAssistantId: tempAssistantId,
           controller,
         })
+        if (shouldRefreshSkillsAfterTurn) {
+          void discoverAgentCommands?.(agentId, { workspacePath: targetThread.workspacePath, force: true })
+        }
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           // Detached cleanly
@@ -396,6 +417,7 @@ export function useSendMessage({
       currentThreadRef,
       deepResearch,
       detachCurrentStream,
+      discoverAgentCommands,
       enabledToolGroups,
       externalAgentsRef,
       isRunSteerableRef,

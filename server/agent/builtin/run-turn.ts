@@ -59,6 +59,8 @@ export interface RunAgentParams {
   handoffDivider?: TurnStartInput["handoffDivider"]
   promptText?: string
   forceCompact?: boolean
+  compactInstructions?: string
+  planMode?: boolean
   cacheRetention?: CacheRetention
   ephemeral?: boolean
   ephemeralHistory?: AgentMessage[]
@@ -93,6 +95,8 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     handoffDivider,
     promptText: externalPromptText,
     forceCompact = false,
+    compactInstructions,
+    planMode = false,
     cacheRetention,
     ephemeral = false,
     ephemeralHistory,
@@ -461,6 +465,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         threadId,
         provider,
         modelId,
+        instructions: compactInstructions,
         existingMessages: initialPiMessages,
         signal: runAbort.signal,
       })
@@ -504,6 +509,11 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       }
     }
 
+    if (planMode) {
+      dynamicTurnMeta.push(
+        "Read-only mode is active: do not modify files, run mutating shell commands, or call update_plan."
+      )
+    }
     const userPrompt = externalPromptText || expandComposerCitations(userContent)
     const turnBlocks = [
       ...(dynamicTurnMeta.length ? [`[Turn Context]\n${dynamicTurnMeta.join("\n")}`] : []),
@@ -539,6 +549,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         threadId,
         runId,
         space,
+        planMode,
         webSearch,
         selectedBankIds,
         attachedFiles,

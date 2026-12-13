@@ -2,7 +2,11 @@ import path from "node:path"
 import type { ClientConnection } from "@agentclientprotocol/sdk"
 import type { AcpClientCallbackManager } from "@/server/agent/acp/connection/client-callbacks"
 import type { ManagedAcpProcess } from "@/server/agent/acp/processes/process-manager"
-import type { AcpConfigOption, AgentCapabilities } from "@/shared/contracts/agents/configuration"
+import type {
+  AcpConfigOption,
+  AgentCapabilities,
+  AgentSlashCommand,
+} from "@/shared/contracts/agents/configuration"
 
 export const IDLE_TIMEOUT_RESUMABLE_MS = 2 * 60_000
 export const IDLE_TIMEOUT_NON_RESUMABLE_MS = 30 * 60_000
@@ -29,11 +33,12 @@ export interface PooledAcpSession {
   lastDeliveredInstructions: string | null
   advertisedAuthMethods: Set<string>
   configOptions: AcpConfigOption[]
+  availableCommands: AgentSlashCommand[]
   usesLegacyModeMethod: boolean
   configOptionUpdates: number
   activeTurn: boolean
   suppressingLoadReplay: boolean
-  onSessionUpdate: ((notification: unknown) => void) | null
+  onSessionUpdate: ((notification: unknown, normalizedCommands?: AgentSlashCommand[]) => void) | null
   idleGeneration: number
   idleTimer: ReturnType<typeof setTimeout> | null
   pinnedSinceMs: number | null

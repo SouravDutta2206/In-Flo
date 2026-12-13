@@ -1,6 +1,41 @@
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { useCallback } from "react"
+import type { AgentMessage } from "@/shared/contracts/chat/messages"
 import type { Thread } from "@/shared/contracts/threads"
+
+/**
+ * Merges a freshly fetched thread snapshot into live client messages when attaching to `runId`.
+ * Uses `freshMsgs` as the canonical order (replacing any stale optimistic client user UUIDs in-place)
+ * while preserving live streamed assistant state for `runId` that may already have arrived.
+ */
+export function mergeReconnectedThreadMessages(
+  prevMsgs: AgentMessage[],
+  freshMsgs: AgentMessage[],
+  runId: string
+): AgentMessage[] {
+  const liveRunAssistants = new Map<string, AgentMessage>()
+  for (const m of prevMsgs) {
+    if (m.role === "assistant" && m.runId === runId) {
+      liveRunAssistants.set(m.id, m)
+    }
+  }
+
+  const seenIds = new Set<string>()
+  const merged = freshMsgs.map((m) => {
+    seenIds.add(m.id)
+    const live = liveRunAssistants.get(m.id)
+    if (!live) return m
+    const liveHasMore =
+      live.content.length > m.content.length || (live.parts?.length ?? 0) > (m.parts?.length ?? 0)
+    return liveHasMore ? live : m
+  })
+
+  for (const live of liveRunAssistants.values()) {
+    if (!seenIds.has(live.id)) merged.push(live)
+  }
+
+  return merged
+}
 
 interface RunReconnectionOptions extends Pick<
   ChatState,
@@ -62,24 +97,11 @@ export function useRunReconnection({
               return
             setCurrentThread((prev) => {
               if (!prev || prev.id !== threadId) return prev
-              const prevMsgs = prev.messages || []
-              const existingIds = new Set(prevMsgs.map((m) => m.id))
-              const missingUsers = (fresh.messages || []).filter(
-                (m) => m.role === "user" && !existingIds.has(m.id)
+              const nextMsgs = mergeReconnectedThreadMessages(
+                prev.messages || [],
+                fresh.messages || [],
+                runId
               )
-              let nextMsgs = prevMsgs
-              if (missingUsers.length > 0) {
-                // Insert missing user messages BEFORE the live run's assistant message so order is preserved
-                const runAssistantIdx = prevMsgs.findIndex((m) => m.role === "assistant" && m.runId === runId)
-                nextMsgs =
-                  runAssistantIdx >= 0
-                    ? [
-                        ...prevMsgs.slice(0, runAssistantIdx),
-                        ...missingUsers,
-                        ...prevMsgs.slice(runAssistantIdx),
-                      ]
-                    : [...prevMsgs, ...missingUsers]
-              }
               return {
                 ...prev,
                 ...(prev.queuedMessages === initialQueue

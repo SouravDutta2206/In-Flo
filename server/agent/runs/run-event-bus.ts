@@ -6,7 +6,12 @@ import {
   updateRun,
 } from "@/server/db"
 import { BUILTIN_AGENT_ID, type AgentBackend } from "@/server/agent/backend"
-import type { AgentStartupPhase, RunStatus, ThreadRunStatusSummary } from "@/shared/contracts/runs/status"
+import type {
+  AgentStartupPhase,
+  RunStatus,
+  ThreadGoal,
+  ThreadRunStatusSummary,
+} from "@/shared/contracts/runs/status"
 import type { RunEvent } from "@/shared/contracts/runs/events"
 
 export const MAX_BUFFERED_EVENTS = 2_000
@@ -30,6 +35,8 @@ export interface LiveRun {
   startupAgentName: string | null
   events: BufferedRunEvent[]
   nextSeq: number
+  maintenance?: boolean
+  supportsGoal?: boolean
   settled: boolean
   subscribers: Set<(entry: BufferedRunEvent) => void>
   done: Promise<void>
@@ -67,7 +74,29 @@ const buildStatusSummary = (
 export class RunEventBus {
   private readonly liveRunsByThread = new Map<string, LiveRun>()
   private readonly liveRunsById = new Map<string, LiveRun>()
+  private readonly goals = new Map<string, ThreadGoal>()
   private readonly globalStatusSubscribers = new Set<(summary: ThreadRunStatusSummary) => void>()
+
+  getGoal(threadId: string): ThreadGoal | undefined {
+    return this.goals.get(threadId)
+  }
+
+  setGoal(threadId: string, goal?: ThreadGoal): void {
+    if (goal) {
+      this.goals.set(threadId, goal)
+    } else if (!this.goals.delete(threadId)) {
+      return
+    }
+    const run = this.getActiveRunForThread(threadId)
+    if (run) {
+      this.pushEvent(run, {
+        type: "goal_updated",
+        status: goal?.status ?? "cleared",
+        objective: goal?.objective,
+      })
+    }
+    this.broadcastThreadStatus(threadId)
+  }
 
   registerRun(liveRun: LiveRun): void {
     this.liveRunsByThread.set(liveRun.threadId, liveRun)
@@ -128,6 +157,10 @@ export class RunEventBus {
         )
       }
     }
+    for (const [id, goal] of this.goals) {
+      const summary = map.get(id) ?? buildStatusSummary(id, null, 0, false, goal.agentId)
+      map.set(id, { ...summary, goal })
+    }
     return Array.from(map.values())
   }
 
@@ -146,6 +179,7 @@ export class RunEventBus {
       countQueuedMessages(threadId),
       isThreadQueueHeld(threadId)
     )
+    summary.goal = this.goals.get(threadId)
     for (const sub of this.globalStatusSubscribers) {
       try {
         sub(summary)

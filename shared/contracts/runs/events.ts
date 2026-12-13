@@ -6,7 +6,7 @@ import type {
   AgentMessage,
 } from "@/shared/contracts/chat/messages"
 
-import type { AcpConfigOption } from "@/shared/contracts/agents/configuration"
+import type { AcpConfigOption, AgentSlashCommand } from "@/shared/contracts/agents/configuration"
 import type { AgentStartupPhase, CheckpointSummary } from "@/shared/contracts/runs/status"
 import type { QueuedTurn } from "@/shared/contracts/runs/queue"
 
@@ -106,6 +106,8 @@ export type RunEvent =
       agentName: string
     }
   | { type: "config_options_updated"; configOptions: AcpConfigOption[] }
+  | { type: "available_commands_updated"; commands: AgentSlashCommand[] }
+  | { type: "goal_updated"; status: "active" | "paused" | "cleared"; objective?: string }
   | { type: "auth_required"; agentId: string; message: string }
   | { type: "run_interrupted"; message?: AgentMessage }
   | { type: "run_complete"; message: AgentMessage }

@@ -53,7 +53,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const { fetchBanksCatalog } = useBankCatalog(state)
 
-  const { refreshExternalAgents } = useExternalAgents(state)
+  const { refreshExternalAgents, discoverAgentCommands } = useExternalAgents(state)
 
   const { syncBanksFromThread, setSelectedDocumentBanks } = useBankSelection({ ...state, fetchBanksCatalog })
 
@@ -108,6 +108,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const { sendMessage } = useSendMessage({
     ...state,
     refreshExternalAgents,
+    discoverAgentCommands,
     detachCurrentStream,
     consumeRunStream,
     refreshCurrentThreadFromServer,
@@ -162,6 +163,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     isWaitingForUser,
     externalAgents,
     refreshExternalAgents,
+    discoverAgentCommands,
     selectedAgentId,
     setSelectedAgentId,
     activeAgentConfigOptions,

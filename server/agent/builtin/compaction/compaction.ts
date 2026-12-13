@@ -220,6 +220,7 @@ export async function runEpochCompaction(opts: {
   threadId: string
   provider: string
   modelId: string
+  instructions?: string
   existingMessages?: PiMessage[]
   signal?: AbortSignal
 }): Promise<{ summaryText: string; compactedThroughOrdinal: number; estimatedTokens: number } | null> {
@@ -257,7 +258,9 @@ export async function runEpochCompaction(opts: {
       thinkingLevel: "off",
       systemPrompt:
         "You are compacting an ongoing engineering/research conversation into a concise, high-signal working memory summary. Preserve: (1) original user goals & constraints, (2) files created/modified & key architectural decisions, (3) commands/tests run and their outcomes, (4) unresolved issues or next steps. Use crisp bullet points.",
-      userPrompt: `Summarize the following earlier conversation turns:\n\n${transcriptChunk}`,
+      userPrompt:
+        `Summarize the following earlier conversation turns:\n\n${transcriptChunk}` +
+        (opts.instructions?.trim() ? `\n\nFocus instructions:\n${opts.instructions.trim()}` : ""),
     })
   ).trim()
   opts.signal?.throwIfAborted()

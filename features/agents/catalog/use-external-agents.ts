@@ -1,10 +1,11 @@
 import type { ChatState } from "@/features/chat/use-chat-state"
-import { useCallback } from "react"
-import type { ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
+import { useCallback, useRef } from "react"
+import type { AgentSlashCommand, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 import { BUILTIN_AGENT_ID } from "@/features/chat/chat-defaults"
 
 type ExternalAgentsOptions = Pick<
   ChatState,
+  | "currentThreadRef"
   | "selectedAgentIdRef"
   | "setSelectedAgentIdState"
   | "setLiveConfigOptions"
@@ -14,6 +15,7 @@ type ExternalAgentsOptions = Pick<
 >
 
 export function useExternalAgents({
+  currentThreadRef,
   selectedAgentIdRef,
   setSelectedAgentIdState,
   setLiveConfigOptions,
@@ -62,5 +64,53 @@ export function useExternalAgents({
       setSelectedAgentIdState,
     ]
   )
-  return { refreshExternalAgents }
+  const pendingDiscoveryRef = useRef(new Map<string, Promise<AgentSlashCommand[]>>())
+  const attemptedDiscoveryRef = useRef(new Set<string>())
+
+  const discoverAgentCommands = useCallback(
+    async (agentId: string, opts?: { workspacePath?: string | null; force?: boolean }) => {
+      const workspacePath = opts?.workspacePath || currentThreadRef.current?.workspacePath || undefined
+      const key = `${agentId}::${workspacePath ?? ""}`
+      if (!opts?.force && attemptedDiscoveryRef.current.has(key)) return []
+      const existing = pendingDiscoveryRef.current.get(key)
+      if (existing) return existing
+
+      attemptedDiscoveryRef.current.add(key)
+      const request = fetch(`/api/agents/${encodeURIComponent(agentId)}/probe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "commands",
+          threadId: currentThreadRef.current?.id,
+          workspacePath,
+          force: Boolean(opts?.force),
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error("Command discovery failed")
+          const data = (await res.json()) as { commands?: AgentSlashCommand[] }
+          const commands = Array.isArray(data.commands) ? data.commands : []
+          if (commands.length > 0 || opts?.force) {
+            setExternalAgents((prev) =>
+              prev.map((agent) =>
+                agent.id === agentId && agent.enabled
+                  ? { ...agent, advertisedSlashCommands: commands }
+                  : agent
+              )
+            )
+          }
+          return commands
+        })
+        .catch(() => [])
+        .finally(() => {
+          pendingDiscoveryRef.current.delete(key)
+        })
+
+      pendingDiscoveryRef.current.set(key, request)
+      return request
+    },
+    [currentThreadRef, setExternalAgents]
+  )
+
+  return { refreshExternalAgents, discoverAgentCommands }
 }

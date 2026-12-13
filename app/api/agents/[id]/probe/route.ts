@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
-import { probeExternalAgentActive, probeExternalAgentPassive } from "@/server/agent/registry"
+import {
+  discoverAgentCommands,
+  probeExternalAgentActive,
+  probeExternalAgentPassive,
+} from "@/server/agent/registry"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -13,6 +17,14 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   const mode = body?.mode === "active" ? "active" : "passive"
 
   try {
+    if (body?.mode === "commands") {
+      const commands = await discoverAgentCommands(agentId, {
+        threadId: typeof body.threadId === "string" ? body.threadId : undefined,
+        workspacePath: typeof body.workspacePath === "string" ? body.workspacePath : undefined,
+        force: body.force === true,
+      })
+      return NextResponse.json({ commands })
+    }
     if (mode === "active") {
       const result = await probeExternalAgentActive(agentId)
       return NextResponse.json(result)

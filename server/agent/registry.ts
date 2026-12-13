@@ -1,15 +1,26 @@
-import { getExternalAgent, listExternalAgents, updateExternalAgent } from "@/server/db"
+import fs from "node:fs"
+import {
+  getClientSettings,
+  getExternalAgent,
+  getThreadWithMessages,
+  listExternalAgents,
+  listProjects,
+  updateExternalAgent,
+} from "@/server/db"
 import { verifyAcpSession } from "@/server/agent/acp/connection/acp-connection"
+import { enrichCodexSlashCommands } from "@/server/agent/acp/configuration/codex-skills"
 import { normalizeConfigOptions, parseAcpCapabilities } from "@/server/agent/acp/configuration/config-options"
+import { isCodexAgent } from "@/shared/chat/slash-commands"
 import { buildDriverLaunchSpec } from "@/server/agent/acp/processes/process-manager"
 import { execCrossPlatform } from "@/server/agent/acp/processes/process-utils"
+import { getAcpSessionPool } from "@/server/agent/acp/sessions/session-pool"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
 import {
   buildAgentProcessEnv,
   refreshSystemPathCache,
   resolveExecutablePath,
 } from "@/server/agent/auth/credentials/env-hygiene"
-import type { ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
+import type { AgentSlashCommand, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 
 async function detectFirstBinary(
   candidates: string[],
@@ -74,6 +85,76 @@ export async function probeAllExternalAgentsPassive(): Promise<ExternalAgentConf
   return updated.filter((x): x is ExternalAgentConfig => x !== null)
 }
 
+function resolveDiscoveryWorkspace(opts?: {
+  threadId?: string
+  workspacePath?: string
+  sessionWorkspacePath?: string
+}): string | undefined {
+  const candidates = [
+    opts?.workspacePath,
+    opts?.sessionWorkspacePath,
+    opts?.threadId ? getThreadWithMessages(opts.threadId)?.workspacePath : undefined,
+    getClientSettings().defaultWorkspace,
+    listProjects()[0]?.rootPath,
+  ]
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate
+  }
+  return undefined
+}
+
+/**
+ * Discovers advertised ACP slash commands without submitting a chat turn.
+ * Uses the live pooled session or DB cache unless `force` is true (e.g. after `/reload-skills`).
+ */
+export async function discoverAgentCommands(
+  agentId: string,
+  opts?: { threadId?: string; workspacePath?: string; force?: boolean }
+): Promise<AgentSlashCommand[]> {
+  const agent = getExternalAgent(agentId)
+  if (!agent?.enabled) throw new Error("Agent is unavailable.")
+
+  const session = opts?.threadId ? getAcpSessionPool().get(opts.threadId, agentId) : null
+  const enrich = (cmds: AgentSlashCommand[]) =>
+    isCodexAgent({ agentId: agent.id, authDriver: agent.authDriver })
+      ? enrichCodexSlashCommands(cmds, { workspacePath: opts?.workspacePath ?? session?.workspacePath })
+      : cmds
+
+  if (!opts?.force) {
+    if (session?.availableCommands.length) return enrich(session.availableCommands)
+    if (agent.advertisedSlashCommands?.length) return enrich(agent.advertisedSlashCommands)
+  }
+  if (agent.authStatus?.status === "unauthenticated") return []
+
+  const workspacePath = resolveDiscoveryWorkspace({
+    threadId: opts?.threadId,
+    workspacePath: opts?.workspacePath,
+    sessionWorkspacePath: session?.workspacePath,
+  })
+
+  return getAgentAuthService().withAgentAccess(agentId, async () => {
+    const launch = buildDriverLaunchSpec(agent)
+    if (!launch.resolved) throw new Error("Agent executable not found.")
+    const { availableCommands } = await verifyAcpSession({
+      agent,
+      workspacePath,
+      args: launch.args,
+      env: launch.env,
+      initTimeoutMs: launch.initTimeoutMs,
+      clientName: "In-Flo-Commands",
+      commandsOnly: true,
+    })
+    const latest = getExternalAgent(agentId)
+    if (!latest?.enabled) throw new Error("Agent is unavailable.")
+    if (!opts?.force && latest.advertisedSlashCommands?.length) return latest.advertisedSlashCommands
+    if (!availableCommands?.length) return []
+    const enriched = enrich(availableCommands)
+    updateExternalAgent(agentId, { advertisedSlashCommands: enriched })
+    if (session && !session.closed) session.availableCommands = enriched
+    return enriched
+  })
+}
+
 export async function probeExternalAgentActive(
   agentId: string,
   opts?: { skipPassive?: boolean }
@@ -93,7 +174,7 @@ export async function probeExternalAgentActive(
   }
 
   try {
-    const { initRes, sessionRes } = await verifyAcpSession({
+    const { initRes, sessionRes, availableCommands } = await verifyAcpSession({
       agent: freshAgent,
       args: launchSpec.args,
       env: launchSpec.env,
@@ -110,6 +191,7 @@ export async function probeExternalAgentActive(
       binaryDetected: true,
       capabilities: parseAcpCapabilities(initRes, modeOpt ? modeOpt.options.map((o) => o.value) : []),
       advertisedConfigOptions: configOptions.length > 0 ? configOptions : freshAgent.advertisedConfigOptions,
+      ...(availableCommands !== undefined ? { advertisedSlashCommands: availableCommands } : {}),
       defaultModel: freshAgent.defaultModel || modelOpt?.currentValue || null,
       lastProbedAt: new Date().toISOString(),
     })!

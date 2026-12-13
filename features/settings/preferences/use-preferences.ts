@@ -34,13 +34,15 @@ export function usePreferences({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(patch),
         })
-        if (!res.ok) return
+        if (!res.ok) return false
         const data = (await res.json()) as ExtendedSettings
         setSettings(data)
         if (data.approvalPolicy) setApprovalPolicyState(data.approvalPolicy)
         if (Array.isArray(data.enabledToolGroups)) setEnabledToolGroups(data.enabledToolGroups)
+        return true
       } catch (err) {
         console.error("Failed to update preferences:", err)
+        return false
       }
     },
     [setApprovalPolicyState, setEnabledToolGroups, setSettings]

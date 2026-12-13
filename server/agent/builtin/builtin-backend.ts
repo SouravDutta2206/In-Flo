@@ -40,6 +40,8 @@ export class BuiltinPiBackend implements AgentBackend {
       handoffDivider: input.handoffDivider,
       promptText: input.promptText,
       forceCompact: opts?.forceCompact,
+      compactInstructions: opts?.compactInstructions,
+      planMode: opts?.planMode,
       cacheRetention: input.cacheRetention,
       ephemeral: opts?.ephemeral,
       ephemeralHistory: opts?.ephemeralHistory,

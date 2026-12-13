@@ -14,6 +14,9 @@ import {
   normalizeConfigOptions,
   parseAcpCapabilities,
 } from "@/server/agent/acp/configuration/config-options"
+import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/slash-commands"
+import { enrichCodexSlashCommands } from "@/server/agent/acp/configuration/codex-skills"
+import { isCodexAgent } from "@/shared/chat/slash-commands"
 import type { AcpMcpStdioServerConfig } from "@/server/agent/acp/mcp/inflo-mcp-bridge"
 import { buildDriverLaunchSpec, spawnManagedAcpProcess } from "@/server/agent/acp/processes/process-manager"
 import { raceWithChildError } from "@/server/agent/acp/processes/process-utils"
@@ -86,7 +89,17 @@ export async function openOrReusePooledSession(opts: {
       const s = sessionRef.current
       if (!s || s.closed) return
       pool.touch(s, { providerActivity: true })
-      if (!s.suppressingLoadReplay) s.onSessionUpdate?.(params)
+      const update = (params as { update?: Record<string, unknown> } | undefined)?.update
+      let normalizedCommands: ReturnType<typeof normalizeAcpAvailableCommands> | undefined
+      if (update?.sessionUpdate === "available_commands_update") {
+        const normalized = normalizeAcpAvailableCommands(update)
+        normalizedCommands = isCodexAgent({ agentId, authDriver: agent.authDriver })
+          ? enrichCodexSlashCommands(normalized, { workspacePath: s.workspacePath })
+          : normalized
+        s.availableCommands = normalizedCommands
+        updateExternalAgent(agentId, { advertisedSlashCommands: normalizedCommands })
+      }
+      if (!s.suppressingLoadReplay) s.onSessionUpdate?.(params, normalizedCommands)
     })
 
   let connection: PooledAcpSession["connection"]
@@ -126,6 +139,7 @@ export async function openOrReusePooledSession(opts: {
     lastDeliveredInstructions: null,
     advertisedAuthMethods: getAdvertisedAuthMethodIds(initRes),
     configOptions: [],
+    availableCommands: agent.advertisedSlashCommands ?? [],
     usesLegacyModeMethod: false,
     configOptionUpdates: 0,
     activeTurn: false,

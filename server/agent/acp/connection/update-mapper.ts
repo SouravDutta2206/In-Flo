@@ -1,7 +1,9 @@
 import { v4 as uuidv4 } from "uuid"
 import { updateAgentSession, updateExternalAgent } from "@/server/db"
 import { normalizeConfigOptions } from "@/server/agent/acp/configuration/config-options"
+import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/slash-commands"
 import type { PooledAcpSession } from "@/server/agent/acp/sessions/session-pool"
+import type { AgentSlashCommand } from "@/shared/contracts/agents/configuration"
 import type { TurnMessageAccumulator } from "@/server/agent/turns/turn-accumulator"
 import type { PlanStep } from "@/shared/contracts/chat/messages"
 import type { RunEvent } from "@/shared/contracts/runs/events"
@@ -76,7 +78,9 @@ export interface AcpUpdateHandlerContext {
   onContextUsage: (usage: { usedTokens?: number; maxTokens?: number }) => void
 }
 
-export function createAcpSessionUpdateHandler(ctx: AcpUpdateHandlerContext): (notification: unknown) => void {
+export function createAcpSessionUpdateHandler(
+  ctx: AcpUpdateHandlerContext
+): (notification: unknown, normalizedCommands?: AgentSlashCommand[]) => void {
   const {
     pooled,
     dbSessionId,
@@ -178,7 +182,7 @@ export function createAcpSessionUpdateHandler(ctx: AcpUpdateHandlerContext): (no
     emitOutput()
   }
 
-  return (notification: unknown) => {
+  return (notification: unknown, normalizedCommands?: AgentSlashCommand[]) => {
     onStreamingStarted()
     const update = (notification as { update?: Record<string, unknown> })?.update
     if (!update || typeof update !== "object") return
@@ -231,6 +235,13 @@ export function createAcpSessionUpdateHandler(ctx: AcpUpdateHandlerContext): (no
         updateAgentSession(dbSessionId, { configOptions: updated })
         emit({ type: "config_options_updated", configOptions: updated })
       }
+    } else if (kind === "available_commands_update") {
+      const commands = normalizedCommands ?? normalizeAcpAvailableCommands(update)
+      if (!normalizedCommands) {
+        pooled.availableCommands = commands
+        updateExternalAgent(agentId, { advertisedSlashCommands: commands })
+      }
+      emit({ type: "available_commands_updated", commands })
     } else if (kind === "usage_update") {
       const used = Number(update.used ?? update.usedTokens ?? 0)
       const size = Number(update.size ?? update.maxTokens ?? 0)

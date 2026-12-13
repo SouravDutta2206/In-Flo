@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid"
+import { isAcpMaintenanceCommand, resolveAcpWirePrompt } from "@/shared/chat/slash-commands"
 import {
   addMessage,
   deleteMessageById,
@@ -157,44 +158,48 @@ export class AcpBackend implements AgentBackend {
       (turnState === "prompt_sent" || turnState === "streaming") &&
       Boolean(pooled && !pooled.closed && pooled.nativeSessionId)
 
-    registerRunSteerHandlers(input.runId, {
-      steer: async (steerInput) => {
-        if (!acceptingSteers || cancelRequested || runAbort.signal.aborted) {
-          throw new Error("Run is no longer accepting steer messages")
-        }
-        const displayContent = steerInput.content.trim()
-        const fileNames = Array.isArray(steerInput.files)
-          ? steerInput.files.map((f) => f.name).filter(Boolean)
-          : []
-        const prompt = expandComposerCitations(displayContent)
-        const promptContent =
-          fileNames.length > 0 ? `[Attached files: ${fileNames.join(", ")}]\n\n${prompt}` : prompt
-        const steerId = steerInput.steerId?.trim() || uuidv4()
-        const createdAt = new Date().toISOString()
-        queuedSteers.push({ id: steerId, displayContent, promptContent, createdAt })
-        input.emit({ type: "steer_queued", steerId, content: displayContent, createdAt })
+    const attachmentCount = input.builtinOptions?.attachedFiles.length ?? 0
+    const steerable = !isAcpMaintenanceCommand(input.userContent, attachmentCount)
+    if (steerable) {
+      registerRunSteerHandlers(input.runId, {
+        steer: async (steerInput) => {
+          if (!acceptingSteers || cancelRequested || runAbort.signal.aborted) {
+            throw new Error("Run is no longer accepting steer messages")
+          }
+          const displayContent = steerInput.content.trim()
+          const fileNames = Array.isArray(steerInput.files)
+            ? steerInput.files.map((f) => f.name).filter(Boolean)
+            : []
+          const prompt = expandComposerCitations(displayContent)
+          const promptContent =
+            fileNames.length > 0 ? `[Attached files: ${fileNames.join(", ")}]\n\n${prompt}` : prompt
+          const steerId = steerInput.steerId?.trim() || uuidv4()
+          const createdAt = new Date().toISOString()
+          queuedSteers.push({ id: steerId, displayContent, promptContent, createdAt })
+          input.emit({ type: "steer_queued", steerId, content: displayContent, createdAt })
 
-        if (isPromptInFlight() && !steerCancelPending) {
-          steerCancelPending = true
-          pooled!.callbacks.cancelPendingApprovalsForSteer()
-          void pooled!.connection.agent
-            .notify("session/cancel", { sessionId: pooled!.nativeSessionId })
-            .catch(() => {})
-        }
-        return { steerId, createdAt }
-      },
-      removeSteer: (steerId) => {
-        const idx = queuedSteers.findIndex((item) => item.id === steerId)
-        if (idx === -1) return false
-        queuedSteers.splice(idx, 1)
-        input.emit({ type: "steer_removed", steerId })
-        return true
-      },
-      clearSteers: () => {
-        acceptingSteers = false
-        queuedSteers.length = 0
-      },
-    })
+          if (isPromptInFlight() && !steerCancelPending) {
+            steerCancelPending = true
+            pooled!.callbacks.cancelPendingApprovalsForSteer()
+            void pooled!.connection.agent
+              .notify("session/cancel", { sessionId: pooled!.nativeSessionId })
+              .catch(() => {})
+          }
+          return { steerId, createdAt }
+        },
+        removeSteer: (steerId) => {
+          const idx = queuedSteers.findIndex((item) => item.id === steerId)
+          if (idx === -1) return false
+          queuedSteers.splice(idx, 1)
+          input.emit({ type: "steer_removed", steerId })
+          return true
+        },
+        clearSteers: () => {
+          acceptingSteers = false
+          queuedSteers.length = 0
+        },
+      })
+    }
 
     const citations = new CitationRegistry()
     const persistSegment = (extra?: Partial<AgentMessage>): AgentMessage => {
@@ -202,13 +207,15 @@ export class AcpBackend implements AgentBackend {
       return acc.persist(fields) ?? acc.buildAgentMessage(fields)
     }
 
+    let cancelNotifyPromise: Promise<void> | null = null
     this.activeCancels.set(input.runId, async () => {
       cancelRequested = true
-      if (isPromptInFlight()) {
-        await pooled!.connection.agent
+      if (!cancelNotifyPromise && isPromptInFlight()) {
+        cancelNotifyPromise = pooled!.connection.agent
           .notify("session/cancel", { sessionId: pooled!.nativeSessionId })
           .catch(() => {})
       }
+      if (cancelNotifyPromise) await cancelNotifyPromise
     })
 
     const onAbort = () => {
@@ -274,7 +281,7 @@ export class AcpBackend implements AgentBackend {
         provider: "acp",
         agentId: this.id,
         runOrdinal: input.runOrdinal,
-        steerable: true,
+        steerable,
       })
 
       const opened = await openOrReusePooledSession({
@@ -417,6 +424,13 @@ export class AcpBackend implements AgentBackend {
       })
 
       await input.onPromptAccepted?.(pooled.nativeSessionId, fallbackHandoffId)
+
+      if (!input.inlineContextLength) {
+        const commands = pooled.availableCommands.length
+          ? pooled.availableCommands
+          : (agent.advertisedSlashCommands ?? [])
+        promptTextToSend = resolveAcpWirePrompt(promptTextToSend, commands)
+      }
 
       promptTextToSend = registerPdfSources(input.userContent, citations) + promptTextToSend
       if (!pooled.nativeInstructionsDelivered) {

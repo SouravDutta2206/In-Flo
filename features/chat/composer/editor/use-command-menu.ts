@@ -1,3 +1,4 @@
+import type { ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
 import { useEffect, useMemo } from "react"
 import {
@@ -25,6 +26,10 @@ interface CommandMenuOptions {
   pathItems: ComposerCommandItem[]
   webSearch: boolean
   deepResearch: boolean
+  selectedAgentId: string
+  activeExternalAgent: ExternalAgentConfig | null
+  hasConversationHistory: boolean
+  currentThinkingLabel?: string | null
   activeMenuItemId: string | null
 }
 
@@ -44,6 +49,10 @@ export function useCommandMenu({
   pathItems,
   webSearch,
   deepResearch,
+  selectedAgentId,
+  activeExternalAgent,
+  hasConversationHistory,
+  currentThinkingLabel,
   activeMenuItemId,
 }: CommandMenuOptions) {
   // Detect active @ or / trigger (stays enabled while steering or queueing an active run)
@@ -128,8 +137,23 @@ export function useCommandMenu({
       query: trigger.query,
       webSearch,
       deepResearch,
+      selectedAgentId,
+      activeExternalAgent,
+      hasConversationHistory,
+      currentThinkingLabel,
     })
-  }, [activeSpace, commandMenuVisible, deepResearch, pathItems, trigger, webSearch])
+  }, [
+    activeExternalAgent,
+    activeSpace,
+    commandMenuVisible,
+    currentThinkingLabel,
+    deepResearch,
+    hasConversationHistory,
+    pathItems,
+    selectedAgentId,
+    trigger,
+    webSearch,
+  ])
 
   const resolvedActiveMenuItem = useMemo(() => {
     if (commandMenuItems.length === 0) return null

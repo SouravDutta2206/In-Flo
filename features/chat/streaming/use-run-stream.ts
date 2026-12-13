@@ -13,6 +13,7 @@ interface RunStreamOptions extends Pick<
   ChatState,
   | "currentThreadRef"
   | "setLiveConfigOptions"
+  | "setExternalAgents"
   | "setAuthRequiredBanner"
   | "setCurrentThread"
   | "updateLiveThread"
@@ -33,6 +34,7 @@ interface RunStreamOptions extends Pick<
 export function useRunStream({
   currentThreadRef,
   setLiveConfigOptions,
+  setExternalAgents,
   setAuthRequiredBanner,
   setCurrentThread,
   updateLiveThread,
@@ -59,6 +61,7 @@ export function useRunStream({
     }) => {
       const { res, threadId, isEphemeral, controller } = opts
       let activeAssistantId = opts.initialAssistantId
+      let activeRunAgentId: string | null = null
       let startupCleared = false
       let thinkingStart: number | null = null
       const toolNamesByCallId = new Map<string, string>()
@@ -79,6 +82,7 @@ export function useRunStream({
               if (event.type === "run_started") {
                 if (attachedStreamRef.current?.controller === controller)
                   attachedStreamRef.current.runId = event.runId
+                if (event.agentId) activeRunAgentId = event.agentId
                 setAttachedRunId(event.runId)
                 setAttachedThreadId(threadId)
                 const steerable = event.steerable !== false
@@ -142,6 +146,17 @@ export function useRunStream({
 
             case "config_options_updated":
               setLiveConfigOptions(event.configOptions)
+              break
+
+            case "available_commands_updated":
+              if (activeRunAgentId) {
+                const targetId = activeRunAgentId
+                setExternalAgents((prev) =>
+                  prev.map((agent) =>
+                    agent.id === targetId ? { ...agent, advertisedSlashCommands: event.commands } : agent
+                  )
+                )
+              }
               break
 
             case "queue_updated":
@@ -363,6 +378,7 @@ export function useRunStream({
       setAttachedThreadId,
       setAuthRequiredBanner,
       setCurrentThread,
+      setExternalAgents,
       updateLiveThread,
       setIsRunSteerable,
       setLiveConfigOptions,

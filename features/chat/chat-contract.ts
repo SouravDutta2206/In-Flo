@@ -56,6 +56,10 @@ export interface ChatContextType {
   isWaitingForUser: boolean
   externalAgents: ExternalAgentConfig[]
   refreshExternalAgents: (probePassive?: boolean) => Promise<void>
+  discoverAgentCommands: (
+    agentId: string,
+    opts?: { workspacePath?: string | null; force?: boolean }
+  ) => Promise<unknown>
   selectedAgentId: string
   setSelectedAgentId: (agentId: string, initialOverrides?: Record<string, string>) => void
   activeAgentConfigOptions: AcpConfigOption[]
@@ -98,7 +102,7 @@ export interface ChatContextType {
     idleCompactionEnabled?: boolean
     ollamaBaseUrl?: string
     ollamaNumCtx?: number
-  }) => Promise<void>
+  }) => Promise<boolean>
   sendMessage: (content: string, files?: UploadedFileContext[], opts?: SendOptions) => Promise<void>
   removeQueuedSteer: (steerId: string) => Promise<string | null>
   removeQueuedMessage: (queuedId: string) => Promise<void>

@@ -2,6 +2,7 @@ import type {
   AcpConfigOption,
   AgentCapabilities,
   AgentKind,
+  AgentSlashCommand,
   ExternalAgentConfig,
 } from "@/shared/contracts/agents/configuration"
 import type { AgentAuthDriverKind, AgentAuthStatus } from "@/shared/contracts/agents/authentication"
@@ -14,6 +15,7 @@ import { safeJsonParse, toInt, toJson, toOptJson } from "@/server/db/core/serial
 type CapabilitiesCacheBlob = {
   capabilities?: AgentCapabilities | null
   advertisedConfigOptions?: AcpConfigOption[]
+  advertisedSlashCommands?: AgentSlashCommand[]
   binaryDetected?: boolean
   binaryVersion?: string | null
 }
@@ -65,6 +67,9 @@ function mapExternalAgent(r: ExternalAgentRow): ExternalAgentConfig {
     advertisedConfigOptions: Array.isArray(cache.advertisedConfigOptions)
       ? cache.advertisedConfigOptions
       : [],
+    advertisedSlashCommands: Array.isArray(cache.advertisedSlashCommands)
+      ? cache.advertisedSlashCommands
+      : [],
     lastProbedAt: r.last_probed_at ?? null,
     binaryDetected: cache.binaryDetected,
     binaryVersion: cache.binaryVersion ?? null,
@@ -104,6 +109,7 @@ export function updateExternalAgent(
     defaultModel?: string | null
     capabilities?: AgentCapabilities | null
     advertisedConfigOptions?: AcpConfigOption[]
+    advertisedSlashCommands?: AgentSlashCommand[]
     binaryDetected?: boolean
     binaryVersion?: string | null
     lastProbedAt?: string | null
@@ -114,6 +120,7 @@ export function updateExternalAgent(
   if (
     updates.capabilities !== undefined ||
     updates.advertisedConfigOptions !== undefined ||
+    updates.advertisedSlashCommands !== undefined ||
     updates.binaryDetected !== undefined ||
     updates.binaryVersion !== undefined
   ) {
@@ -128,6 +135,10 @@ export function updateExternalAgent(
         updates.advertisedConfigOptions !== undefined
           ? updates.advertisedConfigOptions
           : (prev.advertisedConfigOptions ?? []),
+      advertisedSlashCommands:
+        updates.advertisedSlashCommands !== undefined
+          ? updates.advertisedSlashCommands
+          : (prev.advertisedSlashCommands ?? []),
       binaryDetected: updates.binaryDetected !== undefined ? updates.binaryDetected : prev.binaryDetected,
       binaryVersion:
         updates.binaryVersion !== undefined ? updates.binaryVersion : (prev.binaryVersion ?? null),

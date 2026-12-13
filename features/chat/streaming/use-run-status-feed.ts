@@ -24,7 +24,7 @@ export function useRunStatusFeed({
 
     const applyStatus = (summary: ThreadRunStatusSummary) => {
       setThreadRuns((prev) => {
-        if (!isActiveRunStatus(summary.status) && summary.queuedCount === 0) {
+        if (!isActiveRunStatus(summary.status) && summary.queuedCount === 0 && !summary.goal) {
           if (!(summary.threadId in prev)) return prev
           const copy = { ...prev }
           delete copy[summary.threadId]
@@ -63,7 +63,7 @@ export function useRunStatusFeed({
         if (msg.type === "snapshot" && Array.isArray(msg.threads)) {
           const next: Record<string, ThreadRunStatusSummary> = {}
           for (const t of msg.threads) {
-            if (isActiveRunStatus(t.status) || t.queuedCount > 0) {
+            if (isActiveRunStatus(t.status) || t.queuedCount > 0 || t.goal) {
               next[t.threadId] = t
             }
           }

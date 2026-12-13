@@ -61,6 +61,8 @@ export interface TurnStartInput {
     selectedDocumentBanks: SelectedDocumentBank[]
     attachedFiles: UploadedFileContext[]
     forceCompact?: boolean
+    compactInstructions?: string
+    planMode?: boolean
   }
   signal: AbortSignal
   emit: (event: RunEvent) => void

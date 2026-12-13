@@ -5,6 +5,7 @@ import { useCallback } from "react"
 import { type ComposerPromptEditorHandle } from "@/features/chat/composer/editor/composer-prompt-editor"
 import {
   type ComposerCommandItem,
+  type ComposerSlashCommandId,
   type ComposerTrigger,
 } from "@/features/chat/composer/editor/composer-command-menu"
 
@@ -26,9 +27,16 @@ interface CommandSelectionOptions {
   openSurface: (threadKey: string, surface: RightPanelSurface) => void
   threadKey: string
   setPermissionsOpen: React.Dispatch<React.SetStateAction<boolean>>
+  setModelSelectorOpen: React.Dispatch<React.SetStateAction<boolean>>
+  setModelSelectorInitialQuery: React.Dispatch<React.SetStateAction<string>>
+  setHelpDialogOpen: React.Dispatch<React.SetStateAction<boolean>>
   setWebSearch: (value: boolean) => void
   setDeepResearch: (value: boolean) => void
   onBankIndicatorClick: (() => void) | undefined
+  onExecuteClear: () => void
+  onExecuteExport: () => void
+  onExecuteRewind: () => void
+  onExecuteThink: (args: string) => void
 }
 
 export function useCommandSelection({
@@ -49,38 +57,50 @@ export function useCommandSelection({
   openSurface,
   threadKey,
   setPermissionsOpen,
+  setModelSelectorOpen,
+  setModelSelectorInitialQuery,
+  setHelpDialogOpen,
   setWebSearch,
   setDeepResearch,
   onBankIndicatorClick,
+  onExecuteClear,
+  onExecuteExport,
+  onExecuteRewind,
+  onExecuteThink,
 }: CommandSelectionOptions) {
-  // Handle selecting an item from @ or / command menu
-  const handleSelectCommandItem = useCallback(
-    (item: ComposerCommandItem) => {
-      if (!trigger) return
-
-      if (item.type === "path") {
-        const before = inputRef.current.slice(0, trigger.rangeStart)
-        const after = inputRef.current.slice(trigger.rangeEnd)
-        const insertion = `@${item.path} `
-        const nextValue = `${before}${insertion}${after.replace(/^\s+/, "")}`
-        const nextCursor = before.length + insertion.length
-        setInput(nextValue)
-        movePromptCursor(nextCursor)
-        setActiveMenuItemId(null)
-        return
-      }
-
-      // Slash command execution
+  const executeLocalSlashCommand = useCallback(
+    (command: Exclude<ComposerSlashCommandId, "logout">, args = "") => {
       setInput("")
+      draftsByKeyRef.current.set(activeDraftKey, "")
       setCursorPos(0)
       setActiveMenuItemId(null)
 
-      switch (item.command) {
+      let focusEditor = true
+      switch (command) {
         case "new":
           void createNewThread({ space: activeSpace })
           break
         case "clear":
-          draftsByKeyRef.current.set(activeDraftKey, "")
+          onExecuteClear()
+          break
+        case "model":
+          setModelSelectorInitialQuery(args)
+          setModelSelectorOpen(true)
+          focusEditor = false
+          break
+        case "think":
+          onExecuteThink(args)
+          break
+        case "rewind":
+          onExecuteRewind()
+          focusEditor = false
+          break
+        case "export":
+          onExecuteExport()
+          break
+        case "help":
+          setHelpDialogOpen(true)
+          focusEditor = false
           break
         case "stash":
           setStashMenuOpen((v) => !v)
@@ -93,6 +113,7 @@ export function useCommandSelection({
           break
         case "permissions":
           setPermissionsOpen(true)
+          focusEditor = false
           break
         case "search":
           setWebSearch(!webSearch)
@@ -105,7 +126,9 @@ export function useCommandSelection({
           break
       }
 
-      requestAnimationFrame(() => promptEditorRef.current?.focus())
+      if (focusEditor) {
+        requestAnimationFrame(() => promptEditorRef.current?.focus())
+      }
     },
     [
       activeDraftKey,
@@ -113,22 +136,58 @@ export function useCommandSelection({
       createNewThread,
       deepResearch,
       draftsByKeyRef,
-      inputRef,
-      movePromptCursor,
       onBankIndicatorClick,
+      onExecuteClear,
+      onExecuteExport,
+      onExecuteRewind,
+      onExecuteThink,
       openSurface,
       promptEditorRef,
       setActiveMenuItemId,
       setCursorPos,
       setDeepResearch,
+      setHelpDialogOpen,
       setInput,
+      setModelSelectorInitialQuery,
+      setModelSelectorOpen,
       setPermissionsOpen,
       setStashMenuOpen,
       setWebSearch,
       threadKey,
-      trigger,
       webSearch,
     ]
   )
-  return { handleSelectCommandItem }
+
+  const handleSelectCommandItem = useCallback(
+    (item: ComposerCommandItem) => {
+      if (item.type === "path") {
+        if (!trigger) return
+        const before = inputRef.current.slice(0, trigger.rangeStart)
+        const after = inputRef.current.slice(trigger.rangeEnd)
+        const insertion = `@${item.path} `
+        const nextValue = `${before}${insertion}${after.replace(/^\s+/, "")}`
+        const nextCursor = before.length + insertion.length
+        setInput(nextValue)
+        movePromptCursor(nextCursor)
+        setActiveMenuItemId(null)
+        return
+      }
+
+      if (item.type === "agent-slash-command" || item.command === "think" || item.command === "logout") {
+        if (!trigger) return
+        const token = item.type === "agent-slash-command" ? item.insertLabel || item.label : item.label
+        const insertion = `${token} `
+        const after = inputRef.current.slice(trigger.rangeEnd).trimStart()
+        setInput(insertion + after)
+        movePromptCursor(insertion.length)
+        setActiveMenuItemId(null)
+        return
+      }
+
+      executeLocalSlashCommand(item.command)
+    },
+    [executeLocalSlashCommand, inputRef, movePromptCursor, setActiveMenuItemId, setInput, trigger]
+  )
+
+  return { executeLocalSlashCommand, handleSelectCommandItem }
 }

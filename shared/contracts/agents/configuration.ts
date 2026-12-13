@@ -24,6 +24,17 @@ export interface AcpConfigOption {
   options: Array<{ value: string; name: string; description?: string }>
 }
 
+export interface AgentSlashCommand {
+  name: string
+  displayName?: string
+  description?: string
+  inputHint?: string
+  kind?: "command" | "skill"
+  skillSource?: "app" | "system" | "personal" | "project"
+  /** Original wire token when different from display `name` (e.g. `$skill`). */
+  wireName?: string
+}
+
 export interface ExternalAgentConfig {
   id: string
   name: string
@@ -42,6 +53,7 @@ export interface ExternalAgentConfig {
   defaultModel?: string | null
   capabilities?: AgentCapabilities | null
   advertisedConfigOptions?: AcpConfigOption[]
+  advertisedSlashCommands?: AgentSlashCommand[]
   lastProbedAt?: string | null
   binaryDetected?: boolean
   binaryVersion?: string | null

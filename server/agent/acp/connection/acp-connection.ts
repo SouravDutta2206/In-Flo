@@ -18,7 +18,8 @@ import {
   runtimePathJoin,
   runtimeTmpdir,
 } from "@/server/agent/auth/credentials/env-hygiene"
-import type { ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
+import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/slash-commands"
+import type { AgentSlashCommand, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 
 export const ANTIGRAVITY_STDOUT_AUTH_PREFIX = "Open the following link to authenticate the ACP server: "
 
@@ -161,6 +162,7 @@ export async function openAcpSessionWithAuthRetry(opts: {
   child: ChildProcess
   advertisedAuthMethods: Set<string>
   params: Record<string, unknown>
+  allowAuthRetry?: boolean
   methodId?: string | null
   timeoutMs?: number
 }): Promise<Record<string, unknown>> {
@@ -181,6 +183,7 @@ export async function openAcpSessionWithAuthRetry(opts: {
     return await requestNew()
   } catch (err) {
     if (
+      opts.allowAuthRetry !== false &&
       opts.agent.authDriver !== "antigravity" &&
       isAcpAuthRequiredError(err) &&
       effectiveMethod &&
@@ -277,32 +280,64 @@ export async function withDisposableAcpConnection<T>(
   }
 }
 
+const COMMAND_ADVERTISEMENT_GRACE_MS = 1_500
+
 export async function verifyAcpSession(opts: {
   agent: ExternalAgentConfig
   args: string[]
   env: NodeJS.ProcessEnv
+  workspacePath?: string
+  commandsOnly?: boolean
   methodId?: string | null
   initTimeoutMs?: number
   sessionTimeoutMs?: number
   clientCapabilities?: Record<string, unknown>
   clientName?: string
-}): Promise<{ initRes: Record<string, unknown>; sessionRes: Record<string, unknown>; stderrTail: string }> {
+}): Promise<{
+  initRes: Record<string, unknown>
+  sessionRes: Record<string, unknown>
+  availableCommands?: AgentSlashCommand[]
+  stderrTail: string
+}> {
   const sessionTimeoutMs = opts.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS
   const effectiveMethod = opts.methodId ?? opts.agent.authMethodId ?? null
-  const tmpCwd = fs.mkdtempSync(runtimePathJoin(runtimeTmpdir(), "inflo-acp-probe-"))
+  const tmpCwd = opts.workspacePath
+    ? null
+    : fs.mkdtempSync(runtimePathJoin(runtimeTmpdir(), "inflo-acp-probe-"))
+  const cwd = tmpCwd ?? opts.workspacePath!
+
+  let advertisedCommands: AgentSlashCommand[] | undefined
+  let resolveCommands: (() => void) | null = null
+  const commandsReady = new Promise<void>((resolve) => {
+    resolveCommands = resolve
+  })
+
+  const eagerAuth =
+    !opts.commandsOnly ||
+    (opts.agent.authDriver === "antigravity" && opts.agent.authStatus?.status === "authenticated")
+
   try {
     return await withDisposableAcpConnection(
       {
         agent: opts.agent,
         args: opts.args,
         env: opts.env,
-        cwd: tmpCwd,
+        cwd,
         clientName: opts.clientName || "In-Flo-ACP-Verify",
         clientCapabilities: opts.clientCapabilities,
         initTimeoutMs: opts.initTimeoutMs,
-        eagerAuthenticate: true,
+        eagerAuthenticate: eagerAuth,
         authMethodId: effectiveMethod,
         authTimeoutMs: sessionTimeoutMs,
+        configureClient: (app) => {
+          app.onNotification("session/update", ({ params }) => {
+            const update = (params as { update?: Record<string, unknown> } | undefined)?.update
+            if (update?.sessionUpdate === "available_commands_update") {
+              advertisedCommands = normalizeAcpAvailableCommands(update)
+              if (advertisedCommands.length > 0 || !opts.commandsOnly) resolveCommands?.()
+            }
+          })
+        },
       },
       async ({ child, connection, initRes, getStderrTail }) => {
         const sessionRes = await openAcpSessionWithAuthRetry({
@@ -310,22 +345,38 @@ export async function verifyAcpSession(opts: {
           connection,
           child,
           advertisedAuthMethods: getAdvertisedAuthMethodIds(initRes),
-          params: { cwd: tmpCwd, mcpServers: [] },
+          allowAuthRetry: !opts.commandsOnly,
+          params: { cwd, mcpServers: [] },
           methodId: effectiveMethod,
           timeoutMs: sessionTimeoutMs,
         })
+        if (advertisedCommands === undefined || (opts.commandsOnly && advertisedCommands.length === 0)) {
+          let timer: ReturnType<typeof setTimeout> | undefined
+          await Promise.race([
+            commandsReady,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, opts.commandsOnly ? 4_000 : COMMAND_ADVERTISEMENT_GRACE_MS)
+            }),
+          ])
+          if (timer) clearTimeout(timer)
+        }
         const sessionCaps = ((initRes.agentCapabilities as Record<string, unknown> | undefined)
           ?.sessionCapabilities || {}) as Record<string, unknown>
         const sessionId = typeof sessionRes.sessionId === "string" ? sessionRes.sessionId : null
         if (sessionId && (sessionCaps.delete || opts.agent.authDriver === "antigravity")) {
           await connection.agent.request("session/delete", { sessionId }).catch(() => {})
         }
-        return { initRes, sessionRes, stderrTail: getStderrTail(15) }
+        return {
+          initRes,
+          sessionRes,
+          ...(advertisedCommands !== undefined ? { availableCommands: advertisedCommands } : {}),
+          stderrTail: getStderrTail(15),
+        }
       }
     )
   } finally {
     try {
-      fs.rmSync(tmpCwd, { recursive: true, force: true })
+      if (tmpCwd) fs.rmSync(tmpCwd, { recursive: true, force: true })
     } catch {
       /* ignore */
     }
