@@ -331,3 +331,82 @@ test("stale edit and delete targets cannot report success or change a different 
   assert.equal(db.truncateThreadFromMessage(thread.id, user.id), null)
   assert.equal(db.deleteMessagePair(thread.id, user.id), null)
 })
+
+test("editing or deleting messages invalidates builtin transcript cache and compactions", () => {
+  const thread = db.createThread()
+  const u1 = db.addMessage(thread.id, { role: "user", content: "first", parts: [] })
+  db.addMessage(thread.id, { role: "assistant", content: "reply 1", parts: [] })
+  const u2 = db.addMessage(thread.id, { role: "user", content: "second", parts: [] })
+  db.addMessage(thread.id, { role: "assistant", content: "reply 2", parts: [] })
+
+  const session = db.getOrCreateAgentSession({
+    threadId: thread.id,
+    agentId: "builtin",
+    driverKind: "builtin",
+    workspacePath: null,
+  })
+  db.updateAgentSession(session.id, {
+    builtinTranscriptJson: JSON.stringify([{ role: "user", content: "stale" }]),
+    builtinSystemDate: "2026-01-01",
+    lastSyncedRunOrdinal: 2,
+  })
+  db.saveThreadCompaction({
+    threadId: thread.id,
+    compactedThroughMessageId: u2.id,
+    compactedThroughOrdinal: 2,
+    summaryText: "old summary",
+    estimatedTokens: 100,
+  })
+
+  assert.ok(db.deleteMessagePair(thread.id, u2.id))
+  const afterDelete = db.getAgentSession(thread.id, "builtin")
+  assert.equal(afterDelete?.builtinTranscriptJson, null)
+  assert.equal(afterDelete?.lastSyncedRunOrdinal, 0)
+  assert.equal(db.getLatestCompaction(thread.id), null)
+
+  db.updateAgentSession(session.id, {
+    builtinTranscriptJson: JSON.stringify([{ role: "user", content: "stale-again" }]),
+  })
+  assert.ok(db.truncateThreadFromMessage(thread.id, u1.id))
+  assert.equal(db.getAgentSession(thread.id, "builtin")?.builtinTranscriptJson, null)
+})
+
+test("getEarliestActiveCheckpoint finds the next active checkpoint after rolling back to ordinal 0", () => {
+  const thread = db.createThread()
+  const r1 = db.createRun({
+    threadId: thread.id,
+    agentId: "builtin",
+    ordinal: 1,
+    model: "mock",
+    provider: "ollama",
+  })
+  db.createCheckpoint({
+    threadId: thread.id,
+    runId: r1.id,
+    runOrdinal: 1,
+    workspacePath: dir,
+    gitRefBefore: "refs/inflo/checkpoints/before-1",
+    status: "ready",
+  })
+  db.commitRollbackTransaction(thread.id, 0)
+  assert.equal(db.getEarliestActiveCheckpoint(thread.id), null)
+
+  const r2 = db.createRun({
+    threadId: thread.id,
+    agentId: "builtin",
+    ordinal: 2,
+    model: "mock",
+    provider: "ollama",
+  })
+  const cp2 = db.createCheckpoint({
+    threadId: thread.id,
+    runId: r2.id,
+    runOrdinal: 2,
+    workspacePath: dir,
+    gitRefBefore: "refs/inflo/checkpoints/before-2",
+    status: "ready",
+  })
+  const earliest = db.getEarliestActiveCheckpoint(thread.id)
+  assert.equal(earliest?.id, cp2.id)
+  assert.equal(earliest?.gitRefBefore, "refs/inflo/checkpoints/before-2")
+})

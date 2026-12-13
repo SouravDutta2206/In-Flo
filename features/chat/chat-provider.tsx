@@ -1,7 +1,8 @@
 "use client"
 
 import { createStore } from "zustand/vanilla"
-import { ChatContext } from "./use-chat"
+import { shallow } from "zustand/shallow"
+import { ChatContext, ThreadContext } from "./use-chat"
 import { useChatState } from "./use-chat-state"
 import type React from "react"
 import { useLayoutEffect, useState, useCallback } from "react"
@@ -205,7 +206,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }
   const [store] = useState(() => createStore<ChatContextType>(() => value))
   useLayoutEffect(() => {
-    store.setState(value, true)
+    if (!shallow(store.getState(), value)) store.setState(value, true)
   })
-  return <ChatContext.Provider value={store}>{children}</ChatContext.Provider>
+  return (
+    <ChatContext.Provider value={store}>
+      <ThreadContext.Provider value={state.timeline}>{children}</ThreadContext.Provider>
+    </ChatContext.Provider>
+  )
 }

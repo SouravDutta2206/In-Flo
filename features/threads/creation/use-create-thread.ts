@@ -137,11 +137,9 @@ export function useCreateThread({
       updatedAt: now,
     }
     setCurrentThread(ephemeralThread)
-    currentThreadRef.current = ephemeralThread
     setSelectedDocumentBanksState([])
     return ephemeralThread
   }, [
-    currentThreadRef,
     detachCurrentStream,
     navigationRef,
     setCurrentThread,

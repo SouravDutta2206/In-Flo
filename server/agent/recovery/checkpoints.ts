@@ -7,6 +7,7 @@ import {
   createCheckpoint,
   getAgentSession,
   getCheckpointForOrdinal,
+  getEarliestActiveCheckpoint,
   getThreadWithMessages,
   listAgentSessionsForThread,
   listFullCheckpointsForThread,
@@ -177,7 +178,10 @@ export async function rollbackThreadToOrdinal(
     const thread = getThreadWithMessages(threadId)
     if (!thread) throw new Error("Thread not found.")
 
-    const cp = getCheckpointForOrdinal(threadId, targetRunOrdinal === 0 ? 1 : targetRunOrdinal)
+    const cp =
+      targetRunOrdinal === 0
+        ? getEarliestActiveCheckpoint(threadId)
+        : getCheckpointForOrdinal(threadId, targetRunOrdinal)
     const targetRef = targetRunOrdinal === 0 ? (cp?.gitRefBefore ?? null) : (cp?.gitRefAfter ?? null)
     const workspacePath = cp?.workspacePath || thread.workspacePath || ""
     const repoRoot = workspacePath ? await resolveGitRepoRoot(workspacePath) : null
@@ -219,7 +223,10 @@ export async function rollbackThreadToOrdinal(
       try {
         await commitTreeToHiddenRef(repoRoot, await captureWorkingTreeHash(repoRoot), currentTmpRef)
         const diffRes = await runGit(repoRoot, ["diff", "--name-status", "-z", targetRef, currentTmpRef])
-        if (diffRes.ok && diffRes.stdout) {
+        if (!diffRes.ok) {
+          throw new Error(`Failed to diff checkpoint snapshot: ${diffRes.stderr || "git diff failed"}`)
+        }
+        if (diffRes.stdout) {
           const tokens = diffRes.stdout.split("\0")
           for (let i = 0; i < tokens.length; i++) {
             const code = tokens[i]?.[0]
@@ -236,27 +243,40 @@ export async function rollbackThreadToOrdinal(
           }
         }
 
-        for (const rel of removedFiles) {
-          const abs = path.resolve(repoRoot, rel)
-          try {
-            if (fs.existsSync(abs) && fs.statSync(abs).isFile()) fs.unlinkSync(abs)
-          } catch {
-            /* ignore */
+        const removeAddedFiles = () => {
+          for (const rel of removedFiles) {
+            const abs = path.resolve(repoRoot, rel)
+            try {
+              if (fs.existsSync(abs) && fs.statSync(abs).isFile()) fs.unlinkSync(abs)
+            } catch {
+              /* ignore */
+            }
           }
         }
 
         if (restoredFiles.length > 0) {
           await withTempGitIndex("inflo-restore-idx", async (restoreEnv) => {
-            await runGit(repoRoot, ["read-tree", targetRef], restoreEnv, 10_000)
+            const readRes = await runGit(repoRoot, ["read-tree", targetRef], restoreEnv, 10_000)
+            if (!readRes.ok) {
+              throw new Error(`Failed to load checkpoint tree: ${readRes.stderr || "git read-tree failed"}`)
+            }
+            removeAddedFiles()
             for (let i = 0; i < restoredFiles.length; i += 50) {
-              await runGit(
+              const checkoutRes = await runGit(
                 repoRoot,
                 ["checkout-index", "-f", "--", ...restoredFiles.slice(i, i + 50)],
                 restoreEnv,
                 15_000
               )
+              if (!checkoutRes.ok) {
+                throw new Error(
+                  `Failed to restore checkpoint files: ${checkoutRes.stderr || "git checkout-index failed"}`
+                )
+              }
             }
           })
+        } else {
+          removeAddedFiles()
         }
       } finally {
         await runGit(repoRoot, ["update-ref", "-d", currentTmpRef]).catch(() => {})

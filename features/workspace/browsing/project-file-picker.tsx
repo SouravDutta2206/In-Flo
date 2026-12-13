@@ -56,7 +56,7 @@ export function ProjectFilePicker({
     setError(null)
     const delay = query.trim() ? 120 : 0
 
-    const timer = setTimeout(async () => {
+    const search = async () => {
       try {
         const params = new URLSearchParams({
           root: workspaceRoot,
@@ -82,7 +82,8 @@ export function ProjectFilePicker({
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
-    }, delay)
+    }
+    const timer = setTimeout(() => void search(), delay)
 
     return () => {
       clearTimeout(timer)

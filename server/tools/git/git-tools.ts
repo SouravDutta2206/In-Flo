@@ -20,7 +20,7 @@ async function execGitRead(cwd: string, args: string[], emptyFallback: string, m
   )
 }
 
-export function createGitReadTools(workspaceRoot: string): AgentTool<any>[] {
+export function createGitReadTools(workspaceRoot: string): AgentTool[] {
   const root = ensureValidWorkspace(workspaceRoot)
   return [
     defineTool({

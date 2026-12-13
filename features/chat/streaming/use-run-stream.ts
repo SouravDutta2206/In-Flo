@@ -1,3 +1,4 @@
+import { updateAssistantMessage } from "./thread-store"
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { beginAssistantTurn, reduceAssistantEvent, settleOpenAssistantParts } from "./event-reducer"
 import { useCallback } from "react"
@@ -14,6 +15,7 @@ interface RunStreamOptions extends Pick<
   | "setLiveConfigOptions"
   | "setAuthRequiredBanner"
   | "setCurrentThread"
+  | "updateLiveThread"
   | "attachedStreamRef"
   | "setAttachedRunId"
   | "setAttachedThreadId"
@@ -33,6 +35,7 @@ export function useRunStream({
   setLiveConfigOptions,
   setAuthRequiredBanner,
   setCurrentThread,
+  updateLiveThread,
   attachedStreamRef,
   setAttachedRunId,
   setAttachedThreadId,
@@ -56,32 +59,14 @@ export function useRunStream({
     }) => {
       const { res, threadId, isEphemeral, controller } = opts
       let activeAssistantId = opts.initialAssistantId
+      let startupCleared = false
       let thinkingStart: number | null = null
       const toolNamesByCallId = new Map<string, string>()
 
-      const updateAssistant = (updater: (msg: AgentMessage) => AgentMessage) => {
+      const updateAssistant = (updater: (msg: AgentMessage) => AgentMessage, live = false) => {
         const currentId = activeAssistantId
-        if (!currentId) return
-        setCurrentThread((prev) => {
-          if (!prev || prev.id !== threadId) return prev
-          const msgs = prev.messages || []
-          const exists = msgs.some((m) => m.id === currentId)
-          if (!exists) {
-            const placeholder: AgentMessage = {
-              id: currentId,
-              threadId,
-              role: "assistant",
-              content: "",
-              parts: [],
-              createdAt: new Date().toISOString(),
-            }
-            return { ...prev, messages: [...msgs, updater(placeholder)] }
-          }
-          return {
-            ...prev,
-            messages: msgs.map((m) => (m.id === currentId ? updater(m) : m)),
-          }
-        })
+        const write = live ? updateLiveThread : setCurrentThread
+        write((prev) => updateAssistantMessage(prev, threadId, currentId, updater))
       }
 
       try {
@@ -142,6 +127,7 @@ export function useRunStream({
               break
 
             case "session_phase":
+              startupCleared = !event.phase
               setLiveStartupStatus(
                 event.phase
                   ? {
@@ -246,6 +232,7 @@ export function useRunStream({
               )
                 thinkingStart = null
               if (
+                !startupCleared &&
                 [
                   "thinking_delta",
                   "text_delta",
@@ -254,12 +241,17 @@ export function useRunStream({
                   "plan_update",
                   "ask_user",
                 ].includes(event.type)
-              )
+              ) {
+                startupCleared = true
                 setLiveStartupStatus((prev) => (prev?.threadId === threadId ? null : prev))
+              }
               if (event.type === "tool_start" || event.type === "tool_approval_required")
                 toolNamesByCallId.set(event.callId, event.name)
               const elapsed = thinkingStart === null ? 0 : Date.now() - thinkingStart
-              updateAssistant((message) => reduceAssistantEvent(message, event, elapsed))
+              updateAssistant(
+                (message) => reduceAssistantEvent(message, event, elapsed),
+                event.type === "text_delta" || event.type === "thinking_delta" || event.type === "tool_update"
+              )
               if (event.type === "tool_end") {
                 const name = toolNamesByCallId.get(event.callId)
                 toolNamesByCallId.delete(event.callId)
@@ -347,6 +339,7 @@ export function useRunStream({
         }
       } finally {
         if (attachedStreamRef.current?.controller === controller) {
+          setCurrentThread(currentThreadRef.current)
           attachedStreamRef.current = null
           setAttachedRunId(null)
           setAttachedThreadId(null)
@@ -370,6 +363,7 @@ export function useRunStream({
       setAttachedThreadId,
       setAuthRequiredBanner,
       setCurrentThread,
+      updateLiveThread,
       setIsRunSteerable,
       setLiveConfigOptions,
       setLiveStartupStatus,

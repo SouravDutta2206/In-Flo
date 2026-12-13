@@ -71,7 +71,7 @@ export function useCommandMenu({
     }
 
     const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
+    const search = async () => {
       setPathLoading(true)
       try {
         const params = new URLSearchParams({
@@ -111,7 +111,8 @@ export function useCommandMenu({
       } finally {
         if (!controller.signal.aborted) setPathLoading(false)
       }
-    }, 100)
+    }
+    const timer = window.setTimeout(() => void search(), 100)
 
     return () => {
       window.clearTimeout(timer)

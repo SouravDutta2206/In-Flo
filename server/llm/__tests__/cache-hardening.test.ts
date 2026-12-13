@@ -54,7 +54,7 @@ test("hardenProviderPayload enforces cache directives across all 4 pi-ai protoco
     },
     anthropicModel,
     { sessionId: "sess-1", cacheRetention: "long" }
-  ) as Record<string, any>
+  ) as { tools: { cache_control: unknown; input_schema: object }[]; system: { cache_control: unknown }[] }
 
   assert.deepEqual(anthOut.tools[0].cache_control, { type: "ephemeral", ttl: "1h" })
   assert.deepEqual(anthOut.system[0].cache_control, { type: "ephemeral", ttl: "1h" })
@@ -71,7 +71,7 @@ test("hardenProviderPayload enforces cache directives across all 4 pi-ai protoco
     },
     oaiRespModel,
     { sessionId: longSessionId, cacheRetention: "short" }
-  ) as Record<string, any>
+  ) as { prompt_cache_key: string; tools: { parameters: object }[] }
 
   assert.equal(typeof oaiRespOut.prompt_cache_key, "string")
   assert.ok(oaiRespOut.prompt_cache_key.length <= 64)
@@ -89,7 +89,7 @@ test("hardenProviderPayload enforces cache directives across all 4 pi-ai protoco
     },
     gemModel,
     { sessionId: "sess-1", cacheRetention: "short" }
-  ) as Record<string, any>
+  ) as { config: { systemInstruction: object; tools: { functionDeclarations: { parameters: object }[] }[] } }
 
   assert.deepEqual(Object.keys(gemOut.config.systemInstruction), ["parts", "role"])
   assert.deepEqual(Object.keys(gemOut.config.tools[0].functionDeclarations[0].parameters), ["a", "z"])
@@ -157,13 +157,16 @@ test("byte-prefix regression: multi-turn tool loop + wrap-up turn keeps serializ
   const tracker = new PrefixStabilityTracker({ onDrift: (d) => drifts.push(d) })
   const capturedPayloads: Array<{ tools: string; system: string; messages: string[] }> = []
 
-  const readTool: AgentTool<any> = {
+  const readTool: AgentTool = {
     name: "read_file",
     label: "Read",
     description: "Read a file",
     parameters: Type.Object({ path: Type.String() }),
     async execute(_id, params) {
-      return { content: [{ type: "text", text: `contents of ${params.path}` }], details: {} }
+      return {
+        content: [{ type: "text", text: `contents of ${(params as { path: string }).path}` }],
+        details: {},
+      }
     },
   }
 
@@ -186,7 +189,7 @@ test("byte-prefix regression: multi-turn tool loop + wrap-up turn keeps serializ
     const hardened = hardenProviderPayload(rawPayload, m, {
       sessionId: opts?.sessionId,
       cacheRetention: opts?.cacheRetention,
-    }) as Record<string, any>
+    }) as typeof rawPayload
     tracker.check(opts?.sessionId, m, hardened)
 
     capturedPayloads.push({

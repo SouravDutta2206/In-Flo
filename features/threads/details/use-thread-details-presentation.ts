@@ -15,13 +15,13 @@ export function useThreadDetailsPresentation(): {
   inlineVisible: boolean
   enabled: boolean
 } {
-  const { activeSpace, currentThread } = useChat((state) => ({
+  const { activeSpace, currentThreadId, isEphemeral } = useChat((state) => ({
     activeSpace: state.activeSpace,
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
+    isEphemeral: Boolean(state.currentThread?.ephemeral),
   }))
-  const isEphemeral = Boolean(currentThread?.ephemeral)
   const enabled = activeSpace === "code" || isEphemeral
-  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
+  const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
   const rightPanelOpen = useRightPanelStore((s) => {
     const p = s.byThread[threadKey]
     return Boolean(p && p.open && p.surfaces.length > 0)

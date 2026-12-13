@@ -499,7 +499,7 @@ function shouldTerminateToolBatch(finalizedCalls: AgentToolCallOutcome[]): boole
   return finalizedCalls.length > 0 && finalizedCalls.every((finalized) => finalized.result.terminate === true)
 }
 
-function prepareToolCallArguments(tool: AgentTool<any>, toolCall: AgentToolCall): AgentToolCall {
+function prepareToolCallArguments(tool: AgentTool, toolCall: AgentToolCall): AgentToolCall {
   if (!tool.prepareArguments) return toolCall
   const preparedArguments = tool.prepareArguments(toolCall.arguments)
   if (preparedArguments === toolCall.arguments) return toolCall
@@ -512,13 +512,13 @@ function prepareToolCallArguments(tool: AgentTool<any>, toolCall: AgentToolCall)
 type PreparedToolCall =
   | {
       kind: "immediate"
-      result: AgentToolResult<any>
+      result: AgentToolResult<unknown>
       isError: boolean
     }
   | {
       kind: "prepared"
       toolCall: AgentToolCall
-      tool: AgentTool<any>
+      tool: AgentTool
       args: unknown
     }
 
@@ -528,7 +528,7 @@ async function prepareToolCall(
   toolCall: AgentToolCall,
   config: Pick<AgentLoopConfig, "beforeToolCall">,
   signal: AbortSignal | undefined,
-  tools: AgentTool<any>[] = currentContext.tools ?? []
+  tools: AgentTool[] = currentContext.tools ?? []
 ): Promise<PreparedToolCall> {
   if (signal?.aborted) {
     return {
@@ -597,7 +597,7 @@ async function prepareToolCall(
 }
 
 function emitToolExecutionUpdate(toolCall: AgentToolCall, emit: AgentEventEmit) {
-  return (partialResult: AgentToolResult<any>) =>
+  return (partialResult: AgentToolResult<unknown>) =>
     emit({
       type: "tool_execution_update",
       toolCallId: toolCall.id,
@@ -610,8 +610,8 @@ function emitToolExecutionUpdate(toolCall: AgentToolCall, emit: AgentEventEmit) 
 async function executePreparedToolCall(
   prepared: Extract<PreparedToolCall, { kind: "prepared" }>,
   signal: AbortSignal | undefined,
-  onUpdate: (partialResult: AgentToolResult<any>) => void | Promise<void>
-): Promise<{ result: AgentToolResult<any>; isError: boolean; durationMs: number }> {
+  onUpdate: (partialResult: AgentToolResult<unknown>) => void | Promise<void>
+): Promise<{ result: AgentToolResult<unknown>; isError: boolean; durationMs: number }> {
   const updateEvents: Promise<void>[] = []
   let acceptingUpdates = true
   const startedAt = performance.now()
@@ -649,7 +649,7 @@ async function finalizeExecutedToolCall(
   currentContext: AgentContext,
   assistantMessage: AssistantMessage,
   prepared: Extract<PreparedToolCall, { kind: "prepared" }>,
-  executed: { result: AgentToolResult<any>; isError: boolean; durationMs: number },
+  executed: { result: AgentToolResult<unknown>; isError: boolean; durationMs: number },
   config: Pick<AgentLoopConfig, "afterToolCall">,
   signal: AbortSignal | undefined
 ): Promise<AgentToolCallOutcome> {
@@ -724,7 +724,7 @@ function createToolResultMessage(finalized: AgentToolCallOutcome): ToolResultMes
     toolCallId: finalized.toolCall.id,
     toolName: finalized.toolCall.name,
     content: finalized.result.content ?? [],
-    details: finalized.result.details,
+    details: finalized.result.details as ToolResultMessage["details"],
     usage: finalized.result.usage,
     isError: finalized.isError,
     ...(finalized.durationMs === undefined ? {} : { durationMs: finalized.durationMs }),

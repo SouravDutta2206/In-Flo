@@ -46,7 +46,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     addProject,
     settings,
     threads,
-    currentThread,
+    currentThreadId,
     selectThread,
     createNewThread,
   } = useChat((state) => ({
@@ -55,7 +55,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     addProject: state.addProject,
     settings: state.settings,
     threads: state.threads,
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
     selectThread: state.selectThread,
     createNewThread: state.createNewThread,
   }))
@@ -63,7 +63,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     includeOutsideCodeSpace: true,
   })
 
-  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
+  const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
   const openSurface = useRightPanelStore((s) => s.openSurface)
 
   const [mode, setMode] = useState<"search" | "add-project">("search")
@@ -93,21 +93,22 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     }
     setSearching(true)
     const controller = new AbortController()
-    const timer = setTimeout(async () => {
+    const search = async () => {
       try {
         const res = await fetch(`/api/threads/search?q=${encodeURIComponent(trimmed)}&limit=12`, {
           signal: controller.signal,
         })
         if (res.ok) {
           const data = (await res.json()) as { results?: ThreadSearchResult[] }
-          setSearchResults(data.results || [])
+          if (!controller.signal.aborted) setSearchResults(data.results || [])
         }
       } catch {
         // ignore abort
       } finally {
-        setSearching(false)
+        if (!controller.signal.aborted) setSearching(false)
       }
-    }, 150)
+    }
+    const timer = setTimeout(() => void search(), 150)
 
     return () => {
       clearTimeout(timer)

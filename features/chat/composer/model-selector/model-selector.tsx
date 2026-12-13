@@ -33,7 +33,7 @@ import { useSearchShortcuts } from "@/features/chat/composer/model-selector/sear
 export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {}) {
   const {
     activeSpace,
-    currentThread,
+    isEphemeral,
     settings,
     updatePreferences,
     externalAgents,
@@ -45,7 +45,7 @@ export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {
     setAgentConfigOverride,
   } = useChat((state) => ({
     activeSpace: state.activeSpace,
-    currentThread: state.currentThread,
+    isEphemeral: Boolean(state.currentThread?.ephemeral),
     settings: state.settings,
     updatePreferences: state.updatePreferences,
     externalAgents: state.externalAgents,
@@ -88,7 +88,7 @@ export function ModelSelector({ align = "end" }: { align?: "start" | "end" } = {
     isExternalSelected,
   } = useExternalCatalog({
     activeSpace,
-    currentThread,
+    isEphemeral,
     externalAgents,
     selectedAgentId,
     activeAgentConfigOptions,

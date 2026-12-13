@@ -78,7 +78,6 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const {
     activeSpace,
-    projects,
     settings,
     sendMessage,
     currentThread,
@@ -111,7 +110,6 @@ export function ChatComposer({
     submitAnswers,
   } = useChat((state) => ({
     activeSpace: state.activeSpace,
-    projects: state.projects,
     settings: state.settings,
     sendMessage: state.sendMessage,
     currentThread: state.currentThread,

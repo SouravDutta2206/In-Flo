@@ -214,7 +214,7 @@ interface ProviderFetchSpec {
   requireKey?: boolean
   fallbackOpts?: { filterId?: (id: string) => boolean; reversePi?: boolean; mergePiFirst?: boolean }
   buildRequest: (apiKey: string) => { url: string; headers?: Record<string, string>; timeoutMs?: number }
-  parse: (json: any, devCatalog: ModelsDevCatalog, piModels: Model[]) => Model[]
+  parse: (json: Record<string, unknown>, devCatalog: ModelsDevCatalog, piModels: Model[]) => Model[]
   fallbackOnEmpty?: boolean
 }
 

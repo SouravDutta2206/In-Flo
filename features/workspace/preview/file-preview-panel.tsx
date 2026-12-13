@@ -139,6 +139,8 @@ export function FilePreviewPanel({
   }, [surfaceId, relativePath])
 
   const isIndexedFile = source !== "workspace"
+  const loadRequestRef = useRef<{ id: number; controller: AbortController } | null>(null)
+  const loadRequestCounterRef = useRef(0)
 
   // Acquire per-file autosave session (T3 Code useFileSaveSession parity):
   // flushes pending edits cleanly on tab switch / unmount and keeps the tab dirty dot synced.
@@ -171,13 +173,21 @@ export function FilePreviewPanel({
 
   const loadFile = useCallback(
     async (loadFull = false) => {
+      loadRequestRef.current?.controller.abort()
+      const requestId = ++loadRequestCounterRef.current
       if (relativePath === null) {
+        loadRequestRef.current = null
         setFile(null)
         setIsFolder(false)
         setError(null)
         setLoading(false)
+        setLoadingFull(false)
         return
       }
+
+      const controller = new AbortController()
+      loadRequestRef.current = { id: requestId, controller }
+      const isStale = () => loadRequestRef.current?.id !== requestId || controller.signal.aborted
 
       if (loadFull) setLoadingFull(true)
       else setLoading(true)
@@ -197,13 +207,15 @@ export function FilePreviewPanel({
           if (loadFull) params.set("full", "1")
           url = `/api/workspace/file?${params.toString()}`
         } else {
+          if (isStale()) return
           setError("No workspace selected")
           setFile(null)
           return
         }
 
-        const res = await fetch(url)
-        const data = await res.json()
+        const res = await fetch(url, { signal: controller.signal })
+        const data = await res.json().catch(() => ({}))
+        if (isStale()) return
         if (!res.ok) {
           if (data.isDirectory) {
             if (!isIndexedFile && data.relativePath && data.relativePath !== relativePath) {
@@ -237,11 +249,14 @@ export function FilePreviewPanel({
           setFile(payload)
         }
       } catch (err) {
+        if (isStale()) return
         setIsFolder(false)
         setError(err instanceof Error ? err.message : "Failed to load file")
       } finally {
-        setLoading(false)
-        setLoadingFull(false)
+        if (loadRequestRef.current?.id === requestId) {
+          setLoading(false)
+          setLoadingFull(false)
+        }
       }
     },
     [workspaceRoot, relativePath, source, bankId, filename, fileId, isIndexedFile, onRetargetFile]
@@ -250,6 +265,9 @@ export function FilePreviewPanel({
   // Initial load and manual refresh
   useEffect(() => {
     void loadFile(false)
+    return () => {
+      loadRequestRef.current?.controller.abort()
+    }
   }, [loadFile, fileRefreshNonce])
 
   // Workspace mutation refresh (e.g. agent edited file) — skip while user has unsaved edits in flight

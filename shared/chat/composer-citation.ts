@@ -64,14 +64,17 @@ export function parseCitationHref(href?: string): ComposerCitation | null {
       : null
   if (!scheme) return null
   try {
-    const quote = JSON.parse(decodeURIComponent(href.slice(scheme.length)))
-    if (!quote || typeof quote.text !== "string" || quote.text.length > MAX_CITATION_LENGTH) return null
+    const parsed: unknown = JSON.parse(decodeURIComponent(href.slice(scheme.length)))
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null
+    const quote = parsed as Record<string, unknown>
+    if (typeof quote.text !== "string" || quote.text.length > MAX_CITATION_LENGTH) return null
     if (scheme === PDF_SCHEME) {
       const { workspaceRoot, documentId, relativePath, page, text } = quote
       if (
         typeof relativePath !== "string" ||
         relativePath.length > 4096 ||
         !/\.pdf$/i.test(relativePath) ||
+        typeof page !== "number" ||
         !Number.isSafeInteger(page) ||
         page < 1
       )
@@ -100,8 +103,10 @@ export function parseCitationHref(href?: string): ComposerCitation | null {
       typeof quote.section !== "string" ||
       quote.section.length > 64 ||
       !quote.text.trim() ||
+      typeof quote.start !== "number" ||
       !Number.isSafeInteger(quote.start) ||
       quote.start < 0 ||
+      typeof quote.end !== "number" ||
       !Number.isSafeInteger(quote.end) ||
       quote.end - quote.start !== quote.text.length ||
       typeof quote.prefix !== "string" ||

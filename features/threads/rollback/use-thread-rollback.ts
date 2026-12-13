@@ -22,27 +22,32 @@ export function useThreadRollback({
       const navigation = navigationRef.current
       const cur = currentThreadRef.current
       if (!cur || cur.ephemeral) return false
-      const res = await fetch(`/api/threads/${cur.id}/rollback`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetRunOrdinal }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        toast.error(data.error || "Failed to revert to checkpoint")
+      try {
+        const res = await fetch(`/api/threads/${cur.id}/rollback`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetRunOrdinal }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          toast.error(data.error || "Failed to revert to checkpoint")
+          return false
+        }
+        if (data.thread && navigation === navigationRef.current && currentThreadRef.current?.id === cur.id) {
+          setCurrentThread(data.thread as Thread)
+        }
+        useRightPanelStore.getState().bumpRefreshTick()
+        void loadProjects()
+        toast.success(
+          targetRunOrdinal === 0
+            ? "Reverted workspace to before Turn 1"
+            : `Reverted workspace and thread to Turn ${targetRunOrdinal}`
+        )
+        return true
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to revert to checkpoint")
         return false
       }
-      if (data.thread && navigation === navigationRef.current && currentThreadRef.current?.id === cur.id) {
-        setCurrentThread(data.thread as Thread)
-      }
-      useRightPanelStore.getState().bumpRefreshTick()
-      void loadProjects()
-      toast.success(
-        targetRunOrdinal === 0
-          ? "Reverted workspace to before Turn 1"
-          : `Reverted workspace and thread to Turn ${targetRunOrdinal}`
-      )
-      return true
     },
     [navigationRef, currentThreadRef, loadProjects, setCurrentThread]
   )

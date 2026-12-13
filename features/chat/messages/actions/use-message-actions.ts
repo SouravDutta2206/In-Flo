@@ -30,7 +30,6 @@ export function useMessageActions({
         const truncated = msgs.slice(0, idx)
         const nextThread: Thread = { ...cur, messages: truncated }
         setCurrentThread(nextThread)
-        currentThreadRef.current = nextThread
         await sendMessage(newContent)
         return
       }
@@ -42,7 +41,6 @@ export function useMessageActions({
         const updated = (await res.json()) as Thread
         if (navigation !== navigationRef.current || currentThreadRef.current?.id !== cur.id) return
         setCurrentThread(updated)
-        currentThreadRef.current = updated
         await sendMessage(newContent)
       } else toast.error("Could not update the message. Refresh the conversation and try again.")
     },
@@ -68,7 +66,6 @@ export function useMessageActions({
         }
         const nextThread: Thread = { ...cur, messages: nextMsgs }
         setCurrentThread(nextThread)
-        currentThreadRef.current = nextThread
         return
       }
       const res = await fetch(

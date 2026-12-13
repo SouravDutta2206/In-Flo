@@ -47,6 +47,12 @@ class FileSaveCoordinator {
     this.schedule(this.options.debounceMs)
   }
 
+  seedUnconfirmed(contents: string): void {
+    this.latestContents = contents
+    this.latestRevision += 1
+    this.lastChangeAt = Date.now()
+  }
+
   get unconfirmedContents(): string | null {
     return this.latestRevision === this.confirmedRevision ? null : this.latestContents
   }
@@ -117,6 +123,7 @@ class FileSaveCoordinator {
 interface FileSaveSession {
   readonly coordinator: FileSaveCoordinator
   readonly pendingListeners: Set<FilePendingListener>
+  readonly releasePendingListeners: Set<FilePendingListener>
   readonly confirmedListeners: Set<FileConfirmedListener>
   leases: number
   flushingOnRelease: boolean
@@ -154,6 +161,7 @@ function getOrCreateSession(key: string, target: FileSaveTarget): FileSaveSessio
   if (existing) return existing
 
   const pendingListeners = new Set<FilePendingListener>()
+  const releasePendingListeners = new Set<FilePendingListener>()
   const confirmedListeners = new Set<FileConfirmedListener>()
   let session!: FileSaveSession
 
@@ -162,6 +170,7 @@ function getOrCreateSession(key: string, target: FileSaveTarget): FileSaveSessio
     persist: (contents, keepalive) => persistWorkspaceFile(target, contents, keepalive),
     onPendingChange: (pending) => {
       for (const fn of pendingListeners) fn(pending)
+      for (const fn of releasePendingListeners) fn(pending)
     },
     onConfirmed: (contents, meta) => {
       session.errorShown = false
@@ -177,15 +186,22 @@ function getOrCreateSession(key: string, target: FileSaveTarget): FileSaveSessio
       })
     },
     onSettled: () => {
+      releasePendingListeners.clear()
       if (!session.flushingOnRelease) return
       session.flushingOnRelease = false
       if (session.leases === 0 && sessions.get(key) === session) sessions.delete(key)
     },
   })
 
+  const priorDraft = unconfirmedDrafts.get(key)
+  if (priorDraft !== undefined) {
+    coordinator.seedUnconfirmed(priorDraft)
+  }
+
   session = {
     coordinator,
     pendingListeners,
+    releasePendingListeners,
     confirmedListeners,
     leases: 0,
     flushingOnRelease: false,
@@ -210,8 +226,9 @@ export function acquireFileSaveSession(
   const session = getOrCreateSession(saveKey(target), target)
   session.leases += 1
   session.pendingListeners.add(callbacks.onPendingChange)
+  session.releasePendingListeners.delete(callbacks.onPendingChange)
   if (callbacks.onConfirmed) session.confirmedListeners.add(callbacks.onConfirmed)
-  if (session.coordinator.unconfirmedContents !== null) callbacks.onPendingChange(true)
+  callbacks.onPendingChange(session.coordinator.unconfirmedContents !== null)
 
   let released = false
   return () => {
@@ -220,6 +237,9 @@ export function acquireFileSaveSession(
     session.pendingListeners.delete(callbacks.onPendingChange)
     if (callbacks.onConfirmed) session.confirmedListeners.delete(callbacks.onConfirmed)
     if (--session.leases > 0) return
+    if (session.coordinator.unconfirmedContents !== null) {
+      session.releasePendingListeners.add(callbacks.onPendingChange)
+    }
     session.flushingOnRelease = true
     session.coordinator.flush(false)
   }

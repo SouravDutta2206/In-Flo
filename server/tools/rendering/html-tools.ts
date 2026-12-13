@@ -5,7 +5,7 @@ import { clampInt, defineTool, textResult } from "@/server/tools/shared/helpers"
 
 export function createHtmlRenderTool(opts: {
   onHtmlRender: (payload: { id: string; title: string; html: string; height?: number }) => void
-}): AgentTool<any> {
+}): AgentTool {
   return defineTool({
     name: "html_render",
     label: "Render HTML Visual",

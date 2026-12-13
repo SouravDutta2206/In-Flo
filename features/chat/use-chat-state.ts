@@ -8,6 +8,8 @@ import type { ToolGroup } from "@/shared/contracts/settings"
 import type { DocumentBank, SelectedDocumentBank } from "@/shared/contracts/documents"
 import type { Project, WorkspaceSpace } from "@/shared/contracts/projects"
 import type { QueuedSteerMessage } from "@/shared/contracts/runs/queue"
+import { useStore } from "zustand"
+import { createThreadStore } from "./streaming/thread-store"
 import type { Thread } from "@/shared/contracts/threads"
 import type { ExtendedSettings } from "@/features/chat/chat-contract"
 import { BUILTIN_AGENT_ID, DEFAULT_SETTINGS } from "@/features/chat/chat-defaults"
@@ -16,7 +18,9 @@ export function useChatState() {
   const [activeSpace, setActiveSpaceState] = useState<WorkspaceSpace>("chat")
   const [projects, setProjects] = useState<Project[]>([])
   const [threads, setThreads] = useState<Thread[]>([])
-  const [currentThread, setCurrentThread] = useState<Thread | null>(null)
+  const [{ store: threadStore, timeline, currentThreadRef, setCurrentThread, updateLiveThread }] =
+    useState(createThreadStore)
+  const currentThread = useStore(threadStore, (state) => state.snapshot)
   const [settings, setSettings] = useState<ExtendedSettings>(DEFAULT_SETTINGS)
   const [isLoading, setIsLoading] = useState(true)
   const [webSearch, setWebSearch] = useState(false)
@@ -61,8 +65,6 @@ export function useChatState() {
   const queuedSteersRef = useRef<QueuedSteerMessage[]>([])
   queuedSteersRef.current = queuedSteers
   const sentFileIdsInRunRef = useRef<Set<string>>(new Set())
-  const currentThreadRef = useRef<Thread | null>(null)
-  currentThreadRef.current = currentThread
   const activeSpaceRef = useRef<WorkspaceSpace>(activeSpace)
   activeSpaceRef.current = activeSpace
   // Only the latest navigation may replace the active thread after awaiting I/O.
@@ -76,6 +78,8 @@ export function useChatState() {
   const attachToLiveRunRef = useRef<((threadId: string, runId: string) => Promise<void>) | null>(null)
 
   return {
+    timeline,
+    updateLiveThread,
     navigationRef,
     activeSpace,
     setActiveSpaceState,

@@ -3,8 +3,8 @@ import type { AgentTool, AgentToolResult } from "@/server/agent/engine"
 
 export function defineTool<T extends TSchema, TDetails = Record<string, unknown>>(
   tool: AgentTool<T, TDetails>
-): AgentTool<any> {
-  return tool as AgentTool<any>
+): AgentTool {
+  return tool as AgentTool
 }
 
 export function textResult<T extends Record<string, unknown> = Record<string, unknown>>(

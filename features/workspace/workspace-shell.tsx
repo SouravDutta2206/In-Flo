@@ -30,14 +30,14 @@ export default function WorkspaceShell() {
   const [quoteRequest, setQuoteRequest] = useState<AssistantQuote | null>(null)
   const composerRef = useRef<ChatComposerHandle>(null)
   const timelineRef = useRef<HTMLDivElement>(null)
-  const { activeSpace, currentThread, isLoading, selectThread } = useChat((state) => ({
+  const { activeSpace, currentThreadId, hasMessages, isLoading, selectThread } = useChat((state) => ({
     activeSpace: state.activeSpace,
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
+    hasMessages: Boolean(state.currentThread?.messages?.length),
     isLoading: state.isLoading,
     selectThread: state.selectThread,
   }))
   const { workspaceRoot, projectName } = useActiveWorkspace()
-  const currentThreadId = currentThread?.id
 
   const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
   const toggleSurface = useRightPanelStore((s) => s.toggleSurface)
@@ -239,15 +239,15 @@ export default function WorkspaceShell() {
             className="messages-timeline-scroll topbar-scroll-fade flex-1 overflow-y-auto"
           >
             <div className="chat-content-lane min-h-full flex flex-col">
-              {!currentThread || (currentThread.messages?.length ?? 0) === 0 ? (
+              {!currentThreadId || !hasMessages ? (
                 <WelcomeScreen onSentenceClick={handleSentenceClick} />
               ) : (
                 <MessageList
-                  key={currentThread.id}
-                  messages={currentThread.messages || []}
+                  key={currentThreadId}
+                  threadId={currentThreadId}
                   isLoading={isLoading || isSubmitting}
                   viewportRef={timelineRef}
-                  quoteRequest={quoteRequest?.threadId === currentThread.id ? quoteRequest : null}
+                  quoteRequest={quoteRequest?.threadId === currentThreadId ? quoteRequest : null}
                 />
               )}
             </div>

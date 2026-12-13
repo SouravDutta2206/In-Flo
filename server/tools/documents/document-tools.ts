@@ -15,7 +15,7 @@ export function createDocumentTools(opts: {
   attachedFiles: UploadedFileContext[]
   citations: CitationRegistry
   onSourcesUpdated?: (sources: Record<string, SourceItem>) => void
-}): AgentTool<any>[] {
+}): AgentTool[] {
   const selectedBankIds = new Set(opts.selectedBankIds)
   const fileIds = () => opts.attachedFiles.map((f) => f.id)
   const allowedFile = (id: string) =>

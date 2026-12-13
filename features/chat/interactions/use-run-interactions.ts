@@ -43,14 +43,19 @@ export function useRunInteractions({
         await refreshCurrentThreadFromServer()
         return
       }
-      const res = await fetch(`/api/runs/${runId}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approvalId, decision }),
-      })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        toast.error(data.error || "Approval request expired or could not be submitted.")
+      try {
+        const res = await fetch(`/api/runs/${runId}/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ approvalId, decision }),
+        })
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}))
+          toast.error(data.error || "Approval request expired or could not be submitted.")
+          await refreshCurrentThreadFromServer()
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to submit approval.")
         await refreshCurrentThreadFromServer()
       }
     },
@@ -68,14 +73,19 @@ export function useRunInteractions({
         await refreshCurrentThreadFromServer()
         return
       }
-      const res = await fetch(`/api/runs/${runId}/answer`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId, answers }),
-      })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        toast.error(data.error || "Question expired or could not be submitted.")
+      try {
+        const res = await fetch(`/api/runs/${runId}/answer`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ requestId, answers }),
+        })
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}))
+          toast.error(data.error || "Question expired or could not be submitted.")
+          await refreshCurrentThreadFromServer()
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to submit answers.")
         await refreshCurrentThreadFromServer()
       }
     },

@@ -103,7 +103,7 @@ test("a temporary research run keeps its stream and rejects forced follow-ups", 
   function Probe() {
     const state = useChatState()
     const currentThread = { ...thread, ephemeral: true }
-    state.currentThreadRef.current = currentThread
+    state.setCurrentThread(currentThread)
     state.attachedStreamRef.current = { threadId: thread.id, runId: "research", controller }
     const active = useActiveRun({
       ...state,

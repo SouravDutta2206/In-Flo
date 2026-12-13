@@ -44,3 +44,4 @@ scripts/run-electron-prod.mjs
 !/docs/architecture/
 /test-results/
 /playwright-report/
+AGENTS.md

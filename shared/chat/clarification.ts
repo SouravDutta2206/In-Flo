@@ -7,10 +7,11 @@ import type {
 export function normalizeClarificationQuestions(
   raw: readonly ClarificationQuestionInput[] | undefined | null
 ): ClarificationQuestion[] {
-  if (!Array.isArray(raw)) return []
+  if (!raw || !Array.isArray(raw)) return []
+  const questions: readonly ClarificationQuestionInput[] = raw
   const out: ClarificationQuestion[] = []
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i]
+  for (let i = 0; i < questions.length; i++) {
+    const item = questions[i]
     if (typeof item === "string") {
       const q = item.trim()
       if (!q) continue

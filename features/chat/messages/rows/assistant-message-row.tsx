@@ -18,9 +18,9 @@ export interface AssistantMessageRowProps {
   isStreaming: boolean
   isCopied: boolean
   canRevert?: boolean
-  onRevert?: () => void
-  onCopy: () => void
-  onDelete: () => void
+  onRevert?: (runId: string) => void
+  onCopy: (id: string, text: string) => void
+  onDelete: (id: string) => Promise<void>
   onApprove: (approvalId: string, decision: ApprovalDecision) => Promise<void>
   onSubmitAnswers: (requestId: string, answers: string[]) => Promise<void>
 }
@@ -170,7 +170,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      onClick={onCopy}
+                      onClick={() => onCopy(message.id, message.content)}
                       aria-label="Copy message"
                       className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                     >
@@ -187,7 +187,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    onClick={onDelete}
+                    onClick={() => void onDelete(message.id)}
                     aria-label="Delete message pair"
                     className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-all hover:bg-accent hover:text-destructive focus-visible:opacity-100 group-hover/assistant:opacity-100"
                   >
@@ -199,12 +199,12 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
                 </TooltipContent>
               </Tooltip>
 
-              {canRevert && onRevert && (
+              {canRevert && onRevert && message.runId && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      onClick={onRevert}
+                      onClick={() => onRevert(message.runId!)}
                       aria-label="Revert workspace and thread to here"
                       className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground opacity-0 transition-all hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/assistant:opacity-100"
                     >

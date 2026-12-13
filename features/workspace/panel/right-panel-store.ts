@@ -293,10 +293,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
 
       closeOtherSurfaces: (threadKey, surfaceId) =>
         set((state) => {
-          const keep = state.byThread[threadKey]?.surfaces.find((s) => s.id === surfaceId)
-          return keep
-            ? setThread(state, threadKey, { open: true, surfaces: [keep], activeSurfaceId: keep.id })
-            : state
+          const cur = state.byThread[threadKey]
+          const keep = cur?.surfaces.find((s) => s.id === surfaceId)
+          if (!cur || !keep) return state
+          const nextDirty = { ...state.dirtySurfaceIds }
+          for (const s of cur.surfaces) {
+            if (s.id !== surfaceId) delete nextDirty[s.id]
+          }
+          return {
+            dirtySurfaceIds: nextDirty,
+            ...setThread(state, threadKey, { open: true, surfaces: [keep], activeSurfaceId: keep.id }),
+          }
         }),
 
       closeSurfacesToRight: (threadKey, surfaceId) =>
@@ -306,18 +313,33 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const idx = cur.surfaces.findIndex((s) => s.id === surfaceId)
           if (idx === -1 || idx === cur.surfaces.length - 1) return state
           const surfaces = cur.surfaces.slice(0, idx + 1)
+          const removed = cur.surfaces.slice(idx + 1)
+          const nextDirty = { ...state.dirtySurfaceIds }
+          for (const s of removed) delete nextDirty[s.id]
           const activeStillPresent = surfaces.some((s) => s.id === cur.activeSurfaceId)
-          return setThread(state, threadKey, {
-            ...cur,
-            surfaces,
-            activeSurfaceId: activeStillPresent
-              ? cur.activeSurfaceId
-              : (surfaces[surfaces.length - 1]?.id ?? null),
-          })
+          return {
+            dirtySurfaceIds: nextDirty,
+            ...setThread(state, threadKey, {
+              ...cur,
+              surfaces,
+              activeSurfaceId: activeStillPresent
+                ? cur.activeSurfaceId
+                : (surfaces[surfaces.length - 1]?.id ?? null),
+            }),
+          }
         }),
 
       closeAllSurfaces: (threadKey) =>
-        set((state) => (state.byThread[threadKey] ? setThread(state, threadKey, { ...EMPTY_PANEL }) : state)),
+        set((state) => {
+          const cur = state.byThread[threadKey]
+          if (!cur) return state
+          const nextDirty = { ...state.dirtySurfaceIds }
+          for (const s of cur.surfaces) delete nextDirty[s.id]
+          return {
+            dirtySurfaceIds: nextDirty,
+            ...setThread(state, threadKey, { ...EMPTY_PANEL }),
+          }
+        }),
 
       closeActiveSurface: (threadKey) => {
         const cur = get().byThread[threadKey]

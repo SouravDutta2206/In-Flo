@@ -56,7 +56,7 @@ export function useGitActions({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ root: workspaceRoot, action, ...extra }),
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (typeof data.isGitRepo === "boolean") {
         setGitSummary(workspaceRoot, data as LiveGitSummary)
       }
@@ -74,6 +74,8 @@ export function useGitActions({
       }
       bumpRefreshTick()
       void loadProjects()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Git action failed")
     } finally {
       setGitBusy(false)
     }

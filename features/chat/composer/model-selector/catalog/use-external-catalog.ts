@@ -1,11 +1,10 @@
-import type { Thread } from "@/shared/contracts/threads"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
 import { useMemo, useCallback } from "react"
 import type { AcpConfigOption, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 
 interface ExternalCatalogOptions {
   activeSpace: WorkspaceSpace
-  currentThread: Thread | null
+  isEphemeral: boolean
   externalAgents: ExternalAgentConfig[]
   selectedAgentId: string
   activeAgentConfigOptions: AcpConfigOption[]
@@ -13,12 +12,12 @@ interface ExternalCatalogOptions {
 
 export function useExternalCatalog({
   activeSpace,
-  currentThread,
+  isEphemeral,
   externalAgents,
   selectedAgentId,
   activeAgentConfigOptions,
 }: ExternalCatalogOptions) {
-  const canUseExternalAgents = activeSpace === "code" && !currentThread?.ephemeral
+  const canUseExternalAgents = activeSpace === "code" && !isEphemeral
 
   const enabledExternalAgents = useMemo<ExternalAgentConfig[]>(
     () => (canUseExternalAgents ? externalAgents.filter((a) => a.enabled) : []),

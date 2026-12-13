@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useCallback, useMemo } from "react"
-import ReactMarkdown from "react-markdown"
+import ReactMarkdown, { type Options } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
@@ -176,8 +176,8 @@ interface CodeProps extends React.HTMLAttributes<HTMLElement> {
   children?: React.ReactNode
 }
 
-const remarkPlugins = [remarkGfm, remarkMath] as const
-const rehypePlugins: any[] = [
+const remarkPlugins = [remarkGfm, remarkMath]
+const rehypePlugins: Options["rehypePlugins"] = [
   [
     rehypeKatex,
     {
@@ -383,9 +383,9 @@ export function MessageContent({
       )}
 
       <ReactMarkdown
-        remarkPlugins={remarkPlugins as any}
+        remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
-        components={components as any}
+        components={components}
         urlTransform={(url) => url}
       >
         {normalizedContent}

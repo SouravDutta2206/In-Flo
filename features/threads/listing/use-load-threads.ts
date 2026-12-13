@@ -38,7 +38,7 @@ export function useLoadThreads({
   const loadThreads = useCallback(
     async (selectFirst = false) => {
       const navigation = navigationRef.current
-      setIsLoading(true)
+      if (selectFirst) setIsLoading(true)
       try {
         const res = await fetch("/api/threads?archived=1")
         if (!res.ok) return
@@ -74,7 +74,7 @@ export function useLoadThreads({
           }
         }
       } finally {
-        if (navigation === navigationRef.current) setIsLoading(false)
+        if (selectFirst && navigation === navigationRef.current) setIsLoading(false)
       }
     },
     [

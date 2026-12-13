@@ -36,13 +36,13 @@ export function WorkingSection({
   totalDurationMs,
   onApprove,
 }: WorkingSectionProps) {
-  const { activeSpace, currentThread, activeStartupStatus } = useChat((state) => ({
+  const { activeSpace, currentThreadId, activeStartupStatus } = useChat((state) => ({
     activeSpace: state.activeSpace,
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
     activeStartupStatus: state.activeStartupStatus,
   }))
   const { workspaceRoot } = useActiveWorkspace()
-  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
+  const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
 
   const visibleParts = useMemo(
     () =>

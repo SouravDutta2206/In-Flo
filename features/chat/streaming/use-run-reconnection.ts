@@ -99,6 +99,17 @@ export function useRunReconnection({
           if (attachedStreamRef.current?.controller === controller) {
             detachCurrentStream()
           }
+          // The run may have completed before the stream connected; fetch the settled thread.
+          if (currentThreadRef.current?.id === threadId && !attachedStreamRef.current) {
+            void fetch(`/api/threads/${threadId}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((fresh: Thread | null) => {
+                if (fresh && currentThreadRef.current?.id === threadId && !attachedStreamRef.current) {
+                  setCurrentThread((prev) => (prev?.id === threadId ? fresh : prev))
+                }
+              })
+              .catch(() => {})
+          }
           return
         }
         const headerRunId = res.headers.get("x-inflo-run-id")

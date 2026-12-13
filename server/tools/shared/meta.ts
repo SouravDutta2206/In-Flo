@@ -71,8 +71,8 @@ export function createMetaTools(opts: {
   onPlanUpdate: (steps: PlanStep[]) => void
   onAskUser: (requestId: string, questions: ClarificationQuestion[]) => void
   onAskUserAnswered: (requestId: string, answers: string[]) => void
-}): AgentTool<any>[] {
-  const tools: AgentTool<any>[] = []
+}): AgentTool[] {
+  const tools: AgentTool[] = []
   if (opts.includePlan !== false) {
     tools.push(
       defineTool({

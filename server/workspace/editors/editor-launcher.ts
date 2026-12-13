@@ -43,14 +43,20 @@ export async function launchExplorer(
     : spawnDetached("xdg-open", [folder], { env })
 }
 
+const WINDOWS_CMD_META_CHARS = /([()\][%!^"`<>&|;, *?])/g
+
+function escapeWindowsCmdArg(arg: string): string {
+  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`
+  return quoted.replace(WINDOWS_CMD_META_CHARS, "^$1")
+}
+
 export async function launchEditorExecutable(
   executable: string,
   args: string[],
   env: NodeJS.ProcessEnv
 ): Promise<void> {
   if (IS_WIN && /\.(?:cmd|bat)$/i.test(executable)) {
-    const quote = (a: string) => `"${a.replace(/"/g, '""')}"`
-    const cmdLine = `"${[quote(executable), ...args.map(quote)].join(" ")}"`
+    const cmdLine = [escapeWindowsCmdArg(executable), ...args.map(escapeWindowsCmdArg)].join(" ")
     return spawnDetached(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", cmdLine], {
       env,
       windowsHide: true,

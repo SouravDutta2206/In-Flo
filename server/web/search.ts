@@ -163,11 +163,7 @@ export async function fetchWebPage(
     title = ($("title").first().text() || parsed.hostname).trim()
   $("script, style, noscript").remove()
   const mainSel = MAIN_SELECTORS.find((sel) => $(sel).first().text().trim().length > 200)
-  const $content: cheerio.Cheerio<any> = mainSel
-    ? $(mainSel).first()
-    : $("body").first().length
-      ? $("body").first()
-      : $.root()
+  const $content = mainSel ? $(mainSel).first() : $("body").first().length ? $("body").first() : $.root()
   $content.find(NOISE_TAGS).remove()
   $content.find("*").each((_, el) => {
     const $el = $(el),

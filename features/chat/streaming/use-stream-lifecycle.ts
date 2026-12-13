@@ -4,6 +4,8 @@ import { ACTIVE_SPACE_STORAGE_KEY } from "@/features/chat/chat-defaults"
 
 type StreamLifecycleOptions = Pick<
   ChatState,
+  | "setCurrentThread"
+  | "currentThreadRef"
   | "isRunSteerableRef"
   | "setIsRunSteerable"
   | "sentFileIdsInRunRef"
@@ -17,6 +19,8 @@ type StreamLifecycleOptions = Pick<
 >
 
 export function useStreamLifecycle({
+  setCurrentThread,
+  currentThreadRef,
   isRunSteerableRef,
   setIsRunSteerable,
   sentFileIdsInRunRef,
@@ -31,6 +35,7 @@ export function useStreamLifecycle({
   // Detach only the client SSE reader (NEVER cancels the server-side background run)
   const detachCurrentStream = useCallback(() => {
     if (attachedStreamRef.current) {
+      setCurrentThread(currentThreadRef.current)
       attachedStreamRef.current.controller.abort()
       attachedStreamRef.current = null
     }
@@ -42,6 +47,8 @@ export function useStreamLifecycle({
     setLiveStartupStatus(null)
     setQueuedSteers([])
   }, [
+    setCurrentThread,
+    currentThreadRef,
     isRunSteerableRef,
     setIsRunSteerable,
     sentFileIdsInRunRef,

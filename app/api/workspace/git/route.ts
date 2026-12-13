@@ -4,8 +4,25 @@ import {
   listWorkspaceBranches,
   runGitCommand,
 } from "@/server/workspace/git/git-client"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 import { jsonError } from "@/server/http/route-helpers"
 import { ensureValidWorkspace, resolveDefaultWorkspaceRoot } from "@/server/workspace/access/workspace-guard"
+
+const MUTATING_ACTIONS = new Set([
+  "stage-all",
+  "stash",
+  "stash-pop",
+  "pull",
+  "checkout",
+  "create-branch",
+  "commit",
+  "commit-push",
+])
+
+async function resolveGitLockKey(root: string): Promise<string> {
+  const top = await runGitCommand(root, ["rev-parse", "--show-toplevel"], 5_000)
+  return top.ok && top.stdout.trim() ? top.stdout.trim() : root
+}
 
 export const runtime = "nodejs"
 
@@ -58,7 +75,7 @@ const ACTIONS: Record<string, (root: string, body: Record<string, unknown>) => P
   },
   checkout: async (r, body) => {
     const branch = typeof body.branch === "string" ? body.branch.trim() : ""
-    if (!branch) return badRequest("Branch name is required")
+    if (!branch || branch.startsWith("-")) return badRequest("Valid branch name is required")
     return runChecked(r, ["checkout", branch], "Failed to switch branch", `Switched to ${branch}`, {
       timeout: 15_000,
     })
@@ -67,7 +84,7 @@ const ACTIONS: Record<string, (root: string, body: Record<string, unknown>) => P
     const sanitized = (typeof body.branch === "string" ? body.branch.trim() : "")
       .replace(/\s+/g, "-")
       .replace(/[^a-zA-Z0-9._/-]/g, "")
-    if (!sanitized) return badRequest("Valid branch name is required")
+    if (!sanitized || sanitized.startsWith("-")) return badRequest("Valid branch name is required")
     return runChecked(
       r,
       ["checkout", "-b", sanitized],
@@ -136,7 +153,10 @@ export async function POST(req: NextRequest) {
     const action = typeof body.action === "string" ? body.action : ""
     if (!Object.hasOwn(ACTIONS, action)) return badRequest(`Unknown git action: ${action}`).response
 
-    const res = await ACTIONS[action](root, body)
+    const execute = () => ACTIONS[action](root, body)
+    const res = MUTATING_ACTIONS.has(action)
+      ? await getRunManager().withWorkspaceGitLock(await resolveGitLockKey(root), execute)
+      : await execute()
     if (!res.ok) return res.response
     return NextResponse.json({ ...(await getWorkspaceGitSummary(root)), message: res.message })
   } catch (err) {

@@ -76,11 +76,11 @@ const globalForMcp = globalThis as unknown as {
 
 const makeSessionKey = (threadId: string, agentId: string) => `${threadId}:${agentId}`
 
-let cachedThreadTools: Map<string, AgentTool<any>> | null = null
+let cachedThreadTools: Map<string, AgentTool> | null = null
 let cachedToolDescriptors: McpToolDescriptor[] | null = null
 let cachedStdioShimPath: string | null | undefined
 
-function getCachedThreadTools(): Map<string, AgentTool<any>> {
+function getCachedThreadTools(): Map<string, AgentTool> {
   return (cachedThreadTools ??= new Map(
     createThreadTools()
       .filter((t) => INFLO_ACP_MCP_TOOL_NAMES.has(t.name))
@@ -90,7 +90,7 @@ function getCachedThreadTools(): Map<string, AgentTool<any>> {
 
 function getCachedToolDescriptors(): McpToolDescriptor[] {
   if (!cachedToolDescriptors) {
-    const allTools: AgentTool<any>[] = [
+    const allTools: AgentTool[] = [
       createHtmlRenderTool({ onHtmlRender: () => {} }),
       ...getCachedThreadTools().values(),
     ]
@@ -134,7 +134,7 @@ async function ensureBridgeStarted(): Promise<BridgeState> {
     const token = crypto.randomBytes(32).toString("hex")
     const sinks = new Map<string, AcpMcpTurnSink>()
 
-    const server = http.createServer(async (req, res) => {
+    const handleRequest = async (req: http.IncomingMessage, res: http.ServerResponse) => {
       const sendJson = (status: number, payload: unknown) => {
         res.writeHead(status, { "Content-Type": "application/json" })
         res.end(JSON.stringify(payload))
@@ -175,6 +175,9 @@ async function ensureBridgeStarted(): Promise<BridgeState> {
       } catch (err) {
         sendJson(500, { error: err instanceof Error ? err.message : String(err) })
       }
+    }
+    const server = http.createServer((req, res) => {
+      void handleRequest(req, res).catch(() => res.destroy())
     })
 
     server.on("error", (err) => {

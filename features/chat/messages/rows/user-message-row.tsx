@@ -15,11 +15,11 @@ export interface UserMessageRowProps {
   isEditing: boolean
   isCopied: boolean
   isGenerating: boolean
-  onStartEdit: () => void
+  onStartEdit: (id: string) => void
   onCancelEdit: () => void
   onSaveEdit: (id: string, newContent: string) => void
-  onCopy: () => void
-  onDelete: () => void
+  onCopy: (id: string, text: string) => void
+  onDelete: (id: string) => Promise<void>
 }
 
 export const UserMessageRow = memo(function UserMessageRow({
@@ -131,7 +131,7 @@ export const UserMessageRow = memo(function UserMessageRow({
                 <button
                   type="button"
                   disabled={isGenerating}
-                  onClick={onStartEdit}
+                  onClick={() => onStartEdit(message.id)}
                   aria-label="Edit message"
                   className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                 >
@@ -147,7 +147,7 @@ export const UserMessageRow = memo(function UserMessageRow({
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  onClick={onCopy}
+                  onClick={() => onCopy(message.id, message.content)}
                   aria-label="Copy message"
                   className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
@@ -164,7 +164,7 @@ export const UserMessageRow = memo(function UserMessageRow({
                 <button
                   type="button"
                   disabled={isGenerating}
-                  onClick={onDelete}
+                  onClick={() => void onDelete(message.id)}
                   aria-label="Delete message pair"
                   className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
                 >

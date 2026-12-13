@@ -3,6 +3,7 @@ import {
   getCurrentSystemMessage,
   getCurrentSystemPrompt,
   toToolDeclaration,
+  type Api,
   type AssistantMessage,
   type CacheRetention,
   type ClientIdentity,
@@ -50,7 +51,7 @@ const EMPTY_USAGE = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 }
 
-const DEFAULT_MODEL: Model<any> = {
+const DEFAULT_MODEL: Model<Api> = {
   id: "unknown",
   name: "unknown",
   api: "openai-completions",
@@ -71,7 +72,7 @@ interface MutableAgentState extends AgentState {
 }
 
 function createMutableAgentState(initialState?: AgentInitialState): MutableAgentState {
-  let tools: AgentTool<any>[] = initialState?.tools?.slice() ?? []
+  let tools: AgentTool[] = initialState?.tools?.slice() ?? []
   let messages: AgentMessage[] = initialState?.messages?.slice() ?? []
   const initialMessage = createInitialSystemMessage(initialState?.systemPrompt, tools.map(toToolDeclaration))
   if (messages[0]?.role !== "system" && initialMessage) {
@@ -87,7 +88,7 @@ function createMutableAgentState(initialState?: AgentInitialState): MutableAgent
     get tools() {
       return tools
     },
-    set tools(nextTools: AgentTool<any>[]) {
+    set tools(nextTools: AgentTool[]) {
       tools = nextTools.slice()
     },
     get messages() {

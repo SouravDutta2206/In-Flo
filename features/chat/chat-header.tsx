@@ -37,14 +37,16 @@ function formatCompactCount(value: number): string {
 export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
   const {
     activeSpace,
-    currentThread,
+    currentThreadId,
+    currentThreadTitle,
     deleteCurrentThread,
     renameThreadById,
     createNewThread,
     selectedDocumentBanks,
   } = useChat((state) => ({
     activeSpace: state.activeSpace,
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
+    currentThreadTitle: state.currentThread?.title ?? "",
     deleteCurrentThread: state.deleteCurrentThread,
     renameThreadById: state.renameThreadById,
     createNewThread: state.createNewThread,
@@ -52,7 +54,7 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
   }))
   const { activeProject, workspaceRoot, isEphemeral } = useActiveWorkspace()
 
-  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
+  const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
   const panel = useRightPanelStore((s) => s.byThread[threadKey])
   const toggleSurface = useRightPanelStore((s) => s.toggleSurface)
   const openSurface = useRightPanelStore((s) => s.openSurface)
@@ -68,11 +70,11 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
 
   useEffect(() => {
     setRenaming(false)
-  }, [currentThread?.id])
+  }, [currentThreadId])
 
   const { git } = useLiveWorkspaceGit(workspaceRoot)
 
-  const displayTitle = currentThread?.title || (activeSpace === "code" ? "New Thread" : "New Chat")
+  const displayTitle = currentThreadTitle || (activeSpace === "code" ? "New Thread" : "New Chat")
 
   const rightPanelOpen = Boolean(panel?.open && panel.surfaces.length > 0)
   const activeSurfaceObj = panel?.surfaces.find((s) => s.id === panel.activeSurfaceId)
@@ -101,10 +103,10 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
 
   const commitRename = () => {
     setRenaming(false)
-    if (!currentThread) return
+    if (!currentThreadId) return
     const trimmed = titleDraft.trim()
-    if (trimmed && trimmed !== currentThread.title) {
-      void renameThreadById(currentThread.id, trimmed)
+    if (trimmed && trimmed !== currentThreadTitle) {
+      void renameThreadById(currentThreadId, trimmed)
     }
   }
 
@@ -177,11 +179,11 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
               ) : (
                 <h2
                   onDoubleClick={() => {
-                    if (!currentThread) return
-                    setTitleDraft(currentThread.title)
+                    if (!currentThreadId) return
+                    setTitleDraft(currentThreadTitle)
                     setRenaming(true)
                   }}
-                  title={currentThread ? "Double-click to rename" : displayTitle}
+                  title={currentThreadId ? "Double-click to rename" : displayTitle}
                   className="font-medium text-sm text-foreground truncate max-w-[200px] sm:max-w-md cursor-default"
                 >
                   {displayTitle}
@@ -274,7 +276,7 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
           <PanelRight className="h-4 w-4" />
         </Button>
 
-        {currentThread && (
+        {currentThreadId && (
           <Button
             variant="ghost"
             size="icon"

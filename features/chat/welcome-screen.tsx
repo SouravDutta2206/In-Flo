@@ -76,10 +76,10 @@ interface WelcomeScreenProps {
 }
 
 export function WelcomeScreen({ onSentenceClick }: WelcomeScreenProps) {
-  const { activeSpace, projects, currentThread } = useChat((state) => ({
+  const { activeSpace, projects, currentProjectId } = useChat((state) => ({
     activeSpace: state.activeSpace,
     projects: state.projects,
-    currentThread: state.currentThread,
+    currentProjectId: state.currentThread?.projectId,
   }))
   const [activeCategory, setActiveCategory] = useState<string | null>(null)
 
@@ -88,7 +88,7 @@ export function WelcomeScreen({ onSentenceClick }: WelcomeScreenProps) {
   const prompts = (activeCategory && promptMap[activeCategory]) || promptMap.Default
 
   const activeProject =
-    activeSpace === "code" ? projects.find((p) => p.id === currentThread?.projectId) || projects[0] : null
+    activeSpace === "code" ? projects.find((p) => p.id === currentProjectId) || projects[0] : null
 
   return (
     <div className="flex flex-col items-center justify-center flex-1 py-8">

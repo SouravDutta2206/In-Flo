@@ -3,7 +3,7 @@ import type { AgentTool } from "@/server/agent/engine"
 import { getThreadRecentMessages, listThreads, searchThreadsFts, updateThreadMetadata } from "@/server/db"
 import { clampInt, defineTool, textResult, truncateOutput } from "@/server/tools/shared/helpers"
 
-export function createThreadTools(): AgentTool<any>[] {
+export function createThreadTools(): AgentTool[] {
   return [
     defineTool({
       name: "thread_search",

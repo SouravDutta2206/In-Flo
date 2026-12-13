@@ -102,7 +102,7 @@ export interface AssembleBuiltinToolsOptions {
  * Assemble the deterministic tool set (full Chat superset so mid-thread toggles never mutate
  * token-0 tool schemas; runtime availability is enforced via `[Turn Context]` + `beforeToolCall`).
  */
-export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTool<any>[] {
+export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTool[] {
   const {
     space,
     runId,
@@ -113,7 +113,7 @@ export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTo
     citations,
     onSourcesUpdated,
   } = opts
-  const tools: AgentTool<any>[] = [
+  const tools: AgentTool[] = [
     ...createWebTools({ tavilyApiKey: tavilyKey, citations, onSourcesUpdated }),
     ...createDocumentTools({ selectedBankIds, attachedFiles, citations, onSourcesUpdated }),
     ...createMetaTools({

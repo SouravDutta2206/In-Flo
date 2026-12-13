@@ -22,12 +22,12 @@ const MAX_PANEL_WIDTH = 1120
 
 export function RightPanel() {
   const { resolvedTheme } = useTheme()
-  const { activeSpace, currentThread } = useChat((state) => ({
+  const { activeSpace, currentThreadId } = useChat((state) => ({
     activeSpace: state.activeSpace,
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
   }))
   const { workspaceRoot, projectName } = useActiveWorkspace()
-  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
+  const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
 
   const panel = useRightPanelStore((s) => s.byThread[threadKey])
   const panelWidth = useRightPanelStore((s) => s.panelWidth)

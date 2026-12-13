@@ -151,7 +151,13 @@ export function truncateThreadFromMessage(threadId: string, messageId: string): 
       target.created_at,
       target.rowid
     )
-    stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(nowIso(), threadId)
+    const now = nowIso()
+    stmt(
+      db,
+      "UPDATE agent_sessions SET builtin_transcript_json = NULL, builtin_system_date = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
+    ).run(now, threadId)
+    stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
+    stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId)
     return true
   })
   return changed ? getThreadWithMessages(threadId) : null
@@ -190,7 +196,13 @@ export function deleteMessagePair(threadId: string, messageId: string): Thread |
         delFts.run(id)
       } catch {}
     }
-    stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(nowIso(), threadId)
+    const now = nowIso()
+    stmt(
+      db,
+      "UPDATE agent_sessions SET builtin_transcript_json = NULL, builtin_system_date = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
+    ).run(now, threadId)
+    stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
+    stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId)
     return true
   })
   return changed ? getThreadWithMessages(threadId) : null

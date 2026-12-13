@@ -84,7 +84,7 @@ export async function computeCodingDiffPreview(
   return undefined
 }
 
-export function createCodingTools(workspaceRoot: string): AgentTool<any>[] {
+export function createCodingTools(workspaceRoot: string): AgentTool[] {
   const root = ensureValidWorkspace(workspaceRoot)
 
   return [
@@ -163,11 +163,27 @@ export function createCodingTools(workspaceRoot: string): AgentTool<any>[] {
       }),
       async execute(_id, params) {
         const limit = clampInt(params.limit, 100, 1, 300)
-        const matches = await fg(params.pattern, {
+        if (
+          path.isAbsolute(params.pattern) ||
+          /^[a-zA-Z]:/.test(params.pattern) ||
+          /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(params.pattern)
+        ) {
+          throw new Error("Glob pattern must stay within the workspace root.")
+        }
+        const rawMatches = await fg(params.pattern, {
           cwd: root,
           ignore: IGNORED_DIR_GLOBS,
           dot: false,
           onlyFiles: true,
+          followSymbolicLinks: false,
+        })
+        const matches = rawMatches.filter((m) => {
+          try {
+            resolveWorkspacePath(root, m)
+            return true
+          } catch {
+            return false
+          }
         })
         const sliced = matches.slice(0, limit)
         const text =
@@ -192,7 +208,8 @@ export function createCodingTools(workspaceRoot: string): AgentTool<any>[] {
       async execute(_id, params) {
         const abs = resolveWorkspacePath(root, params.path),
           stat = await fs.stat(abs)
-        if (stat.isDirectory()) throw new Error(`"${params.path}" is a directory. Use list_dir instead.`)
+        if (stat.isDirectory())
+          throw new Error(`"${(params as { path: string }).path}" is a directory. Use list_dir instead.`)
         if (stat.size > 2 * 1024 * 1024)
           throw new Error(`File "${params.path}" is larger than 2MB; use grep_search instead.`)
         const allLines = (await fs.readFile(abs, "utf-8")).split(/\r?\n/)
@@ -242,12 +259,21 @@ export function createCodingTools(workspaceRoot: string): AgentTool<any>[] {
         let filePaths: string[]
         if (stat.isFile()) filePaths = stat.size <= MAX_GREP_FILE_BYTES ? [searchBase] : []
         else {
+          if (
+            params.glob &&
+            (path.isAbsolute(params.glob) ||
+              /^[a-zA-Z]:/.test(params.glob) ||
+              /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(params.glob))
+          ) {
+            throw new Error("Glob filter must stay within the workspace root.")
+          }
           const entries = await fg(params.glob ? `**/${params.glob}` : "**/*", {
             cwd: searchBase,
             ignore: IGNORED_DIR_GLOBS,
             onlyFiles: true,
             absolute: true,
             stats: true,
+            followSymbolicLinks: false,
           })
           filePaths = []
           for (const e of entries) {
@@ -370,8 +396,16 @@ export function createCodingTools(workspaceRoot: string): AgentTool<any>[] {
         const shellArgs = IS_WIN
           ? ["-NoProfile", "-NonInteractive", "-Command", params.command]
           : ["-c", params.command]
+        const sanitizedEnv: NodeJS.ProcessEnv = { ...process.env }
+        delete sanitizedEnv.INFLO_SECRET_KEY
+        delete sanitizedEnv.ELECTRON_RUN_AS_NODE
         return new Promise((resolve) => {
-          const child = spawn(SHELL_BIN, shellArgs, { cwd: workDir, env: process.env, windowsHide: true })
+          const child = spawn(SHELL_BIN, shellArgs, {
+            cwd: workDir,
+            env: sanitizedEnv,
+            detached: !IS_WIN,
+            windowsHide: true,
+          })
           const outDec = new StringDecoder("utf8"),
             errDec = new StringDecoder("utf8")
           let combined = "",

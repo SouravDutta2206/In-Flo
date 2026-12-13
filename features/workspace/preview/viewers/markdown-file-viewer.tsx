@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useMemo } from "react"
-import ReactMarkdown from "react-markdown"
+import ReactMarkdown, { type Options } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
@@ -9,8 +9,8 @@ import rehypePrismPlus from "rehype-prism-plus"
 import { MarkdownPre } from "@/components/files/code-block"
 import { dirnameOfPath } from "@/features/workspace/explorer/file-path"
 
-const remarkPlugins = [remarkGfm, remarkMath] as const
-const rehypePlugins: any[] = [
+const remarkPlugins = [remarkGfm, remarkMath]
+const rehypePlugins: Options["rehypePlugins"] = [
   [rehypePrismPlus, { ignoreMissing: true, showLineNumbers: false }],
   [rehypeKatex, { strict: false, throwOnError: false, trust: true }],
 ]
@@ -124,11 +124,7 @@ export const MarkdownFileViewer = memo(function MarkdownFileViewer({
   return (
     <div className="min-h-0 flex-1 overflow-auto bg-background">
       <article className="prose prose-sm dark:prose-invert max-w-3xl mx-auto px-6 py-5 prose-pre:p-0 prose-pre:bg-transparent prose-code:before:content-none prose-code:after:content-none">
-        <ReactMarkdown
-          remarkPlugins={remarkPlugins as any}
-          rehypePlugins={rehypePlugins}
-          components={components as any}
-        >
+        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
           {content}
         </ReactMarkdown>
       </article>

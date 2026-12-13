@@ -58,10 +58,9 @@ export interface ThreadDetailsCardContentProps {
 }
 
 export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardContentProps) {
-  const { activeSpace, currentThread, projects, settings, loadProjects } = useChat((state) => ({
+  const { activeSpace, currentThread, settings, loadProjects } = useChat((state) => ({
     activeSpace: state.activeSpace,
     currentThread: state.currentThread,
-    projects: state.projects,
     settings: state.settings,
     loadProjects: state.loadProjects,
   }))
@@ -86,7 +85,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
   const [commitMode, setCommitMode] = useState<"commit" | "commit-push">("commit")
   const [commitMessage, setCommitMessage] = useState("")
 
-  const { activeProject, workspaceRoot, projectName } = useActiveWorkspace({
+  const { workspaceRoot, projectName } = useActiveWorkspace({
     includeOutsideCodeSpace: true,
   })
 

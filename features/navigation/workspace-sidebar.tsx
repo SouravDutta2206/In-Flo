@@ -54,7 +54,8 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
     addProject,
     deleteProjectById,
     threads,
-    currentThread,
+    currentThreadId,
+    currentProjectId,
     threadRuns,
     activeRunThreadId,
     isGenerating,
@@ -75,7 +76,8 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
     addProject: state.addProject,
     deleteProjectById: state.deleteProjectById,
     threads: state.threads,
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
+    currentProjectId: state.currentThread?.projectId,
     threadRuns: state.threadRuns,
     activeRunThreadId: state.activeRunThreadId,
     isGenerating: state.isGenerating,
@@ -272,12 +274,12 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
       const hidden = Math.max(0, settledThreads.length - visible.length)
       return { visibleSettledThreads: visible, hiddenSettledCount: hidden }
     }
-    const activeSettled = currentThread ? settledThreads.find((t) => t.id === currentThread.id) : undefined
+    const activeSettled = currentThreadId ? settledThreads.find((t) => t.id === currentThreadId) : undefined
     return {
       visibleSettledThreads: activeSettled ? [activeSettled] : [],
       hiddenSettledCount: 0,
     }
-  }, [settledThreads, settledExpanded, settledVisibleCount, currentThread, searchQuery])
+  }, [settledThreads, settledExpanded, settledVisibleCount, currentThreadId, searchQuery])
 
   const handleNewThreadInProject = async (projectId: string) => {
     await createNewThread({ space: "code", projectId })
@@ -439,7 +441,7 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
         isSettled={isSettled}
         projectName={isSettled ? (proj?.name ?? null) : null}
         fallbackBranch={proj?.git?.branch ?? null}
-        isSelected={currentThread?.id === thread.id}
+        isSelected={currentThreadId === thread.id}
         isRunning={rowRunning}
         isWaiting={rowWaiting}
         queuedCount={rowQueued}
@@ -563,7 +565,7 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
 
           <SidebarProjectMenu
             projects={projects}
-            currentProjectId={currentThread?.projectId ?? null}
+            currentProjectId={currentProjectId ?? null}
             defaultWorkspace={settings.defaultWorkspace}
             onSelectProject={handleNewThreadInProject}
             onSelectNoProject={handleOpenIncognito}

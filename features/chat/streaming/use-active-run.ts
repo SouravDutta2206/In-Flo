@@ -105,7 +105,7 @@ export function useActiveRun({
   )
   const willQueue = Boolean(isGenerating && !canSteer && !currentThread?.ephemeral)
 
-  const queuedMessages = currentThread?.queuedMessages || []
+  const queuedMessages = useMemo(() => currentThread?.queuedMessages ?? [], [currentThread?.queuedMessages])
   const queueHeld = Boolean(currentThreadRun?.queueHeld ?? currentThread?.queueHeld)
 
   const isWaitingForUser = useMemo(() => {

@@ -63,7 +63,7 @@ export interface AfterToolCallContext {
   assistantMessage: AssistantMessage
   toolCall: AgentToolCall
   args: unknown
-  result: AgentToolResult<any>
+  result: AgentToolResult<unknown>
   isError: boolean
   context: AgentContext
 }
@@ -85,14 +85,14 @@ export type FinishTurn = (
 export interface AgentLoopTurnUpdate {
   context?: AgentContext
   messages?: AgentMessage[]
-  model?: Model<any>
+  model?: Model<Api>
   thinkingLevel?: ThinkingLevel
 }
 
-export interface PrepareNextTurnContext extends AgentTurnContext {}
+export type PrepareNextTurnContext = AgentTurnContext
 
 export interface AgentLoopConfig extends SimpleStreamOptions {
-  model: Model<any>
+  model: Model<Api>
   convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>
   transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>
   getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined
@@ -114,16 +114,18 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
 
+// Declaration merging lets integrations extend the message union.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface CustomAgentMessages {}
 
 export type AgentMessage = Message | CustomAgentMessages[keyof CustomAgentMessages]
 
 export interface AgentState {
   readonly systemPrompt: string
-  model: Model<any>
+  model: Model<Api>
   thinkingLevel: ThinkingLevel
-  set tools(tools: AgentTool<any>[])
-  get tools(): AgentTool<any>[]
+  set tools(tools: AgentTool[])
+  get tools(): AgentTool[]
   set messages(messages: AgentMessage[])
   get messages(): AgentMessage[]
   readonly isStreaming: boolean
@@ -143,21 +145,21 @@ export interface AgentToolResult<T = JsonValue | undefined> {
 
 export interface AgentToolCallOutcome {
   toolCall: AgentToolCall
-  result: AgentToolResult<any>
+  result: AgentToolResult<unknown>
   isError: boolean
   durationMs?: number
 }
 
-export type AgentToolUpdateCallback<T = any> = (partialResult: AgentToolResult<T>) => void
+export type AgentToolUpdateCallback<T = unknown> = (partialResult: AgentToolResult<T>) => void
 
-type IsAny<T> = boolean extends (T extends never ? true : false) ? true : false
+export type AgentToolParams<TParameters> = TParameters extends TSchema ? Static<TParameters> : unknown
 
-export type AgentToolParams<TParameters> =
-  IsAny<TParameters> extends true ? any : TParameters extends TSchema ? Static<TParameters> : unknown
-
-export interface AgentTool<TParameters extends object = object, TDetails = any> extends Tool<TParameters> {
+export interface AgentTool<
+  TParameters extends object = object,
+  TDetails = unknown,
+> extends Tool<TParameters> {
   label: string
-  prepareArguments?: (args: unknown) => AgentToolParams<TParameters>
+  prepareArguments?: (args: unknown) => AgentToolCall["arguments"]
   outputSchema?: object
   execute: (
     toolCallId: string,
@@ -171,7 +173,7 @@ export interface AgentTool<TParameters extends object = object, TDetails = any> 
 
 export interface AgentContext {
   messages: AgentMessage[]
-  tools?: AgentTool<any>[]
+  tools?: AgentTool[]
 }
 
 export type AgentEvent =
@@ -186,19 +188,19 @@ export type AgentEvent =
       assistantMessageEvent: AssistantMessageEvent
     }
   | { type: "message_end"; message: AgentMessage }
-  | { type: "tool_execution_start"; toolCallId: string; toolName: string; args: any }
+  | { type: "tool_execution_start"; toolCallId: string; toolName: string; args: unknown }
   | {
       type: "tool_execution_update"
       toolCallId: string
       toolName: string
-      args: any
-      partialResult: any
+      args: unknown
+      partialResult: AgentToolResult<unknown>
     }
   | {
       type: "tool_execution_end"
       toolCallId: string
       toolName: string
-      result: any
+      result: AgentToolResult<unknown>
       isError: boolean
       durationMs?: number
     }
@@ -207,9 +209,9 @@ export type AgentEventListener = (event: AgentEvent, signal: AbortSignal) => voi
 
 export interface AgentInitialState {
   systemPrompt?: string
-  model?: Model<any>
+  model?: Model<Api>
   thinkingLevel?: ThinkingLevel
-  tools?: AgentTool<any>[]
+  tools?: AgentTool[]
   messages?: AgentMessage[]
 }
 

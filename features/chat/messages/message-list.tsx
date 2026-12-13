@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { useChat } from "@/features/chat/use-chat"
+import { useChat, useLiveMessages } from "@/features/chat/use-chat"
 import { type AssistantQuote } from "@/shared/chat/composer-citation"
 import { AssistantSelectionAction } from "@/features/chat/messages/actions/assistant-selection-action"
 import { useAssistantQuoteHighlight } from "@/features/chat/messages/citations/assistant-quote-navigation"
@@ -22,14 +22,17 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { UserMessageRow } from "@/features/chat/messages/rows/user-message-row"
 import { AssistantMessageRow } from "@/features/chat/messages/rows/assistant-message-row"
 
+const EMPTY_MESSAGES: AgentMessage[] = []
+
 interface MessageListProps {
-  messages: AgentMessage[]
+  threadId: string
   isLoading: boolean
   viewportRef: RefObject<HTMLDivElement | null>
   quoteRequest: AssistantQuote | null
 }
 
-export function MessageList({ messages, isLoading, viewportRef, quoteRequest }: MessageListProps) {
+export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: MessageListProps) {
+  const messages = useLiveMessages(threadId) ?? EMPTY_MESSAGES
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const {
     currentThread,
@@ -144,6 +147,30 @@ export function MessageList({ messages, isLoading, viewportRef, quoteRequest }: 
     }, 1500)
   }, [])
 
+  const cancelEdit = useCallback(() => setEditingMessageId(null), [])
+  const saveEdit = useCallback(
+    (id: string, content: string) => {
+      void editAndResendMessage(id, content)
+      setEditingMessageId(null)
+    },
+    [editAndResendMessage]
+  )
+  const handleRequestRevert = useCallback(
+    (runId: string) => {
+      const cp = checkpointsByRunId.get(runId)
+      if (!cp) return
+      const laterFiles = Array.from(
+        new Set(
+          (currentThread?.checkpoints || [])
+            .filter((c) => c.status === "ready" && c.runOrdinal > cp.runOrdinal)
+            .flatMap((c) => c.filesChanged)
+        )
+      )
+      setRevertTarget({ runOrdinal: cp.runOrdinal, affectedFiles: laterFiles })
+    },
+    [checkpointsByRunId, currentThread?.checkpoints]
+  )
+
   if (!mounted) {
     return <div className="flex-1" />
   }
@@ -171,14 +198,11 @@ export function MessageList({ messages, isLoading, viewportRef, quoteRequest }: 
                   isEditing={editingMessageId === message.id}
                   isCopied={copiedMessageId === message.id}
                   isGenerating={isCurrentThreadGenerating}
-                  onStartEdit={() => setEditingMessageId(message.id)}
-                  onCancelEdit={() => setEditingMessageId(null)}
-                  onSaveEdit={(id, newContent) => {
-                    void editAndResendMessage(id, newContent)
-                    setEditingMessageId(null)
-                  }}
-                  onCopy={() => handleCopy(message.id, message.content)}
-                  onDelete={() => void deleteMessagePair(message.id)}
+                  onStartEdit={setEditingMessageId}
+                  onCancelEdit={cancelEdit}
+                  onSaveEdit={saveEdit}
+                  onCopy={handleCopy}
+                  onDelete={deleteMessagePair}
                 />
               )
             }
@@ -199,22 +223,9 @@ export function MessageList({ messages, isLoading, viewportRef, quoteRequest }: 
                 isStreaming={isStreamingThis}
                 isCopied={copiedMessageId === message.id}
                 canRevert={canRevertHere}
-                onRevert={
-                  canRevertHere && cp
-                    ? () => {
-                        const laterFiles = Array.from(
-                          new Set(
-                            (currentThread?.checkpoints || [])
-                              .filter((c) => c.status === "ready" && c.runOrdinal > cp.runOrdinal)
-                              .flatMap((c) => c.filesChanged)
-                          )
-                        )
-                        setRevertTarget({ runOrdinal: cp.runOrdinal, affectedFiles: laterFiles })
-                      }
-                    : undefined
-                }
-                onCopy={() => handleCopy(message.id, message.content)}
-                onDelete={() => void deleteMessagePair(message.id)}
+                onRevert={handleRequestRevert}
+                onCopy={handleCopy}
+                onDelete={deleteMessagePair}
                 onApprove={submitApproval}
                 onSubmitAnswers={submitAnswers}
               />
@@ -291,8 +302,8 @@ export function MessageList({ messages, isLoading, viewportRef, quoteRequest }: 
                 if (!revertTarget) return
                 setReverting(true)
                 try {
-                  await rollbackToTurn(revertTarget.runOrdinal)
-                  setRevertTarget(null)
+                  const ok = await rollbackToTurn(revertTarget.runOrdinal)
+                  if (ok) setRevertTarget(null)
                 } finally {
                   setReverting(false)
                 }

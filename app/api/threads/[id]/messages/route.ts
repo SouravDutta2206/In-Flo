@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { deleteMessagePair, truncateThreadFromMessage } from "@/server/db"
+import { getRunManager } from "@/server/agent/runs/run-manager"
 
 export const runtime = "nodejs"
 
@@ -15,6 +16,13 @@ export async function DELETE(req: NextRequest, context: { params: Promise<{ id: 
 
   if (action !== "truncate" && action !== "pair")
     return NextResponse.json({ error: "Invalid message action" }, { status: 400 })
+
+  if (getRunManager().hasActiveRun(id)) {
+    return NextResponse.json(
+      { error: "Cannot modify messages while a run is active. Stop the active run first." },
+      { status: 409 }
+    )
+  }
 
   const updated =
     action === "truncate" ? truncateThreadFromMessage(id, messageId) : deleteMessagePair(id, messageId)

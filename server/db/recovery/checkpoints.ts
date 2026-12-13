@@ -122,3 +122,11 @@ export function getCheckpointForOrdinal(threadId: string, runOrdinal: number): C
   ).get(threadId, runOrdinal) as CheckpointRow | undefined
   return row ? mapCheckpoint(row) : null
 }
+
+export function getEarliestActiveCheckpoint(threadId: string): CheckpointRecord | null {
+  const row = stmt(
+    getDb(),
+    "SELECT * FROM checkpoints WHERE thread_id = ? AND status != 'rolled_back' ORDER BY run_ordinal ASC, created_at DESC LIMIT 1"
+  ).get(threadId) as CheckpointRow | undefined
+  return row ? mapCheckpoint(row) : null
+}

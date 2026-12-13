@@ -159,6 +159,10 @@ export async function GET(req: NextRequest) {
         "Content-Type": RAW_MIME[ext] || "application/octet-stream",
         "Cache-Control": "no-store",
         "Accept-Ranges": "bytes",
+        "X-Content-Type-Options": "nosniff",
+      }
+      if (ext === "html" || ext === "htm" || ext === "svg") {
+        headers["Content-Security-Policy"] = "sandbox"
       }
       if (download)
         headers["Content-Disposition"] = `attachment; filename="${name.replace(/["\\\r\n]/g, "_")}"`

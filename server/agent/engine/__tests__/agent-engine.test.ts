@@ -98,14 +98,17 @@ test("multi-turn tool loop emits 1-1 lifecycle events and forwards sessionId + c
     return streamFromMessage(makeAssistantMessage([{ type: "text", text: "Done: hello" }], "stop"))
   }
 
-  const echoTool: AgentTool<any> = {
+  const echoTool: AgentTool = {
     name: "echo",
     label: "Echo",
     description: "Echo input text",
     parameters: Type.Object({ text: Type.String() }),
     async execute(_id, params, _sig, onUpdate) {
       onUpdate?.({ content: [{ type: "text", text: "working..." }], details: {} })
-      return { content: [{ type: "text", text: `echo:${params.text}` }], details: { ok: true } }
+      return {
+        content: [{ type: "text", text: `echo:${(params as { text: string }).text}` }],
+        details: { ok: true },
+      }
     },
   }
 
@@ -145,7 +148,7 @@ test("multi-turn tool loop emits 1-1 lifecycle events and forwards sessionId + c
 
 test("beforeToolCall block + afterToolCall override + truncated length tool-call safety", async () => {
   let executedBlocked = false
-  const blockedTool: AgentTool<any> = {
+  const blockedTool: AgentTool = {
     name: "danger",
     label: "Danger",
     description: "Dangerous tool",
@@ -155,7 +158,7 @@ test("beforeToolCall block + afterToolCall override + truncated length tool-call
       return { content: [{ type: "text", text: "ran" }], details: {} }
     },
   }
-  const loudTool: AgentTool<any> = {
+  const loudTool: AgentTool = {
     name: "loud",
     label: "Loud",
     description: "Returns big text",
@@ -285,7 +288,7 @@ test("mid-run steer() drains queued user message and finishTurn + prepareNextTur
 
 test("parallel tool execution runs concurrently and preserves assistant source order for toolResults", async () => {
   const started: string[] = []
-  const slowTool: AgentTool<any> = {
+  const slowTool: AgentTool = {
     name: "slow",
     label: "Slow",
     description: "Slow tool",
@@ -296,7 +299,7 @@ test("parallel tool execution runs concurrently and preserves assistant source o
       return { content: [{ type: "text", text: "slow-done" }], details: {} }
     },
   }
-  const fastTool: AgentTool<any> = {
+  const fastTool: AgentTool = {
     name: "fast",
     label: "Fast",
     description: "Fast tool",

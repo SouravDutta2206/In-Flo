@@ -10,7 +10,7 @@ export function createWebTools(opts: {
   tavilyApiKey: string
   citations: CitationRegistry
   onSourcesUpdated?: (sources: Record<string, SourceItem>) => void
-}): AgentTool<any>[] {
+}): AgentTool[] {
   return [
     defineTool({
       name: "web_search",

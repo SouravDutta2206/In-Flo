@@ -102,6 +102,7 @@ export {
   listCheckpointsForThread,
   listFullCheckpointsForThread,
   getCheckpointForOrdinal,
+  getEarliestActiveCheckpoint,
 } from "@/server/db/recovery/checkpoints"
 export {
   type ThreadCompactionRecord,

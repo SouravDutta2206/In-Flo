@@ -19,11 +19,11 @@ const MAX_FRAME_HEIGHT = 2000
 
 export function HtmlRenderFrame({ id, title, html, height = 360 }: HtmlRenderFrameProps) {
   const { resolvedTheme } = useTheme()
-  const { activeSpace, currentThread } = useChat((state) => ({
+  const { activeSpace, currentThreadId } = useChat((state) => ({
     activeSpace: state.activeSpace,
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
   }))
-  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
+  const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
   const openSurface = useRightPanelStore((s) => s.openSurface)
 
   const initialHeight = Math.min(Math.max(Math.round(height || 360), MIN_FRAME_HEIGHT), MAX_FRAME_HEIGHT)
