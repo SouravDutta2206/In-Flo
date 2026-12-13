@@ -6,8 +6,7 @@ import { buildMessageRequest } from "./build-message-request"
 import { optimisticMessages, appendOptimistic, reconcileDispatch } from "./optimistic-message"
 import type { DispatchResponse } from "@/shared/contracts/runs/dispatch"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
-import type { WorkspaceSpace } from "@/shared/contracts/projects"
-import type { Thread } from "@/shared/contracts/threads"
+import type { CreateNewThread } from "@/features/threads/creation/use-create-thread"
 import { BUILTIN_AGENT_ID } from "@/features/chat/chat-defaults"
 import type { SendOptions } from "@/features/chat/chat-contract"
 import { isActiveRunStatus } from "@/features/chat/streaming/run-status"
@@ -50,7 +49,7 @@ interface SendMessageOptions extends Pick<
     controller: AbortController
   }) => Promise<void>
   refreshCurrentThreadFromServer: () => Promise<void>
-  createNewThread: (opts?: { space?: WorkspaceSpace; projectId?: string | null }) => Promise<Thread | null>
+  createNewThread: CreateNewThread
 }
 
 export function useSendMessage({
@@ -180,8 +179,10 @@ export function useSendMessage({
       let targetThread = currentThreadRef.current
       const isEphemeral = Boolean(targetThread?.ephemeral)
       if (!isEphemeral && (!targetThread || targetThread.space !== activeSpaceRef.current)) {
-        targetThread = await createNewThread({ space: activeSpaceRef.current })
-        if (targetThread) opts?.onThreadCreated?.(targetThread.id)
+        targetThread = await createNewThread({
+          space: activeSpaceRef.current,
+          onThreadCreated: opts?.onThreadCreated,
+        })
       }
       if (!targetThread) {
         toast.error("Failed to create conversation")

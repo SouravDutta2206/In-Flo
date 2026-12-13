@@ -23,6 +23,66 @@ test("chat, code workspace, navigation and settings mount without client errors"
   expect(errors).toEqual([])
 })
 
+test("sending a PDF selection from a draft keeps the original page mounted", async ({ page }) => {
+  await page.setContent("<p>A passage to cite</p>")
+  const pdf = await page.pdf()
+  await page.addInitScript(() => {
+    const file = {
+      kind: "file",
+      id: "file:report",
+      source: "indexed",
+      fileId: "report",
+      relativePath: "report.pdf",
+    }
+    const panel = { open: true, activeSurfaceId: file.id, surfaces: [file] }
+    localStorage.setItem(
+      "inflo:right-panel:v1",
+      JSON.stringify({
+        version: 0,
+        state: { byThread: { "__default__:chat": panel } },
+      })
+    )
+  })
+  await page.route("**/api/threads?archived=1", (route) => route.fulfill({ json: { threads: [] } }))
+  await page.route("**/api/settings", async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), activeProvider: "ollama", activeModel: "local-a" },
+    })
+  })
+  await page.route("**/api/files/report", (route) =>
+    route.fulfill({
+      json: {
+        kind: "pdf",
+        documentId: "report",
+        name: "report.pdf",
+        relativePath: "report.pdf",
+        rawUrl: "/report.pdf?raw=1",
+      },
+    })
+  )
+  await page.route("**/report.pdf?*", (route) => route.fulfill({ contentType: "application/pdf", body: pdf }))
+  await page.route("**/api/threads/*/runs", (route) => {
+    const threadId = new URL(route.request().url()).pathname.split("/").at(-2)
+    const queuedTurn = { id: "queued", threadId, position: 1, content: "report.pdf" }
+    return route.fulfill({ json: { status: "queued", queuedTurn } })
+  })
+  await page.goto("/", { waitUntil: "domcontentloaded" })
+  await page.locator(".pdf-text-layer").getByText("A passage to cite").selectText()
+  await page.getByRole("button", { name: "Cite selection" }).click()
+  const canvas = page.locator("aside canvas")
+  const textbox = page.getByRole("textbox", { name: "Message", exact: true })
+  await canvas.evaluate((node) => node.setAttribute("data-original", "true"))
+  await textbox.evaluate((node) => node.setAttribute("data-original", "true"))
+  const sent = page.waitForRequest("**/api/threads/*/runs")
+  await textbox.press("Enter")
+  expect((await sent).postData()).toContain("A%20passage%20to%20cite")
+  await expect(page.getByText("Message queued for after the current turn")).toBeVisible()
+  await expect(canvas).toHaveAttribute("data-original", "true")
+  await expect(textbox).toHaveAttribute("data-original", "true")
+})
+
 test("composer picker uses the shared format list", async ({ page }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" })
   const picker = page.locator('input[type="file"][accept*=".pdf"]').first()

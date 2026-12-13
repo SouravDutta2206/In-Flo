@@ -55,7 +55,6 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
   }))
   const isCurrentThreadGenerating =
     isGenerating && (!activeRunThreadId || activeRunThreadId === currentThread?.id)
-  const [mounted, setMounted] = useState(false)
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
@@ -94,10 +93,6 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
   }, [])
 
   useEffect(() => {
-    setMounted(true)
-  }, [])
-
-  useEffect(() => {
     const container = viewportRef.current
     if (!container) return
     const handleScroll = () => {
@@ -114,16 +109,16 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
     }
     container.addEventListener("scroll", handleScroll, { passive: true })
     return () => container.removeEventListener("scroll", handleScroll)
-  }, [mounted, viewportRef, isNearBottom])
+  }, [viewportRef, isNearBottom])
 
   useEffect(() => {
-    if (mounted && messages.length > 0) {
+    if (messages.length > 0) {
       userHasScrolledUp.current = false
       requestAnimationFrame(() => {
         scrollToBottomInstant()
       })
     }
-  }, [mounted]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!userHasScrolledUp.current) {
@@ -136,7 +131,7 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
   const pauseAutoScroll = useCallback(() => {
     userHasScrolledUp.current = true
   }, [])
-  useAssistantQuoteHighlight(mounted ? quoteRequest : null, viewportRef, pauseAutoScroll)
+  useAssistantQuoteHighlight(quoteRequest, viewportRef, pauseAutoScroll)
 
   const handleCopy = useCallback((id: string, text: string) => {
     if (!navigator.clipboard) return
@@ -170,10 +165,6 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
     },
     [checkpointsByRunId, currentThread?.checkpoints]
   )
-
-  if (!mounted) {
-    return <div className="flex-1" />
-  }
 
   return (
     <TooltipProvider delayDuration={350}>

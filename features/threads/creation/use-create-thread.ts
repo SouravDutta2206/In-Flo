@@ -1,15 +1,22 @@
 import type { ChatState } from "@/features/chat/use-chat-state"
-import { useCallback } from "react"
+import { useCallback, useLayoutEffect, useRef } from "react"
 import { v4 as uuidv4 } from "uuid"
 import { useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
 import type { Thread } from "@/shared/contracts/threads"
 import { ACTIVE_SPACE_STORAGE_KEY, BUILTIN_AGENT_ID } from "@/features/chat/chat-defaults"
 
+export type CreateNewThread = (opts?: {
+  space?: WorkspaceSpace
+  projectId?: string | null
+  onThreadCreated?: (threadId: string) => void
+}) => Promise<Thread | null>
+
 interface CreateThreadOptions extends Pick<
   ChatState,
   | "setIsLoading"
   | "navigationRef"
+  | "currentThread"
   | "currentThreadRef"
   | "activeSpaceRef"
   | "setCurrentThread"
@@ -26,6 +33,7 @@ interface CreateThreadOptions extends Pick<
 export function useCreateThread({
   setIsLoading,
   navigationRef,
+  currentThread,
   currentThreadRef,
   activeSpaceRef,
   setCurrentThread,
@@ -37,8 +45,20 @@ export function useCreateThread({
   settings,
   selectedDocumentBanks,
 }: CreateThreadOptions) {
-  const createNewThread = useCallback(
-    async (opts?: { space?: WorkspaceSpace; projectId?: string | null }): Promise<Thread | null> => {
+  const pendingDraftThreadId = useRef<string | null>(null)
+  const threadId = currentThread?.id
+  const threadSpace = currentThread?.space
+  // Move the panel in the same commit that publishes the new chat snapshot.
+  // Moving it earlier leaves the draft without a panel and unmounts its viewer.
+  useLayoutEffect(() => {
+    if (threadId && threadSpace && pendingDraftThreadId.current === threadId) {
+      useRightPanelStore.getState().moveDraftPanelToThread(threadSpace, threadId)
+    }
+    pendingDraftThreadId.current = null
+  }, [threadId, threadSpace])
+
+  const createNewThread = useCallback<CreateNewThread>(
+    async (opts) => {
       const navigation = ++navigationRef.current
       setIsLoading(false)
       const targetSpace = opts?.space ?? activeSpaceRef.current
@@ -76,8 +96,10 @@ export function useCreateThread({
         if (!res.ok) return null
         const created = (await res.json()) as Thread
         if (navigation !== navigationRef.current) return null
+        // The composer must recognize its promoted draft before setCurrentThread publishes the ID.
+        opts?.onThreadCreated?.(created.id)
         if (creatingFromDraft && !currentThreadRef.current && activeSpaceRef.current === created.space) {
-          useRightPanelStore.getState().moveDraftPanelToThread(created.space, created.id)
+          pendingDraftThreadId.current = created.id
         }
         detachCurrentStream()
         setThreads((prev) => [created, ...prev])

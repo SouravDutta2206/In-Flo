@@ -151,6 +151,8 @@ export function ChatComposer({
   const draftsByKeyRef = useRef<Map<string, string>>(new Map())
   const activeDraftKey = currentThread?.id ?? `draft:${activeSpace}`
   const prevDraftKeyRef = useRef<string>(activeDraftKey)
+  const promotedThreadIdRef = useRef<string | null>(null)
+  const [editorSessionKey, setEditorSessionKey] = useState(0)
   const inputRef = useRef(input)
   inputRef.current = input
 
@@ -208,8 +210,12 @@ export function ChatComposer({
   // Per-thread draft persistence when switching threads/spaces
   useEffect(() => {
     if (prevDraftKeyRef.current === activeDraftKey) return
+    const wasPromotedDraft =
+      prevDraftKeyRef.current.startsWith("draft:") && promotedThreadIdRef.current === activeDraftKey
+    promotedThreadIdRef.current = null
     draftsByKeyRef.current.set(prevDraftKeyRef.current, inputRef.current)
     prevDraftKeyRef.current = activeDraftKey
+    if (!wasPromotedDraft) setEditorSessionKey((n) => n + 1)
     const restored = draftsByKeyRef.current.get(activeDraftKey) ?? ""
     setInput(restored)
     setHistoryIndex(-1)
@@ -379,6 +385,7 @@ export function ChatComposer({
     try {
       await sendMessage(trimmed, files, {
         onThreadCreated(threadId) {
+          promotedThreadIdRef.current = threadId
           draftIds.current.delete(activeDraftKey)
           setFilesByDraft((prev) => {
             if (!prev[activeDraftKey]) return prev
@@ -604,7 +611,7 @@ export function ChatComposer({
                 />
 
                 <ComposerPromptEditor
-                  key={activeDraftKey}
+                  key={editorSessionKey}
                   ref={promptEditorRef}
                   value={input}
                   onChange={handleInputChange}

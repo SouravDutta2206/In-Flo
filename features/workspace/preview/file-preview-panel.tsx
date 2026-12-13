@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   Check,
   Code2,
@@ -171,6 +171,12 @@ export function FilePreviewPanel({
     )
   }, [isIndexedFile, workspaceRoot, relativePath, surfaceId, setSurfaceDirty])
 
+  // A draft becoming a thread changes the retarget destination, but the file stays open.
+  const retargetFile = useRef(onRetargetFile)
+  useLayoutEffect(() => {
+    retargetFile.current = onRetargetFile
+  }, [onRetargetFile])
+
   const loadFile = useCallback(
     async (loadFull = false) => {
       loadRequestRef.current?.controller.abort()
@@ -219,7 +225,7 @@ export function FilePreviewPanel({
         if (!res.ok) {
           if (data.isDirectory) {
             if (!isIndexedFile && data.relativePath && data.relativePath !== relativePath) {
-              onRetargetFile?.(data.relativePath)
+              retargetFile.current?.(data.relativePath)
             }
             setIsFolder(true)
             setFile(null)
@@ -233,7 +239,7 @@ export function FilePreviewPanel({
           setIsFolder(false)
           const payload = data as FilePayload
           if (!isIndexedFile && payload.relativePath && payload.relativePath !== relativePath) {
-            onRetargetFile?.(payload.relativePath)
+            retargetFile.current?.(payload.relativePath)
           }
           // Preserve an unconfirmed in-flight autosave draft if reopening mid-flush
           const canonicalPath = payload.relativePath || relativePath
@@ -259,7 +265,7 @@ export function FilePreviewPanel({
         }
       }
     },
-    [workspaceRoot, relativePath, source, bankId, filename, fileId, isIndexedFile, onRetargetFile]
+    [workspaceRoot, relativePath, source, bankId, filename, fileId, isIndexedFile]
   )
 
   // Initial load and manual refresh
