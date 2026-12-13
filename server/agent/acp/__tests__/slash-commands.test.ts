@@ -101,3 +101,33 @@ test("enrichCodexSlashCommands filters unenabled plugins and loads openai.yaml d
     fs.rmSync(tmpHome, { recursive: true, force: true })
   }
 })
+
+test("enrichCodexSlashCommands rejects traversal plugin names and outside-workspace skill paths", () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-codex-traversal-"))
+  const tmpWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-codex-ws-"))
+  try {
+    fs.writeFileSync(
+      path.join(tmpHome, "config.toml"),
+      ['[plugins."../escape@../market"]', "enabled = true"].join("\n")
+    )
+    const outsideYamlDir = path.join(tmpWorkspace, "outside", "agents")
+    fs.mkdirSync(outsideYamlDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(outsideYamlDir, "openai.yaml"),
+      'interface:\n  display_name: "Escaped"\n  short_description: "Should not load"\n'
+    )
+
+    const enriched = enrichCodexSlashCommands(
+      [
+        { name: "../escape:skill", kind: "skill" },
+        { name: "../../outside", kind: "skill" },
+      ],
+      { codexHome: tmpHome, workspacePath: tmpWorkspace }
+    )
+
+    assert.deepEqual(enriched, [{ name: "../../outside", kind: "skill" }])
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true })
+    fs.rmSync(tmpWorkspace, { recursive: true, force: true })
+  }
+})

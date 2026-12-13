@@ -1,6 +1,11 @@
 import fs from "node:fs"
 import { runtimeHomedir, runtimePathJoin } from "@/server/agent/auth/credentials/env-hygiene"
+import { resolveWorkspacePath } from "@/server/workspace/access/workspace-guard"
 import type { AgentSlashCommand } from "@/shared/contracts/agents/configuration"
+
+function isSafePathSegment(segment: string): boolean {
+  return Boolean(segment) && segment !== "." && segment !== ".." && !/[\\/\0]/.test(segment)
+}
 
 interface EnabledCodexPlugin {
   plugin: string
@@ -27,8 +32,10 @@ function parseEnabledCodexPlugins(configToml: string): {
     if (sectionMatch) {
       const pluginMatch = /^plugins\."([^"@]+)@([^"]+)"$/.exec(sectionMatch[1]!.trim())
       if (pluginMatch) {
+        const plugin = pluginMatch[1]!.toLowerCase()
+        const marketplace = pluginMatch[2]!
         hasPluginEntries = true
-        current = { plugin: pluginMatch[1]!.toLowerCase(), marketplace: pluginMatch[2]! }
+        current = isSafePathSegment(plugin) && isSafePathSegment(marketplace) ? { plugin, marketplace } : null
       } else {
         current = null
       }
@@ -65,12 +72,20 @@ function findPluginSkillYaml(
   plugin: string,
   skill: string
 ): string | null {
-  const pluginDir = runtimePathJoin(codexHome, "plugins", "cache", marketplace, plugin)
+  if (!isSafePathSegment(marketplace) || !isSafePathSegment(plugin) || !isSafePathSegment(skill)) {
+    return null
+  }
+  const cacheRoot = runtimePathJoin(codexHome, "plugins", "cache")
   try {
+    const pluginDir = resolveWorkspacePath(cacheRoot, runtimePathJoin(marketplace, plugin))
     if (!fs.existsSync(pluginDir)) return null
     const versions = fs.readdirSync(pluginDir).sort().reverse()
     for (const ver of versions) {
-      const candidate = runtimePathJoin(pluginDir, ver, "skills", skill, "agents", "openai.yaml")
+      if (!isSafePathSegment(ver)) continue
+      const candidate = resolveWorkspacePath(
+        cacheRoot,
+        runtimePathJoin(marketplace, plugin, ver, "skills", skill, "agents", "openai.yaml")
+      )
       if (fs.existsSync(candidate)) return candidate
     }
   } catch {
@@ -84,18 +99,27 @@ function findLocalSkillMeta(
   skillName: string,
   workspacePath?: string
 ): { meta: SkillInterfaceMeta; skillSource?: "system" | "personal" | "project" } {
-  const candidates: Array<{ dir: string; source: "project" | "personal" | "system" }> = [
+  if (!isSafePathSegment(skillName)) return { meta: {} }
+  const candidates: Array<{ root: string; relDir: string; source: "project" | "personal" | "system" }> = [
     ...(workspacePath
-      ? [{ dir: runtimePathJoin(workspacePath, ".codex", "skills", skillName), source: "project" as const }]
+      ? [
+          {
+            root: workspacePath,
+            relDir: runtimePathJoin(".codex", "skills", skillName),
+            source: "project" as const,
+          },
+        ]
       : []),
-    { dir: runtimePathJoin(codexHome, "skills", skillName), source: "personal" },
-    { dir: runtimePathJoin(codexHome, "skills", ".system", skillName), source: "system" },
+    { root: codexHome, relDir: runtimePathJoin("skills", skillName), source: "personal" },
+    { root: codexHome, relDir: runtimePathJoin("skills", ".system", skillName), source: "system" },
   ]
-  for (const { dir, source } of candidates) {
+  for (const { root, relDir, source } of candidates) {
     try {
+      const dir = resolveWorkspacePath(root, relDir)
       if (fs.existsSync(dir)) {
+        const yamlPath = resolveWorkspacePath(root, runtimePathJoin(relDir, "agents", "openai.yaml"))
         return {
-          meta: readOpenAiSkillYaml(runtimePathJoin(dir, "agents", "openai.yaml")),
+          meta: readOpenAiSkillYaml(yamlPath),
           skillSource: source,
         }
       }

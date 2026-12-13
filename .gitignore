@@ -40,10 +40,7 @@ scripts/prepare-standalone.mjs
 scripts/run-electron-prod.mjs
 
 # internal docs
-/docs/*
 /docs/
-!/docs/architecture/
 /test-results/
 /playwright-report/
 AGENTS.md
-

@@ -107,7 +107,6 @@ export type RunEvent =
     }
   | { type: "config_options_updated"; configOptions: AcpConfigOption[] }
   | { type: "available_commands_updated"; commands: AgentSlashCommand[] }
-  | { type: "goal_updated"; status: "active" | "paused" | "cleared"; objective?: string }
   | { type: "auth_required"; agentId: string; message: string }
   | { type: "run_interrupted"; message?: AgentMessage }
   | { type: "run_complete"; message: AgentMessage }

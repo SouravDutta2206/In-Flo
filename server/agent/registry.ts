@@ -1,4 +1,3 @@
-import fs from "node:fs"
 import {
   getClientSettings,
   getExternalAgent,
@@ -15,6 +14,7 @@ import { buildDriverLaunchSpec } from "@/server/agent/acp/processes/process-mana
 import { execCrossPlatform } from "@/server/agent/acp/processes/process-utils"
 import { getAcpSessionPool } from "@/server/agent/acp/sessions/session-pool"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
+import { ensureValidWorkspace } from "@/server/workspace/access/workspace-guard"
 import {
   buildAgentProcessEnv,
   refreshSystemPathCache,
@@ -98,7 +98,12 @@ function resolveDiscoveryWorkspace(opts?: {
     listProjects()[0]?.rootPath,
   ]
   for (const candidate of candidates) {
-    if (candidate && fs.existsSync(candidate)) return candidate
+    if (!candidate?.trim()) continue
+    try {
+      return ensureValidWorkspace(candidate)
+    } catch {
+      continue
+    }
   }
   return undefined
 }
@@ -115,9 +120,14 @@ export async function discoverAgentCommands(
   if (!agent?.enabled) throw new Error("Agent is unavailable.")
 
   const session = opts?.threadId ? getAcpSessionPool().get(opts.threadId, agentId) : null
+  const workspacePath = resolveDiscoveryWorkspace({
+    threadId: opts?.threadId,
+    workspacePath: opts?.workspacePath,
+    sessionWorkspacePath: session?.workspacePath,
+  })
   const enrich = (cmds: AgentSlashCommand[]) =>
     isCodexAgent({ agentId: agent.id, authDriver: agent.authDriver })
-      ? enrichCodexSlashCommands(cmds, { workspacePath: opts?.workspacePath ?? session?.workspacePath })
+      ? enrichCodexSlashCommands(cmds, { workspacePath })
       : cmds
 
   if (!opts?.force) {
@@ -125,12 +135,6 @@ export async function discoverAgentCommands(
     if (agent.advertisedSlashCommands?.length) return enrich(agent.advertisedSlashCommands)
   }
   if (agent.authStatus?.status === "unauthenticated") return []
-
-  const workspacePath = resolveDiscoveryWorkspace({
-    threadId: opts?.threadId,
-    workspacePath: opts?.workspacePath,
-    sessionWorkspacePath: session?.workspacePath,
-  })
 
   return getAgentAuthService().withAgentAccess(agentId, async () => {
     const launch = buildDriverLaunchSpec(agent)

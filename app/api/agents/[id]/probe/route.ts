@@ -5,6 +5,7 @@ import {
   probeExternalAgentActive,
   probeExternalAgentPassive,
 } from "@/server/agent/registry"
+import { ensureValidWorkspace } from "@/server/workspace/access/workspace-guard"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -18,9 +19,13 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
 
   try {
     if (body?.mode === "commands") {
+      const rawWorkspacePath =
+        typeof body.workspacePath === "string" && body.workspacePath.trim()
+          ? ensureValidWorkspace(body.workspacePath)
+          : undefined
       const commands = await discoverAgentCommands(agentId, {
         threadId: typeof body.threadId === "string" ? body.threadId : undefined,
-        workspacePath: typeof body.workspacePath === "string" ? body.workspacePath : undefined,
+        workspacePath: rawWorkspacePath,
         force: body.force === true,
       })
       return NextResponse.json({ commands })

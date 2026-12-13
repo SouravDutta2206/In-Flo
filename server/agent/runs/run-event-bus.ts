@@ -87,14 +87,6 @@ export class RunEventBus {
     } else if (!this.goals.delete(threadId)) {
       return
     }
-    const run = this.getActiveRunForThread(threadId)
-    if (run) {
-      this.pushEvent(run, {
-        type: "goal_updated",
-        status: goal?.status ?? "cleared",
-        objective: goal?.objective,
-      })
-    }
     this.broadcastThreadStatus(threadId)
   }
 
