@@ -94,8 +94,9 @@ function normalizeMarkdownContent(
   })
 
   const displayMath: string[] = []
-  processedText = processedText.replace(/\$\$([\s\S]*?)\$\$/g, (_match, formula) => {
-    displayMath.push(`$$${String(formula).trim()}$$`)
+  processedText = processedText.replace(/\$\$([\s\S]*?)\$\$/g, (match, formula) => {
+    const trimmed = String(formula).trim()
+    displayMath.push(trimmed ? `$$\n${trimmed}\n$$` : match)
     return `___DISPLAY_MATH${displayMath.length - 1}___`
   })
 

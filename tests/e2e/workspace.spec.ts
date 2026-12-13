@@ -5,6 +5,64 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/agents*", (route) => route.fulfill({ json: { agents: [] } }))
 })
 
+test("chat Markdown renders display math and preserves user line breaks and literal code", async ({
+  page,
+}) => {
+  const createdAt = "2026-01-01"
+  const thread = {
+    id: "markdown",
+    title: "Math rendering",
+    space: "chat",
+    createdAt,
+    updatedAt: createdAt,
+    selectedBankIds: [],
+    messages: [
+      {
+        id: "question",
+        role: "user",
+        content: "Line one\nLine two\n\n$$\na +\nb\n$$",
+        parts: [],
+        createdAt,
+      },
+      {
+        id: "answer",
+        role: "assistant",
+        content: [
+          "$$",
+          "\\text{score}(d, q) = \\sum_{i=1}^{n} \\underbrace{IDF(t_i)}_{\\text{inverse doc freq}} \\cdot",
+          "\\underbrace{\\frac{freq_{i,d}}{freq_{i,d} + k_1}}_{\\text{tf-normalisation}}",
+          "$$",
+          "",
+          "| Symbol | Meaning |",
+          "|--------|---------|",
+          "| `IDF(t_i)` | $\\log x$ |",
+          "",
+          "Before $$a^2 + b^2 = c^2$$ after.",
+          "",
+          "Use `$$not_math$$` and:",
+          "```sql",
+          "SELECT '$$still_not_math$$';",
+          "```",
+        ].join("\n"),
+        parts: [],
+        createdAt,
+      },
+    ],
+  }
+  await page.route("**/api/threads?archived=1", (route) => route.fulfill({ json: { threads: [thread] } }))
+  await page.route("**/api/threads/markdown", (route) => route.fulfill({ json: thread }))
+  await page.goto("/")
+  const question = page.locator('[data-message-id="question"] .chat-markdown')
+  const answer = page.locator('[data-message-id="answer"] .chat-markdown')
+  await expect(question.locator("br")).toHaveCount(1)
+  await expect(question.locator(".katex-display")).toHaveCount(1)
+  await expect(answer.locator(".katex-display")).toHaveCount(2)
+  await expect(answer.locator("table .katex")).toHaveCount(1)
+  await expect(answer.locator("p code")).toContainText("$$not_math$$")
+  await expect(answer.locator("pre")).toContainText("$$still_not_math$$")
+  await expect(page.locator(".katex-error")).toHaveCount(0)
+})
+
 test("chat, code workspace, navigation and settings mount without client errors", async ({ page }) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
