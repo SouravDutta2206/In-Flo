@@ -1,7 +1,7 @@
 import type { ExtendedSettings } from "@/features/chat/chat-contract"
 
 export const ACTIVE_SPACE_STORAGE_KEY = "inflo:active-space"
-export { BUILTIN_AGENT_ID } from "@/shared/agents/identifiers"
+export { BUILTIN_AGENT_ID } from "@/shared/contracts/agents/configuration"
 
 export const DEFAULT_SETTINGS: ExtendedSettings = {
   providers: [],

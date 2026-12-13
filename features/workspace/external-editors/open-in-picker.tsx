@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect } from "react"
+import { memo, useEffect } from "react"
 import { create } from "zustand"
 import { Check, ChevronDown, Code2, FolderOpen } from "lucide-react"
 import { toast } from "sonner"
@@ -245,7 +245,52 @@ interface OpenInPickerProps {
   variant?: "panel" | "compact"
 }
 
-export function OpenInPicker({
+function EditorDropdownMenu({
+  editors,
+  primaryEditorId,
+  isFile,
+  onSelect,
+  triggerClassName,
+  chevronClassName,
+}: {
+  editors: DetectedEditor[]
+  primaryEditorId: string
+  isFile: boolean
+  onSelect: (editorId: string) => void
+  triggerClassName: string
+  chevronClassName: string
+}) {
+  if (editors.length <= 1) return null
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label="Choose editor" title="Choose editor" className={triggerClassName}>
+          <ChevronDown className={chevronClassName} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-52 bg-popover border-border p-1">
+        {editors.map((ed) => (
+          <DropdownMenuItem
+            key={ed.id}
+            onSelect={() => onSelect(ed.id)}
+            className={cn(
+              "text-xs gap-2 cursor-pointer",
+              ed.id === primaryEditorId && "bg-accent/60 font-medium"
+            )}
+          >
+            <EditorBrandIcon editorId={ed.id} className="h-3.5 w-3.5 shrink-0" />
+            <span className="flex-1 truncate">
+              {ed.id === "explorer" && isFile ? `Reveal in ${ed.label}` : ed.label}
+            </span>
+            {ed.id === primaryEditorId && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export const OpenInPicker = memo(function OpenInPicker({
   workspaceRoot,
   relativePath,
   isFile = false,
@@ -287,38 +332,14 @@ export function OpenInPicker({
           <span className="text-[13px] font-medium text-foreground truncate">{primaryTitle}</span>
         </button>
 
-        {editors.length > 1 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Choose editor"
-                title="Choose editor"
-                className="h-full px-2 text-muted-foreground hover:text-foreground inline-flex items-center"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52 bg-popover border-border p-1">
-              {editors.map((ed) => (
-                <DropdownMenuItem
-                  key={ed.id}
-                  onSelect={() => handleOpen(ed.id, true)}
-                  className={cn(
-                    "text-xs gap-2 cursor-pointer",
-                    ed.id === primaryEditor.id && "bg-accent/60 font-medium"
-                  )}
-                >
-                  <EditorBrandIcon editorId={ed.id} className="h-3.5 w-3.5 shrink-0" />
-                  <span className="flex-1 truncate">
-                    {ed.id === "explorer" && isFile ? `Reveal in ${ed.label}` : ed.label}
-                  </span>
-                  {ed.id === primaryEditor.id && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+        <EditorDropdownMenu
+          editors={editors}
+          primaryEditorId={primaryEditor.id}
+          isFile={isFile}
+          onSelect={(editorId) => handleOpen(editorId, true)}
+          triggerClassName="h-full px-2 text-muted-foreground hover:text-foreground inline-flex items-center"
+          chevronClassName="h-3.5 w-3.5"
+        />
       </div>
     )
   }
@@ -341,38 +362,14 @@ export function OpenInPicker({
         <span className="hidden xl:inline">{primaryEditor.label}</span>
       </button>
 
-      {editors.length > 1 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label="Choose editor"
-              title="Choose editor"
-              className="h-6 w-4 inline-flex items-center justify-center border-l border-border/60 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-            >
-              <ChevronDown className="h-3 w-3" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52 bg-popover border-border p-1">
-            {editors.map((ed) => (
-              <DropdownMenuItem
-                key={ed.id}
-                onSelect={() => handleOpen(ed.id, true)}
-                className={cn(
-                  "text-xs gap-2 cursor-pointer",
-                  ed.id === primaryEditor.id && "bg-accent/60 font-medium"
-                )}
-              >
-                <EditorBrandIcon editorId={ed.id} className="h-3.5 w-3.5 shrink-0" />
-                <span className="flex-1 truncate">
-                  {ed.id === "explorer" && isFile ? `Reveal in ${ed.label}` : ed.label}
-                </span>
-                {ed.id === primaryEditor.id && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <EditorDropdownMenu
+        editors={editors}
+        primaryEditorId={primaryEditor.id}
+        isFile={isFile}
+        onSelect={(editorId) => handleOpen(editorId, true)}
+        triggerClassName="h-6 w-4 inline-flex items-center justify-center border-l border-border/60 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+        chevronClassName="h-3 w-3"
+      />
     </div>
   )
-}
+})

@@ -4,7 +4,6 @@ import type { Message as PiMessage } from "@earendil-works/pi-ai"
 import { citationsForPreview, expandComposerCitations } from "@/shared/chat/composer-citation"
 import {
   addMessage,
-  deleteMessageById,
   getAgentSession,
   getLatestCompaction,
   getOrCreateAgentSession,
@@ -32,18 +31,20 @@ import {
 import { buildBuiltinSystemPrompt } from "@/server/agent/builtin/instructions"
 import { CitationRegistry } from "@/server/agent/turns/citation-registry"
 import { registerRun, unregisterRun } from "@/server/agent/runs/run-state"
-import { registerRunSteerHandlers } from "@/server/agent/interactions/steering"
-import { ThinkTagSplitter } from "@/server/agent/turns/thinking-parser"
+import { registerRunSteerHandlers } from "@/server/agent/interactions/run-interactions"
+import {
+  extractToolText,
+  extractVisibleAssistantText,
+  formatCleanError,
+  ThinkTagSplitter,
+} from "@/server/agent/turns/turn-formatting"
 import { TurnMessageAccumulator } from "@/server/agent/turns/turn-accumulator"
-import { extractToolText, extractVisibleAssistantText } from "@/server/agent/turns/output-formatting"
-import { formatCleanError } from "@/server/agent/turns/error-formatting"
 import { runGitCommand } from "@/server/workspace/git/git-client"
 import { buildPiModelAsync, piStreamFn, resolveThinkingLevelForModel } from "@/server/llm/adapters/pi-adapter"
 import { formatRagContext, queryDocuments, registerPdfSources } from "@/server/rag/documents"
 import { searchAndScrapePages } from "@/server/web/search"
-import type { CacheRetention } from "@/shared/contracts/agents/configuration"
+import type { CacheRetention, ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 import type { AgentMessage, MessagePart, SourceItem } from "@/shared/contracts/chat/messages"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
 import type { RunEvent } from "@/shared/contracts/runs/events"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { ThinkingLevel } from "@/shared/contracts/models"
@@ -454,8 +455,9 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     let initialPiMessages = loadBuiltinTranscriptMessages(
       builtinSession?.builtinTranscriptJson ?? null,
       priorMessages,
-      !ephemeral ? (getLatestCompaction(threadId, BUILTIN_AGENT_ID)?.summaryText ?? null) : null
+      !ephemeral ? getLatestCompaction(threadId, BUILTIN_AGENT_ID) : null
     )
+    let activeSystemDate = builtinSession?.builtinSystemDate || frozenSystemDate
     if (
       !ephemeral &&
       builtinSession &&
@@ -467,19 +469,23 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         modelId,
         instructions: compactInstructions,
         existingMessages: initialPiMessages,
+        sourceMessages: priorMessages,
         signal: runAbort.signal,
       })
       if (compacted) {
+        const refreshedSession = getAgentSession(threadId, BUILTIN_AGENT_ID)
+        activeSystemDate = refreshedSession?.builtinSystemDate || frozenSystemDate
         initialPiMessages = loadBuiltinTranscriptMessages(
-          getAgentSession(threadId, BUILTIN_AGENT_ID)?.builtinTranscriptJson ?? null,
+          refreshedSession?.builtinTranscriptJson ?? null,
           priorMessages,
-          compacted.summaryText
+          getLatestCompaction(threadId, BUILTIN_AGENT_ID) ?? {
+            summaryText: compacted.summaryText,
+            compactedThroughOrdinal: compacted.compactedThroughOrdinal,
+          }
         )
       }
     }
 
-    const activeSystemDate =
-      (!ephemeral ? getAgentSession(threadId, BUILTIN_AGENT_ID)?.builtinSystemDate : null) || frozenSystemDate
     const systemPrompt = buildBuiltinSystemPrompt({
       space,
       workspacePath: space === "code" ? workspacePath : null,
@@ -619,7 +625,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
 
     let editedWorkspaceInTurn = false
 
-    agent.subscribe(async (event) => {
+    agent.subscribe((event) => {
       if (event.type === "turn_start") {
         if (acc.isThinkingOpen) finalizeThinking()
         turnStartMs = Date.now()
@@ -636,19 +642,10 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         acc.finalizeOpenWork("done")
         thinkSplitter.reset()
 
-        let previousAssistantMessage: AgentMessage | undefined
-        let discardEmptyAssistantId: string | undefined
-        if (acc.messageId) {
-          if (acc.hasVisibleOutput) {
-            previousAssistantMessage =
-              acc.persist({ sources: citations.hasAny() ? citations.getAll() : undefined }) ?? undefined
-          } else {
-            if (!ephemeral) deleteMessageById(acc.messageId)
-            discardEmptyAssistantId = acc.messageId
-          }
-          acc.resetSegment()
-          streamedThinkingInTurn = false
-        }
+        const { previousAssistantMessage, discardEmptyAssistantId } = acc.closeSegmentForSteer(
+          citations.hasAny() ? citations.getAll() : undefined
+        )
+        streamedThinkingInTurn = false
 
         const deliveredAt = new Date().toISOString()
         const userBase = {
@@ -682,13 +679,16 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
           added.push(file.name)
         }
         const selected = registerPdfSources(steerRecord.displayContent, citations)
-        const chunks = await retrieve(steerRecord.displayContent, userContent)
-        runAbort.signal.throwIfAborted()
-        const rag = formatRagContext(chunks, citations)
-        const files = added.length ? `New attachments available to document tools: ${added.join(", ")}\n` : ""
-        if (files || selected || rag) {
-          event.message.content = `${files}${selected}${rag}\n---\nUser steering message:\n${event.message.content}`
-        }
+        return retrieve(steerRecord.displayContent, userContent).then((chunks) => {
+          runAbort.signal.throwIfAborted()
+          const rag = formatRagContext(chunks, citations)
+          const files = added.length
+            ? `New attachments available to document tools: ${added.join(", ")}\n`
+            : ""
+          if (files || selected || rag) {
+            event.message.content = `${files}${selected}${rag}\n---\nUser steering message:\n${event.message.content}`
+          }
+        })
       } else if (event.type === "message_start" && event.message.role === "assistant") {
         acc.ensureAssistantMessage()
       } else if (event.type === "message_end" && event.message.role === "assistant") {

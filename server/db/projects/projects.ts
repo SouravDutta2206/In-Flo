@@ -1,9 +1,8 @@
 import path from "node:path"
 import { v4 as uuidv4 } from "uuid"
 import type { Project } from "@/shared/contracts/projects"
-import { dynamicUpdate, stmt } from "@/server/db/core/statements"
+import { dynamicUpdate, nowIso, stmt, toInt } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { nowIso, toInt } from "@/server/db/core/serialization"
 
 // ── Projects ─────────────────────────────────────────────────────────────────
 

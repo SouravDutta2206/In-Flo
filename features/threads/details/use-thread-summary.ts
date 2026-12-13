@@ -65,19 +65,24 @@ export function useThreadSummary({
 
   const usageStats = useMemo(() => {
     const telemetry = currentThread?.usageTelemetry
-    const msgs = currentThread?.messages || []
-    let totalChars = 0
-    for (const m of msgs) {
-      totalChars += (m.content || "").length
-      for (const p of m.parts || []) {
-        if (p.type === "tool_call" && p.output) {
-          totalChars += Math.min(p.output.length, 4000)
-        } else if (p.type === "thinking" && p.text) {
-          totalChars += Math.min(p.text.length, 2000)
+    let estTokens: number
+    if (telemetry?.usedTokens != null) {
+      estTokens = telemetry.usedTokens
+    } else {
+      const msgs = currentThread?.messages || []
+      let totalChars = 0
+      for (const m of msgs) {
+        totalChars += (m.content || "").length
+        for (const p of m.parts || []) {
+          if (p.type === "tool_call" && p.output) {
+            totalChars += Math.min(p.output.length, 4000)
+          } else if (p.type === "thinking" && p.text) {
+            totalChars += Math.min(p.text.length, 2000)
+          }
         }
       }
+      estTokens = Math.round(totalChars / 4)
     }
-    const estTokens = telemetry?.usedTokens ?? Math.round(totalChars / 4)
     const maxTokens =
       telemetry?.maxTokens ?? (settings.activeProvider === "ollama" ? settings.ollamaNumCtx || 32768 : 128000)
     const pct = Math.min(100, Math.round((estTokens / Math.max(1, maxTokens)) * 100))

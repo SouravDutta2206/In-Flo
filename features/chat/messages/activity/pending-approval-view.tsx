@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Check, ShieldAlert, X } from "lucide-react"
-import type { ApprovalDecision } from "@/shared/contracts/agents/permissions"
+import type { ApprovalDecision } from "@/shared/contracts/agents/configuration"
 import { type ToolCallPart } from "@/features/chat/messages/activity/work-summary"
 import { formatToolActionLabel } from "@/features/chat/messages/activity/tool-labels"
 

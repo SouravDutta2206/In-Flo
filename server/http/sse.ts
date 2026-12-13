@@ -7,6 +7,8 @@ const DEFAULT_SSE_HEADERS: Readonly<Record<string, string>> = {
   "X-Accel-Buffering": "no",
 }
 const TERMINAL_RUN_EVENTS = new Set(["run_complete", "run_error", "run_interrupted"])
+const TEXT_ENCODER = new TextEncoder()
+const KEEPALIVE_BYTES = TEXT_ENCODER.encode(": keepalive\n\n")
 
 export interface SseStreamContext {
   send: (chunk: string) => void
@@ -28,7 +30,6 @@ export function createSseResponse({
   keepaliveMs = 15_000,
   start,
 }: CreateSseResponseOptions): Response {
-  const encoder = new TextEncoder()
   let cleanupStream: (() => void) | null = null
 
   const stream = new ReadableStream<Uint8Array>({
@@ -61,13 +62,17 @@ export function createSseResponse({
         return
       }
 
-      const send = (chunk: string) => {
+      const sendBytes = (bytes: Uint8Array) => {
         if (closed) return
         try {
-          controller.enqueue(encoder.encode(chunk))
+          controller.enqueue(bytes)
         } catch {
           close()
         }
+      }
+      const send = (chunk: string) => {
+        if (closed) return
+        sendBytes(TEXT_ENCODER.encode(chunk))
       }
       const sendJson = (data: unknown, id?: string | number) =>
         send(`${id !== undefined ? `id: ${id}\n` : ""}data: ${JSON.stringify(data)}\n\n`)
@@ -81,7 +86,7 @@ export function createSseResponse({
         cleanups.push(fn)
       }
 
-      keepalive = setInterval(() => send(": keepalive\n\n"), keepaliveMs)
+      keepalive = setInterval(() => sendBytes(KEEPALIVE_BYTES), keepaliveMs)
       signal.addEventListener("abort", close, { once: true })
       try {
         const teardown = start({ send, sendJson, close, isClosed: () => closed, onCleanup })

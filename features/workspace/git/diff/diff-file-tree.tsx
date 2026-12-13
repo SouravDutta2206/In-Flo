@@ -310,6 +310,15 @@ export const DiffFileTree = memo(function DiffFileTree({
     })
   }
 
+  const handleBrowserOpenFile = useCallback(
+    (path: string) => (statuses.has(path) ? onSelectFile(path) : onOpenFile(path)),
+    [statuses, onSelectFile, onOpenFile]
+  )
+  const renderBrowserMarker = useCallback(
+    (path: string, type: "file" | "dir") => (type === "file" ? statusMarker(statuses.get(path)) : null),
+    [statuses]
+  )
+
   return (
     <div
       ref={paneRef}
@@ -373,8 +382,8 @@ export const DiffFileTree = memo(function DiffFileTree({
           projectName="workspace"
           selectedPath={selectedPath}
           onRefreshSelectedFile={onRefresh}
-          onOpenFile={(path) => (statuses.has(path) ? onSelectFile(path) : onOpenFile(path))}
-          renderMarker={(path, type) => (type === "file" ? statusMarker(statuses.get(path)) : null)}
+          onOpenFile={handleBrowserOpenFile}
+          renderMarker={renderBrowserMarker}
         />
       )}
     </div>

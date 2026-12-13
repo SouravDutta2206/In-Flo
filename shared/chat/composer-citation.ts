@@ -39,7 +39,8 @@ export function assistantMessageAnchor(messageId: string) {
 export function citationLabel(quote: ComposerCitation) {
   if (isPdfCitation(quote)) return `${quote.relativePath.split("/").at(-1)} · p. ${quote.page}`
   const text = quote.text.trim().replace(/\s+/g, " ")
-  const preview = Array.from(text).slice(0, 64).join("")
+  if (text.length <= 64) return text
+  const preview = Array.from(text.slice(0, 128)).slice(0, 64).join("")
   return preview.length < text.length ? `${preview}…` : text
 }
 
@@ -124,6 +125,7 @@ export function parseCitationHref(href?: string): ComposerCitation | null {
 }
 
 export function* findComposerCitations(prompt: string) {
+  if (!prompt.includes("inflo-")) return
   for (const match of prompt.matchAll(CITATION_LINK)) {
     const quote = parseCitationHref(match[1])
     if (quote) yield { quote, start: match.index, end: match.index + match[0].length }
@@ -131,6 +133,7 @@ export function* findComposerCitations(prompt: string) {
 }
 
 function replaceCitations(prompt: string, render: (citation: ComposerCitation) => string) {
+  if (!prompt.includes("inflo-")) return prompt
   return prompt.replace(CITATION_LINK, (source, href: string) => {
     const citation = parseCitationHref(href)
     return citation ? render(citation) : source
@@ -143,7 +146,8 @@ export function citationsForPreview(prompt: string) {
 
 export function threadTitleFromPrompt(current: string, prompt: string) {
   if (current !== "New Chat" && current !== "New Thread") return current
-  const text = prompt.replace(CITATION_LINK, " ").replace(/\s+/g, " ").trim()
+  const stripped = prompt.includes("inflo-") ? prompt.replace(CITATION_LINK, " ") : prompt
+  const text = stripped.replace(/\s+/g, " ").trim()
   if (!text) return current
   return text.length > 50 ? text.slice(0, 50) + "..." : text
 }

@@ -19,6 +19,7 @@ export function SlashHelpDialog({
   agentNotice,
   commands,
 }: SlashHelpDialogProps) {
+  if (!open) return null
   const agentItems = commands.filter((c) => c.type === "agent-slash-command")
   const workspaceItems = commands.filter((c) => c.type === "slash-command")
 

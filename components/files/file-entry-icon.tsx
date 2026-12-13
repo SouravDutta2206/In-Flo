@@ -29,174 +29,103 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-/**
- * T3 Code / Pierre-inspired colored file-type icon resolver.
- * Uses crisp, high-contrast light/dark color pairs matching `PierreEntryIcon.tsx`.
- */
-
 interface FileIconSpec {
   Icon: React.ComponentType<{ className?: string }>
   colorClass: string
 }
 
-const BY_FILENAME: Record<string, FileIconSpec> = {
-  "package.json": { Icon: Package, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  "package-lock.json": { Icon: Lock, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  "pnpm-lock.yaml": { Icon: Lock, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  "pnpm-lock.yml": { Icon: Lock, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  "pnpm-workspace.yaml": { Icon: Settings, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  "yarn.lock": { Icon: Lock, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  "tsconfig.json": { Icon: Settings, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  "next.config.ts": { Icon: Settings, colorClass: "text-foreground/80" },
-  "next.config.mjs": { Icon: Settings, colorClass: "text-foreground/80" },
-  "next.config.js": { Icon: Settings, colorClass: "text-foreground/80" },
-  "tailwind.config.js": { Icon: Settings, colorClass: "text-[#1ca1c7] dark:text-[#68cdf2]" },
-  "tailwind.config.ts": { Icon: Settings, colorClass: "text-[#1ca1c7] dark:text-[#68cdf2]" },
-  "postcss.config.mjs": { Icon: Settings, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  "postcss.config.js": { Icon: Settings, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  dockerfile: { Icon: Code2, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  makefile: { Icon: FileTerminal, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  ".gitignore": { Icon: GitBranch, colorClass: "text-[#d5512f] dark:text-[#ff8c5b]" },
-  ".gitattributes": { Icon: GitBranch, colorClass: "text-[#d5512f] dark:text-[#ff8c5b]" },
-  ".env": { Icon: Lock, colorClass: "text-[#d5a910] dark:text-[#ffd452]" },
-  ".env.local": { Icon: Lock, colorClass: "text-[#d5a910] dark:text-[#ffd452]" },
-  ".env.example": { Icon: Settings, colorClass: "text-[#d5a910] dark:text-[#ffd452]" },
-  license: { Icon: BookOpen, colorClass: "text-[#84848a] dark:text-[#adadb1]" },
-  "readme.md": { Icon: BookOpen, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
+const C = {
+  red: "text-[#d52c36] dark:text-[#ff6762]",
+  orange: "text-[#d47628] dark:text-[#ffa359]",
+  yellow: "text-[#d5a910] dark:text-[#ffd452]",
+  green: "text-[#199f43] dark:text-[#5ecc71]",
+  cyan: "text-[#1ca1c7] dark:text-[#68cdf2]",
+  teal: "text-[#17a5af] dark:text-[#64d1db]",
+  blue: "text-[#1a85d4] dark:text-[#69b1ff]",
+  purple: "text-[#693acf] dark:text-[#9d6afb]",
+  magenta: "text-[#a631be] dark:text-[#d568ea]",
+  pink: "text-[#d32a61] dark:text-[#ff678d]",
+  rust: "text-[#d5512f] dark:text-[#ff8c5b]",
+  gray: "text-[#84848a] dark:text-[#adadb1]",
+  fg: "text-foreground/80",
+} as const
+
+function buildSpecMap(
+  groups: ReadonlyArray<readonly [keys: readonly string[], spec: FileIconSpec]>
+): Record<string, FileIconSpec> {
+  const out: Record<string, FileIconSpec> = {}
+  for (const [keys, spec] of groups) for (const k of keys) out[k] = spec
+  return out
 }
 
-const BY_EXT: Record<string, FileIconSpec> = {
-  // TypeScript / JavaScript / React
-  ts: { Icon: FileCode2, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  mts: { Icon: FileCode2, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  cts: { Icon: FileCode2, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  tsx: { Icon: FileCode2, colorClass: "text-[#1ca1c7] dark:text-[#68cdf2]" },
-  jsx: { Icon: FileCode2, colorClass: "text-[#1ca1c7] dark:text-[#68cdf2]" },
-  js: { Icon: FileCode2, colorClass: "text-[#d5a910] dark:text-[#ffd452]" },
-  mjs: { Icon: FileCode2, colorClass: "text-[#d5a910] dark:text-[#ffd452]" },
-  cjs: { Icon: FileCode2, colorClass: "text-[#d5a910] dark:text-[#ffd452]" },
+const ENV_LOCK: FileIconSpec = { Icon: Lock, colorClass: C.yellow }
+const TEST_SPEC: FileIconSpec = { Icon: TestTube2, colorClass: C.red }
+const DEFAULT_FILE_SPEC: FileIconSpec = { Icon: File, colorClass: C.gray }
 
-  // Web / Styles / Markup
-  html: { Icon: Code2, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  htm: { Icon: Code2, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  xml: { Icon: Code2, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  css: { Icon: Hash, colorClass: "text-[#693acf] dark:text-[#9d6afb]" },
-  scss: { Icon: Hash, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  sass: { Icon: Hash, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  less: { Icon: Hash, colorClass: "text-[#693acf] dark:text-[#9d6afb]" },
-  vue: { Icon: FileCode2, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  svelte: { Icon: FileCode2, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  astro: { Icon: FileCode2, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
+const BY_FILENAME = buildSpecMap([
+  [["package.json"], { Icon: Package, colorClass: C.red }],
+  [["package-lock.json"], { Icon: Lock, colorClass: C.red }],
+  [["pnpm-lock.yaml", "pnpm-lock.yml"], { Icon: Lock, colorClass: C.orange }],
+  [["pnpm-workspace.yaml"], { Icon: Settings, colorClass: C.orange }],
+  [["yarn.lock"], { Icon: Lock, colorClass: C.blue }],
+  [["tsconfig.json"], { Icon: Settings, colorClass: C.blue }],
+  [["next.config.ts", "next.config.mjs", "next.config.js"], { Icon: Settings, colorClass: C.fg }],
+  [["tailwind.config.js", "tailwind.config.ts"], { Icon: Settings, colorClass: C.cyan }],
+  [["postcss.config.mjs", "postcss.config.js"], { Icon: Settings, colorClass: C.red }],
+  [["dockerfile"], { Icon: Code2, colorClass: C.blue }],
+  [["makefile"], { Icon: FileTerminal, colorClass: C.orange }],
+  [[".gitignore", ".gitattributes"], { Icon: GitBranch, colorClass: C.rust }],
+  [[".env", ".env.local"], ENV_LOCK],
+  [[".env.example"], { Icon: Settings, colorClass: C.yellow }],
+  [["license"], { Icon: BookOpen, colorClass: C.gray }],
+  [["readme.md"], { Icon: BookOpen, colorClass: C.green }],
+])
 
-  // Data / Config
-  json: { Icon: FileJson, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  jsonc: { Icon: FileJson, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  yml: { Icon: Braces, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  yaml: { Icon: Braces, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  toml: { Icon: Settings, colorClass: "text-[#84848a] dark:text-[#adadb1]" },
-  ini: { Icon: Settings, colorClass: "text-[#84848a] dark:text-[#adadb1]" },
-  env: { Icon: Lock, colorClass: "text-[#d5a910] dark:text-[#ffd452]" },
-  sql: { Icon: Database, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-  db: { Icon: Database, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-  sqlite: { Icon: Database, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-  graphql: { Icon: Braces, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  gql: { Icon: Braces, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  prisma: { Icon: Database, colorClass: "text-[#1ca1c7] dark:text-[#68cdf2]" },
-
-  // Systems / Backend Languages
-  py: { Icon: FileCode2, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  rs: { Icon: FileCode2, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  go: { Icon: FileCode2, colorClass: "text-[#1ca1c7] dark:text-[#68cdf2]" },
-  java: { Icon: FileCode2, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  kt: { Icon: FileCode2, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  c: { Icon: FileCode2, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  h: { Icon: FileCode2, colorClass: "text-[#693acf] dark:text-[#9d6afb]" },
-  cpp: { Icon: FileCode2, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  hpp: { Icon: FileCode2, colorClass: "text-[#693acf] dark:text-[#9d6afb]" },
-  cs: { Icon: FileCode2, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-  rb: { Icon: FileCode2, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  php: { Icon: FileCode2, colorClass: "text-[#693acf] dark:text-[#9d6afb]" },
-  swift: { Icon: FileCode2, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  dart: { Icon: FileCode2, colorClass: "text-[#1ca1c7] dark:text-[#68cdf2]" },
-  lua: { Icon: FileCode2, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  zig: { Icon: FileCode2, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  scala: { Icon: FileCode2, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  ex: { Icon: FileCode2, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-  exs: { Icon: FileCode2, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-
-  // Shell / Diff
-  sh: { Icon: FileTerminal, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  bash: { Icon: FileTerminal, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  zsh: { Icon: FileTerminal, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  ps1: { Icon: FileTerminal, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  bat: { Icon: FileTerminal, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  cmd: { Icon: FileTerminal, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  diff: { Icon: FileDiff, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  patch: { Icon: FileDiff, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-
-  // Docs / Tables
-  md: { Icon: FileText, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  mdx: { Icon: FileText, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  markdown: { Icon: FileText, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  txt: { Icon: FileText, colorClass: "text-[#84848a] dark:text-[#adadb1]" },
-  pdf: { Icon: FileType, colorClass: "text-[#d52c36] dark:text-[#ff6762]" },
-  csv: { Icon: FileSpreadsheet, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  tsv: { Icon: FileSpreadsheet, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  xls: { Icon: FileSpreadsheet, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  xlsx: { Icon: FileSpreadsheet, colorClass: "text-[#199f43] dark:text-[#5ecc71]" },
-  doc: { Icon: FileText, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-  docx: { Icon: FileText, colorClass: "text-[#1a85d4] dark:text-[#69b1ff]" },
-
-  // Media
-  png: { Icon: ImageIcon, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  jpg: { Icon: ImageIcon, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  jpeg: { Icon: ImageIcon, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  gif: { Icon: ImageIcon, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  webp: { Icon: ImageIcon, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  avif: { Icon: ImageIcon, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  bmp: { Icon: ImageIcon, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  ico: { Icon: ImageIcon, colorClass: "text-[#d32a61] dark:text-[#ff678d]" },
-  svg: { Icon: ImageIcon, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  mp4: { Icon: Film, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-  webm: { Icon: Film, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-  mov: { Icon: Film, colorClass: "text-[#a631be] dark:text-[#d568ea]" },
-  mp3: { Icon: Music, colorClass: "text-[#17a5af] dark:text-[#64d1db]" },
-  wav: { Icon: Music, colorClass: "text-[#17a5af] dark:text-[#64d1db]" },
-  ogg: { Icon: Music, colorClass: "text-[#17a5af] dark:text-[#64d1db]" },
-  m4a: { Icon: Music, colorClass: "text-[#17a5af] dark:text-[#64d1db]" },
-  flac: { Icon: Music, colorClass: "text-[#17a5af] dark:text-[#64d1db]" },
-
-  // Archives
-  zip: { Icon: FileArchive, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  tar: { Icon: FileArchive, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  gz: { Icon: FileArchive, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  rar: { Icon: FileArchive, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-  "7z": { Icon: FileArchive, colorClass: "text-[#d47628] dark:text-[#ffa359]" },
-}
-
-const DEFAULT_FILE_SPEC: FileIconSpec = {
-  Icon: File,
-  colorClass: "text-[#84848a] dark:text-[#adadb1]",
-}
+const BY_EXT = buildSpecMap([
+  [["ts", "mts", "cts", "py", "c", "cpp", "lua"], { Icon: FileCode2, colorClass: C.blue }],
+  [["tsx", "jsx", "go", "dart"], { Icon: FileCode2, colorClass: C.cyan }],
+  [["js", "mjs", "cjs"], { Icon: FileCode2, colorClass: C.yellow }],
+  [["rs", "java", "swift", "zig"], { Icon: FileCode2, colorClass: C.orange }],
+  [["h", "hpp", "php"], { Icon: FileCode2, colorClass: C.purple }],
+  [["astro", "cs", "ex", "exs"], { Icon: FileCode2, colorClass: C.magenta }],
+  [["svelte", "rb", "scala"], { Icon: FileCode2, colorClass: C.red }],
+  [["kt"], { Icon: FileCode2, colorClass: C.pink }],
+  [["vue"], { Icon: FileCode2, colorClass: C.green }],
+  [["html", "htm", "xml"], { Icon: Code2, colorClass: C.orange }],
+  [["css", "less"], { Icon: Hash, colorClass: C.purple }],
+  [["scss", "sass"], { Icon: Hash, colorClass: C.pink }],
+  [["json", "jsonc"], { Icon: FileJson, colorClass: C.orange }],
+  [["yml", "yaml"], { Icon: Braces, colorClass: C.red }],
+  [["graphql", "gql"], { Icon: Braces, colorClass: C.pink }],
+  [["toml", "ini"], { Icon: Settings, colorClass: C.gray }],
+  [["env"], ENV_LOCK],
+  [["sql", "db", "sqlite"], { Icon: Database, colorClass: C.magenta }],
+  [["prisma"], { Icon: Database, colorClass: C.cyan }],
+  [["sh", "bash", "zsh", "bat", "cmd"], { Icon: FileTerminal, colorClass: C.green }],
+  [["ps1"], { Icon: FileTerminal, colorClass: C.blue }],
+  [["diff", "patch"], { Icon: FileDiff, colorClass: C.green }],
+  [["md", "mdx", "markdown"], { Icon: FileText, colorClass: C.green }],
+  [["txt"], { Icon: FileText, colorClass: C.gray }],
+  [["doc", "docx"], { Icon: FileText, colorClass: C.blue }],
+  [["pdf"], { Icon: FileType, colorClass: C.red }],
+  [["csv", "tsv", "xls", "xlsx"], { Icon: FileSpreadsheet, colorClass: C.green }],
+  [["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"], { Icon: ImageIcon, colorClass: C.pink }],
+  [["svg"], { Icon: ImageIcon, colorClass: C.orange }],
+  [["mp4", "webm", "mov"], { Icon: Film, colorClass: C.magenta }],
+  [["mp3", "wav", "ogg", "m4a", "flac"], { Icon: Music, colorClass: C.teal }],
+  [["zip", "tar", "gz", "rar", "7z"], { Icon: FileArchive, colorClass: C.orange }],
+])
 
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$/i
 
 function resolveFileIconSpec(pathValue: string): FileIconSpec {
-  const normalized = pathValue.replace(/\\/g, "/")
-  const base = (normalized.split("/").pop() || normalized).toLowerCase()
-
+  const slash = Math.max(pathValue.lastIndexOf("/"), pathValue.lastIndexOf("\\"))
+  const base = (slash >= 0 ? pathValue.slice(slash + 1) : pathValue).toLowerCase()
   if (BY_FILENAME[base]) return BY_FILENAME[base]
-  if (base.startsWith(".env.")) return BY_FILENAME[".env"]
-  if (TEST_FILE_PATTERN.test(base)) {
-    return { Icon: TestTube2, colorClass: "text-[#d52c36] dark:text-[#ff6762]" }
-  }
-
+  if (base.startsWith(".env.")) return ENV_LOCK
+  if (TEST_FILE_PATTERN.test(base)) return TEST_SPEC
   const dotIdx = base.lastIndexOf(".")
-  if (dotIdx > 0) {
-    const ext = base.slice(dotIdx + 1)
-    if (BY_EXT[ext]) return BY_EXT[ext]
-  }
-  return DEFAULT_FILE_SPEC
+  return dotIdx > 0 ? (BY_EXT[base.slice(dotIdx + 1)] ?? DEFAULT_FILE_SPEC) : DEFAULT_FILE_SPEC
 }
 
 export const FileEntryIcon = memo(function FileEntryIcon({

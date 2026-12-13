@@ -27,10 +27,15 @@ export async function streamSSE<T = RunEvent>(
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
+      const scanFrom = buffer.length
       buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split(/\r?\n/)
-      buffer = lines.pop() ?? ""
-      for (const line of lines) processSseLine(line, onEvent)
+      let lineStart = 0
+      for (let nl = buffer.indexOf("\n", scanFrom); nl !== -1; nl = buffer.indexOf("\n", nl + 1)) {
+        const end = nl > lineStart && buffer.charCodeAt(nl - 1) === 13 ? nl - 1 : nl
+        processSseLine(buffer.slice(lineStart, end), onEvent)
+        lineStart = nl + 1
+      }
+      if (lineStart > 0) buffer = buffer.slice(lineStart)
     }
 
     const tail = (buffer + decoder.decode()).trim()

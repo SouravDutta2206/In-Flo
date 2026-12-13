@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef } from "react"
 import { useTheme } from "next-themes"
 import { useChat } from "@/features/chat/use-chat"
 import { buildThemedHtmlSrcDoc } from "@/shared/rendering/html-render-document"
@@ -189,6 +189,23 @@ export function RightPanel() {
     },
     [activeSurfaceId, retargetFileSurface, threadKey]
   )
+  const handleNavigateFolder = useCallback(
+    (relPath: string, folderTrail: string, keepSource?: boolean) => {
+      if (activeSurfaceId) navigateFolder(threadKey, activeSurfaceId, relPath, folderTrail, keepSource)
+    },
+    [activeSurfaceId, navigateFolder, threadKey]
+  )
+  const htmlSrcDoc = useMemo(
+    () =>
+      activeSurface?.kind === "html-preview"
+        ? buildThemedHtmlSrcDoc(activeSurface.html, {
+            theme: resolvedTheme === "light" ? "light" : "dark",
+            autoHeight: false,
+            gutterPx: 16,
+          })
+        : null,
+    [activeSurface, resolvedTheme]
+  )
 
   if (!panel || !panel.open || panel.surfaces.length === 0) {
     return null
@@ -243,9 +260,7 @@ export function RightPanel() {
             projectName={projectName}
             onOpenFile={handleOpenWorkspaceFile}
             onRetargetFile={handleRetargetFile}
-            onNavigateFolder={(relPath, trail, keepSource) =>
-              navigateFolder(threadKey, activeSurface.id, relPath, trail, keepSource)
-            }
+            onNavigateFolder={handleNavigateFolder}
           />
         )}
 
@@ -259,15 +274,11 @@ export function RightPanel() {
           <BankDetailSurface bankId={activeSurface.bankId} onPreviewFile={handleOpenBankFile} />
         )}
 
-        {activeSurface?.kind === "html-preview" && (
+        {activeSurface?.kind === "html-preview" && htmlSrcDoc !== null && (
           <iframe
             title={activeSurface.title}
             sandbox="allow-scripts"
-            srcDoc={buildThemedHtmlSrcDoc(activeSurface.html, {
-              theme: resolvedTheme === "light" ? "light" : "dark",
-              autoHeight: false,
-              gutterPx: 16,
-            })}
+            srcDoc={htmlSrcDoc}
             className="w-full h-full border-0 bg-background"
           />
         )}

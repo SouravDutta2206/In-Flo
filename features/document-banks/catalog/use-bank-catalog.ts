@@ -1,4 +1,4 @@
-import { fetchBankCatalog } from "./bank-api"
+import { fetchBankCatalog } from "./use-bank-list"
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { useCallback } from "react"
 import type { DocumentBank } from "@/shared/contracts/documents"

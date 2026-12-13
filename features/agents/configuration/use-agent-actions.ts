@@ -10,6 +10,14 @@ interface AgentActionsOptions {
   setSecretDrafts: React.Dispatch<React.SetStateAction<Record<string, { key: string; value: string }>>>
 }
 
+function patchAgent(agentId: string, payload: Record<string, unknown>) {
+  return fetch(`/api/agents/${encodeURIComponent(agentId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+}
+
 export function useAgentActions({
   refreshExternalAgents,
   refreshSettings,
@@ -18,11 +26,7 @@ export function useAgentActions({
   setSecretDrafts,
 }: AgentActionsOptions) {
   const handleToggleEnabled = async (agent: ExternalAgentConfig, enabled: boolean) => {
-    const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled }),
-    })
+    const res = await patchAgent(agent.id, { enabled })
     if (res.ok) {
       await refreshExternalAgents(false)
       toast.success(`${agent.name} ${enabled ? "enabled" : "disabled"} for Code space`)
@@ -63,28 +67,17 @@ export function useAgentActions({
       toast.error("Provide both an env var name and secret value")
       return
     }
-    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        secretEnvUpdates: { [draft.key.trim()]: draft.value.trim() },
-      }),
-    })
+    const key = draft.key.trim()
+    const res = await patchAgent(agentId, { secretEnvUpdates: { [key]: draft.value.trim() } })
     if (res.ok) {
       setSecretDrafts((prev) => ({ ...prev, [agentId]: { key: "", value: "" } }))
       await refreshExternalAgents(false)
-      toast.success(`Stored secret env var ${draft.key.trim()}`)
+      toast.success(`Stored secret env var ${key}`)
     }
   }
 
   const handleDeleteSecretEnv = async (agentId: string, varName: string) => {
-    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        secretEnvUpdates: { [varName]: null },
-      }),
-    })
+    const res = await patchAgent(agentId, { secretEnvUpdates: { [varName]: null } })
     if (res.ok) {
       await refreshExternalAgents(false)
       toast.success(`Removed ${varName}`)
@@ -95,7 +88,6 @@ export function useAgentActions({
     (agentId?: string, discoverModels = false) => {
       void (async () => {
         await Promise.all([refreshExternalAgents(true), refreshSettings()])
-        // After a fresh sign-in, proactively discover advertised ACP models & effort levels
         if (discoverModels && agentId) {
           await fetch(`/api/agents/${encodeURIComponent(agentId)}/probe`, {
             method: "POST",
@@ -108,6 +100,7 @@ export function useAgentActions({
     },
     [refreshExternalAgents, refreshSettings]
   )
+
   return {
     handleActiveProbe,
     handleToggleEnabled,

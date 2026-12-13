@@ -34,19 +34,6 @@ export function parseSlashCommand(text: string): ParsedSlashCommand | null {
   }
 }
 
-export function isSlashCommandText(text: string): boolean {
-  return parseSlashCommand(text) !== null
-}
-
-const MAINTENANCE_COMMANDS = new Set(["clear", "compact", "logout", "context", "usage"])
-
-/** Maintenance commands only intercept when no files are attached. */
-export function isMaintenanceSlashCommand(text: string, attachmentCount: number): boolean {
-  if (attachmentCount > 0) return false
-  const parsed = parseSlashCommand(text)
-  return Boolean(parsed && MAINTENANCE_COMMANDS.has(parsed.name))
-}
-
 /** External ACP maintenance commands whose active turns must never accept mid-turn steers. */
 export function isAcpMaintenanceCommand(text: string, attachmentCount: number): boolean {
   if (attachmentCount > 0) return false

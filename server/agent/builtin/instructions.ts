@@ -1,5 +1,5 @@
 import type { AgentAuthDriverKind } from "@/shared/contracts/agents/authentication"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+import type { ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 import type { ToolGroup } from "@/shared/contracts/settings"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
 

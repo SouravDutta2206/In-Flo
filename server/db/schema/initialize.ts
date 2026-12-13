@@ -2,11 +2,8 @@ import fs from "node:fs"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { v4 as uuidv4 } from "uuid"
-import { getDefaultWorkspaceFallback } from "@/server/db/core/database-paths"
-import { nowIso } from "@/server/db/core/serialization"
-import { stmt } from "@/server/db/core/statements"
+import { getDefaultWorkspaceFallback, nowIso, stmt } from "@/server/db/core/primitives"
 import { seedPresetExternalAgents } from "@/server/db/schema/seeds/external-agents"
-import { ensureFtsBackfilled } from "@/server/db/schema/migrations/search-index"
 import { migrateLegacyData } from "@/server/db/schema/migrations/legacy-data"
 import { recoverOrphanedRunsOnBoot } from "@/server/db/schema/recover-orphaned-runs"
 
@@ -40,7 +37,8 @@ export function initializeDatabase(db: DatabaseSync): void {
       selected_bank_ids_json TEXT NOT NULL DEFAULT '[]', pinned INTEGER NOT NULL DEFAULT 0,
       archived INTEGER NOT NULL DEFAULT 0, model TEXT, provider TEXT,
       active_agent_id TEXT NOT NULL DEFAULT 'builtin', parent_thread_id TEXT,
-      context_cleared_after_ordinal INTEGER NOT NULL DEFAULT 0, queue_held INTEGER NOT NULL DEFAULT 0,
+      context_cleared_after_ordinal INTEGER NOT NULL DEFAULT 0,
+      context_clear_ordinals_json TEXT NOT NULL DEFAULT '[]', queue_held INTEGER NOT NULL DEFAULT 0,
       last_edited_branch TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS messages (
@@ -71,6 +69,7 @@ export function initializeDatabase(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_chunks_bank ON document_chunks(bank_id);
     CREATE INDEX IF NOT EXISTS idx_chunks_thread ON document_chunks(thread_id);
     CREATE INDEX IF NOT EXISTS idx_chunks_file_position ON document_chunks(file_id, chunk_index);
+    CREATE INDEX IF NOT EXISTS idx_chunks_file_page_pos ON document_chunks(file_id, page, chunk_index);
     CREATE INDEX IF NOT EXISTS idx_chunks_bank_filename ON document_chunks(bank_id, filename);
 
     CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_fts USING fts5(
@@ -141,10 +140,11 @@ export function initializeDatabase(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS queued_messages (
       id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
       content TEXT NOT NULL, files_json TEXT NOT NULL DEFAULT '[]', target_agent_id TEXT,
-      target_provider TEXT, target_model TEXT, config_overrides_json TEXT,
+      target_provider TEXT, target_model TEXT, config_overrides_json TEXT, submission_options_json TEXT,
       position INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'queued', created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_queued_messages_thread ON queued_messages(thread_id, status, position);
+    CREATE INDEX IF NOT EXISTS idx_queued_messages_status_thread ON queued_messages(status, thread_id);
 
     CREATE TABLE IF NOT EXISTS checkpoints (
       id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -162,6 +162,7 @@ export function initializeDatabase(db: DatabaseSync): void {
       estimated_tokens INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_thread_compactions_thread ON thread_compactions(thread_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_thread_compactions_thread_agent ON thread_compactions(thread_id, agent_id, created_at DESC);
   `)
 
   ensureColumns(db, "threads", [
@@ -174,10 +175,18 @@ export function initializeDatabase(db: DatabaseSync): void {
     ["active_agent_id", "TEXT NOT NULL DEFAULT 'builtin'"],
     ["parent_thread_id", "TEXT"],
     ["context_cleared_after_ordinal", "INTEGER NOT NULL DEFAULT 0"],
+    ["context_clear_ordinals_json", "TEXT NOT NULL DEFAULT '[]'"],
     ["queue_held", "INTEGER NOT NULL DEFAULT 0"],
   ])
+  db.exec(`
+    UPDATE threads
+    SET context_clear_ordinals_json = '[' || context_cleared_after_ordinal || ']'
+    WHERE COALESCE(context_cleared_after_ordinal, 0) > 0
+      AND (context_clear_ordinals_json IS NULL OR context_clear_ordinals_json = '' OR context_clear_ordinals_json = '[]');
+  `)
   ensureColumns(db, "queued_messages", [
     ["config_overrides_json", "TEXT"],
+    ["submission_options_json", "TEXT"],
     ["deep_research", "INTEGER NOT NULL DEFAULT 0"],
     ["web_search", "INTEGER NOT NULL DEFAULT 0"],
   ])
@@ -216,6 +225,7 @@ export function initializeDatabase(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_threads_space_updated ON threads(space, pinned DESC, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_threads_project ON threads(project_id);
     CREATE INDEX IF NOT EXISTS idx_messages_run ON messages(run_id);
+    CREATE INDEX IF NOT EXISTS idx_doc_files_draft_name ON document_files(draft_id, name) WHERE draft_id IS NOT NULL;
   `)
 
   const projectCount = (stmt(db, "SELECT COUNT(*) AS count FROM projects").get() as { count: number }).count
@@ -234,6 +244,20 @@ export function initializeDatabase(db: DatabaseSync): void {
 
   seedPresetExternalAgents(db)
   migrateLegacyData(db)
-  ensureFtsBackfilled(db)
+  try {
+    if (
+      (stmt(db, "SELECT COUNT(*) AS count FROM messages_fts").get() as { count: number }).count === 0 &&
+      (stmt(db, "SELECT COUNT(*) AS count FROM messages").get() as { count: number }).count > 0
+    ) {
+      db.exec(`
+        INSERT INTO messages_fts (thread_id, message_id, thread_title, content)
+        SELECT m.thread_id, m.id, t.title, m.content
+        FROM messages m JOIN threads t ON t.id = m.thread_id
+        WHERE m.content != '';
+      `)
+    }
+  } catch (err) {
+    console.warn("[In-Flo DB] FTS5 backfill skipped:", err)
+  }
   recoverOrphanedRunsOnBoot(db)
 }

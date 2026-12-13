@@ -142,15 +142,18 @@ export function reduceAssistantEvent(
             : p
         ),
       }
-    case "tool_update":
-      return {
-        ...message,
-        parts: message.parts.map((p) =>
-          p.type === "tool_call" && p.callId === event.callId
-            ? { ...p, output: event.append ? (p.output ?? "") + event.output : event.output }
-            : p
-        ),
+    case "tool_update": {
+      const parts = message.parts
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]
+        if (p.type === "tool_call" && p.callId === event.callId) {
+          const nextParts = parts.slice()
+          nextParts[i] = { ...p, output: event.append ? (p.output ?? "") + event.output : event.output }
+          return { ...message, parts: nextParts }
+        }
       }
+      return message
+    }
     case "tool_end":
       return {
         ...message,

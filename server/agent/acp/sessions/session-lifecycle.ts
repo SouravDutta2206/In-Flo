@@ -11,10 +11,10 @@ import {
 import { AcpClientCallbackManager } from "@/server/agent/acp/connection/client-callbacks"
 import {
   hasLegacyModesWithoutConfigOption,
+  normalizeAcpAvailableCommands,
   normalizeConfigOptions,
   parseAcpCapabilities,
 } from "@/server/agent/acp/configuration/config-options"
-import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/slash-commands"
 import { enrichCodexSlashCommands } from "@/server/agent/acp/configuration/codex-skills"
 import { isCodexAgent } from "@/shared/chat/slash-commands"
 import type { AcpMcpStdioServerConfig } from "@/server/agent/acp/mcp/inflo-mcp-bridge"

@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from "uuid"
-import { addMessage, updateMessage } from "@/server/db"
-import type { AgentMessage, MessagePart, PlanStep } from "@/shared/contracts/chat/messages"
+import { addMessage, deleteMessageById, updateMessage } from "@/server/db"
+import type { AgentMessage, MessagePart, PlanStep, SourceItem } from "@/shared/contracts/chat/messages"
 
 export type ToolCallPart = Extract<MessagePart, { type: "tool_call" }>
 
@@ -98,13 +98,11 @@ export class TurnMessageAccumulator {
     if (!delta) return
     this.ensureAssistantMessage()
     this._thinkingStartMs ??= Date.now()
-    const elapsed = Math.max(100, Date.now() - this._thinkingStartMs)
     const last = this._parts[this._parts.length - 1]
     if (last?.type === "thinking") {
       last.text += delta
-      last.durationMs = elapsed
     } else {
-      this._parts.push({ type: "thinking", text: delta, durationMs: elapsed })
+      this._parts.push({ type: "thinking", text: delta, durationMs: 100 })
     }
     this._thinkingPartIdx = this._parts.length - 1
   }
@@ -146,12 +144,27 @@ export class TurnMessageAccumulator {
     return part?.type === "tool_call" ? part : undefined
   }
 
-  updateToolPart(callId: string, updater: (prev: ToolCallPart) => ToolCallPart): ToolCallPart | undefined {
-    const prev = this.getToolPart(callId)
-    if (!prev) return undefined
-    const next = updater(prev)
-    this._parts[this._toolIndex.get(callId)!] = next
-    return next
+  getToolDurationMs(callId: string): number {
+    const started = this._toolStartTimes.get(callId)
+    return started !== undefined ? Math.max(0, Date.now() - started) : 0
+  }
+
+  closeSegmentForSteer(sources?: Record<string, SourceItem>): {
+    previousAssistantMessage?: AgentMessage
+    discardEmptyAssistantId?: string
+  } {
+    let previousAssistantMessage: AgentMessage | undefined
+    let discardEmptyAssistantId: string | undefined
+    if (this._messageId) {
+      if (this.hasVisibleOutput) {
+        previousAssistantMessage = this.persist(sources ? { sources } : undefined) ?? undefined
+      } else {
+        if (!this.opts.ephemeral) deleteMessageById(this._messageId)
+        discardEmptyAssistantId = this._messageId
+      }
+      this.resetSegment()
+    }
+    return { previousAssistantMessage, discardEmptyAssistantId }
   }
 
   upsertPlan(steps: Array<{ id?: string; step: string; status: string } | PlanStep>): void {

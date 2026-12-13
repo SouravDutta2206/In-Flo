@@ -1,9 +1,9 @@
 import { v4 as uuidv4 } from "uuid"
 import { Agent } from "@/server/agent/engine"
 import { CitationRegistry } from "@/server/agent/turns/citation-registry"
-import { waitForUserAnswers } from "@/server/agent/interactions/questions"
+import { waitForUserAnswers } from "@/server/agent/interactions/run-interactions"
 import { compactTranscriptForContextWindow } from "@/server/agent/builtin/compaction/compaction"
-import { extractToolText } from "@/server/agent/turns/output-formatting"
+import { extractToolText } from "@/server/agent/turns/turn-formatting"
 import {
   buildPiModel,
   piCompleteText,

@@ -3,7 +3,7 @@ import { useMemo } from "react"
 import { formatAcpModelDisplayName, getFamilyIdForProvider } from "@/shared/providers/provider-families"
 import type { AcpConfigOption, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 import type { GroupedModels, Model } from "@/shared/contracts/models"
-import type { TabBucket } from "@/features/chat/composer/model-selector/catalog/model-groups"
+import type { TabBucket } from "@/features/chat/composer/model-selector/catalog/use-model-groups"
 import {
   findAcpModelOption,
   findAcpThoughtOption,

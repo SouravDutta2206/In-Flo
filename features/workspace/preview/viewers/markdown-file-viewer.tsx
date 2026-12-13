@@ -5,15 +5,15 @@ import ReactMarkdown, { type Options } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
-import rehypePrismPlus from "rehype-prism-plus"
 import { MarkdownPre } from "@/components/files/code-block"
 import { dirnameOfPath } from "@/features/workspace/explorer/file-path"
 
-const remarkPlugins = [remarkGfm, remarkMath]
-const rehypePlugins: Options["rehypePlugins"] = [
-  [rehypePrismPlus, { ignoreMissing: true, showLineNumbers: false }],
+const REMARK_BASE = [remarkGfm]
+const REMARK_MATH = [remarkGfm, remarkMath]
+const REHYPE_MATH: Options["rehypePlugins"] = [
   [rehypeKatex, { strict: false, throwOnError: false, trust: true }],
 ]
+const HAS_MATH_RE = /\$|\(\(/
 
 function resolveRelativeLink(currentFilePath: string, href: string): string | null {
   if (!href || /^(?:https?:|mailto:|tel:|#)/i.test(href)) return null
@@ -121,10 +121,16 @@ export const MarkdownFileViewer = memo(function MarkdownFileViewer({
     }
   }, [content, onOpenFile, onUpdateContent, readOnly, relativePath])
 
+  const hasMath = HAS_MATH_RE.test(content)
+
   return (
     <div className="min-h-0 flex-1 overflow-auto bg-background">
       <article className="prose prose-sm dark:prose-invert max-w-3xl mx-auto px-6 py-5 prose-pre:p-0 prose-pre:bg-transparent prose-code:before:content-none prose-code:after:content-none">
-        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+        <ReactMarkdown
+          remarkPlugins={hasMath ? REMARK_MATH : REMARK_BASE}
+          rehypePlugins={hasMath ? REHYPE_MATH : undefined}
+          components={components}
+        >
           {content}
         </ReactMarkdown>
       </article>

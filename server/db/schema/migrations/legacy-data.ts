@@ -3,10 +3,14 @@ import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { v4 as uuidv4 } from "uuid"
 import type { MessagePart } from "@/shared/contracts/chat/messages"
-import { getDataDir, getDefaultWorkspaceFallback } from "@/server/db/core/database-paths"
-import { normalizeProviderId, nowIso } from "@/server/db/core/serialization"
-import { runInTransaction } from "@/server/db/core/transactions"
-import { stmt } from "@/server/db/core/statements"
+import {
+  getDataDir,
+  getDefaultWorkspaceFallback,
+  normalizeProviderId,
+  nowIso,
+  runInTransaction,
+  stmt,
+} from "@/server/db/core/primitives"
 export function migrateLegacyData(db: DatabaseSync): void {
   if (stmt(db, "SELECT value FROM app_settings WHERE key = 'legacy_migrated'").get()) return
   const dataDir = getDataDir()

@@ -58,27 +58,23 @@ export function getConfiguredOllamaNumCtx(): number {
 export function extractOllamaContextLength(modelInfo?: Record<string, unknown>): number | undefined {
   if (!modelInfo || typeof modelInfo !== "object") return undefined
   const arch = typeof modelInfo["general.architecture"] === "string" ? modelInfo["general.architecture"] : ""
-  const candidates = arch
-    ? [
-        modelInfo[`${arch}.context_length`],
-        ...Object.entries(modelInfo)
-          .filter(([k]) => k.endsWith(".context_length"))
-          .map(([, v]) => v),
-      ]
-    : Object.entries(modelInfo)
-        .filter(([k]) => k.endsWith(".context_length"))
-        .map(([, v]) => v)
-  const hit = candidates.find((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 512)
-  return hit !== undefined ? Math.floor(hit) : undefined
+  const archVal = arch ? modelInfo[`${arch}.context_length`] : undefined
+  if (typeof archVal === "number" && Number.isFinite(archVal) && archVal >= 512) return Math.floor(archVal)
+  for (const [k, v] of Object.entries(modelInfo)) {
+    if (k.endsWith(".context_length") && typeof v === "number" && Number.isFinite(v) && v >= 512) {
+      return Math.floor(v)
+    }
+  }
+  return undefined
 }
 
 export function getCachedOllamaModelMetadata(baseUrl: string, modelId: string): OllamaModelMetadata | null {
-  const cached = getMetaCache().get(`${baseUrl.replace(/\/+$/, "")}::${modelId}`)
+  const cached = getMetaCache().get(`${cleanOllamaBase(baseUrl)}::${modelId}`)
   return cached && Date.now() - cached.fetchedAt < METADATA_CACHE_TTL_MS ? cached : null
 }
 
 export function setCachedOllamaModelMetadata(baseUrl: string, meta: OllamaModelMetadata): void {
-  getMetaCache().set(`${baseUrl.replace(/\/+$/, "")}::${meta.modelId}`, meta)
+  getMetaCache().set(`${cleanOllamaBase(baseUrl)}::${meta.modelId}`, meta)
 }
 
 export async function fetchOllamaModelMetadata(
@@ -190,15 +186,15 @@ function convertMessagesToOllama(messages: Message[], supportsVision: boolean): 
         out.push({ role: "user", content: text, ...(images.length ? { images } : {}) })
       }
     } else if (msg.role === "assistant") {
-      const text = msg.content
-        .filter((b): b is TextContent => b.type === "text")
-        .map((b) => b.text)
-        .join("")
-      const thinking = msg.content
-        .filter((b): b is ThinkingContent => b.type === "thinking")
-        .map((b) => b.thinking)
-        .join("\n")
-      const toolCalls = msg.content.filter((b): b is ToolCall => b.type === "toolCall")
+      let text = ""
+      const thinkingParts: string[] = []
+      const toolCalls: ToolCall[] = []
+      for (const b of msg.content) {
+        if (b.type === "text") text += b.text
+        else if (b.type === "thinking") thinkingParts.push(b.thinking)
+        else if (b.type === "toolCall") toolCalls.push(b)
+      }
+      const thinking = thinkingParts.join("\n")
       if (!text.trim() && !thinking.trim() && toolCalls.length === 0) continue
       out.push({
         role: "assistant",
@@ -379,7 +375,9 @@ export function streamOllamaNative(
       stream.push({ type: "start", partial: output })
       const blocks = output.content
       let thinkingBlock: ThinkingContent | null = null,
-        textBlock: TextContent | null = null
+        thinkingIndex = -1,
+        textBlock: TextContent | null = null,
+        textIndex = -1
       let thinkingEnded = false,
         textEnded = false,
         receivedDone = false,
@@ -392,7 +390,7 @@ export function streamOllamaNative(
           thinkingEnded = true
           stream.push({
             type: "thinking_end",
-            contentIndex: blocks.indexOf(thinkingBlock),
+            contentIndex: thinkingIndex,
             content: thinkingBlock.thinking,
             partial: output,
           })
@@ -403,7 +401,7 @@ export function streamOllamaNative(
           textEnded = true
           stream.push({
             type: "text_end",
-            contentIndex: blocks.indexOf(textBlock),
+            contentIndex: textIndex,
             content: textBlock.text,
             partial: output,
           })
@@ -419,17 +417,17 @@ export function streamOllamaNative(
             if (!thinkingBlock) {
               thinkingBlock = { type: "thinking", thinking: "" }
               thinkingEnded = false
-              blocks.push(thinkingBlock)
+              thinkingIndex = blocks.push(thinkingBlock) - 1
               stream.push({
                 type: "thinking_start",
-                contentIndex: blocks.indexOf(thinkingBlock),
+                contentIndex: thinkingIndex,
                 partial: output,
               })
             }
             thinkingBlock.thinking += msg.thinking
             stream.push({
               type: "thinking_delta",
-              contentIndex: blocks.indexOf(thinkingBlock),
+              contentIndex: thinkingIndex,
               delta: msg.thinking,
               partial: output,
             })
@@ -439,13 +437,13 @@ export function streamOllamaNative(
             if (!textBlock) {
               textBlock = { type: "text", text: "" }
               textEnded = false
-              blocks.push(textBlock)
-              stream.push({ type: "text_start", contentIndex: blocks.indexOf(textBlock), partial: output })
+              textIndex = blocks.push(textBlock) - 1
+              stream.push({ type: "text_start", contentIndex: textIndex, partial: output })
             }
             textBlock.text += msg.content
             stream.push({
               type: "text_delta",
-              contentIndex: blocks.indexOf(textBlock),
+              contentIndex: textIndex,
               delta: msg.content,
               partial: output,
             })
@@ -470,8 +468,7 @@ export function streamOllamaNative(
                 arguments: args,
                 ...(argumentsError ? { argumentsError } : {}),
               }
-              blocks.push(toolBlock)
-              const contentIndex = blocks.indexOf(toolBlock)
+              const contentIndex = blocks.push(toolBlock) - 1
               stream.push({ type: "toolcall_start", contentIndex, partial: output })
               stream.push({
                 type: "toolcall_delta",
@@ -506,10 +503,15 @@ export function streamOllamaNative(
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
+        const scanFrom = buffer.length
         buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split(/\r?\n/)
-        buffer = lines.pop() ?? ""
-        for (const line of lines) if (line.trim()) processChunk(JSON.parse(line.trim()) as OllamaStreamChunk)
+        let lineStart = 0
+        for (let nl = buffer.indexOf("\n", scanFrom); nl !== -1; nl = buffer.indexOf("\n", nl + 1)) {
+          const line = buffer.slice(lineStart, nl).trim()
+          lineStart = nl + 1
+          if (line) processChunk(JSON.parse(line) as OllamaStreamChunk)
+        }
+        if (lineStart > 0) buffer = buffer.slice(lineStart)
       }
       const tail = (buffer + decoder.decode()).trim()
       if (tail) processChunk(JSON.parse(tail) as OllamaStreamChunk)

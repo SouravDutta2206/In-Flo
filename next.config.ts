@@ -2,6 +2,16 @@ import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  experimental: {
+    optimizePackageImports: [
+      "@tiptap/core",
+      "@tiptap/react",
+      "@dnd-kit/core",
+      "@dnd-kit/sortable",
+      "@dnd-kit/modifiers",
+      "@dnd-kit/utilities",
+    ],
+  },
   outputFileTracingExcludes: {
     "/*": [
       "./data/**",
@@ -26,7 +36,6 @@ const nextConfig: NextConfig = {
     "@earendil-works/pi-schema",
     "@huggingface/transformers",
     "onnxruntime-node",
-    "proper-lockfile",
     "sharp",
     "unpdf",
     "fast-glob",

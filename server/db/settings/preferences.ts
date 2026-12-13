@@ -1,12 +1,14 @@
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/configuration"
 import type { AppSettingsClient, ToolGroup } from "@/shared/contracts/settings"
-import type { CacheRetention } from "@/shared/contracts/agents/configuration"
 import type { ThinkingLevel } from "@/shared/contracts/models"
-import { stmt } from "@/server/db/core/statements"
+import {
+  getDefaultWorkspaceFallback,
+  normalizeProviderId,
+  runInTransaction,
+  safeJsonParse,
+  stmt,
+} from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { getDefaultWorkspaceFallback } from "@/server/db/core/database-paths"
-import { normalizeProviderId, safeJsonParse } from "@/server/db/core/serialization"
-import { runInTransaction } from "@/server/db/core/transactions"
 
 import { getAllProvidersRaw } from "./providers"
 

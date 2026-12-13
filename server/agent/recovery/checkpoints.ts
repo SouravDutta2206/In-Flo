@@ -8,7 +8,7 @@ import {
   getAgentSession,
   getCheckpointForOrdinal,
   getEarliestActiveCheckpoint,
-  getThreadWithMessages,
+  getThreadById,
   listAgentSessionsForThread,
   listFullCheckpointsForThread,
   updateAgentSession,
@@ -54,12 +54,30 @@ async function withTempGitIndex<T>(
   }
 }
 
-async function captureWorkingTreeHash(repoRoot: string): Promise<string> {
+function normalizePathForCompare(p: string): string {
+  const resolved = path.resolve(p)
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved
+}
+
+function getWorkspacePathspec(repoRoot: string, workspacePath: string): string | null {
+  const resolvedRoot = path.resolve(repoRoot)
+  const resolvedWorkspace = path.resolve(workspacePath)
+  const rel = path.relative(resolvedRoot, resolvedWorkspace)
+  if (!rel || rel === ".") return null
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`Workspace path "${workspacePath}" is outside Git repository "${repoRoot}".`)
+  }
+  return `:(literal)${rel.split(path.sep).join("/")}`
+}
+
+async function captureWorkingTreeHash(repoRoot: string, pathspec?: string | null): Promise<string> {
   return withTempGitIndex("inflo-idx", async (env) => {
     if ((await runGit(repoRoot, ["rev-parse", "--verify", "HEAD"], env, 4_000)).ok) {
-      await runGit(repoRoot, ["read-tree", "HEAD"], env, 10_000)
+      const readRes = await runGit(repoRoot, ["read-tree", "HEAD"], env, 10_000)
+      if (!readRes.ok) throw new Error(`git read-tree HEAD failed: ${readRes.stderr}`)
     }
-    const addRes = await runGit(repoRoot, ["add", "-A"], env, 20_000)
+    const addArgs = pathspec ? ["add", "-A", "--", pathspec] : ["add", "-A"]
+    const addRes = await runGit(repoRoot, addArgs, env, 20_000)
     if (!addRes.ok) throw new Error(`git add -A failed: ${addRes.stderr}`)
     const treeRes = await runGit(repoRoot, ["write-tree"], env, 10_000)
     if (!treeRes.ok || !treeRes.stdout.trim()) throw new Error(`git write-tree failed: ${treeRes.stderr}`)
@@ -89,23 +107,31 @@ export function createCheckpointHooks(): RunManagerCheckpointHooks {
         createCheckpoint({ threadId, runId, runOrdinal, workspacePath, status: "skipped" })
         return null
       }
+      const normalizedWorkspace = path.resolve(workspacePath)
+      const pathspec = getWorkspacePathspec(repoRoot, normalizedWorkspace)
       return withWorkspaceGitLock(repoRoot, async () => {
         const refBefore = makeHiddenRefName(threadId, runOrdinal, "before")
         try {
-          const beforeTreeHash = await captureWorkingTreeHash(repoRoot)
+          const beforeTreeHash = await captureWorkingTreeHash(repoRoot, pathspec)
           await commitTreeToHiddenRef(repoRoot, beforeTreeHash, refBefore)
           const rec = createCheckpoint({
             threadId,
             runId,
             runOrdinal,
-            workspacePath: repoRoot,
+            workspacePath: normalizedWorkspace,
             gitRefBefore: refBefore,
             status: "pending",
           })
           return { checkpointId: rec.id, repoRoot, beforeTreeHash }
         } catch (err) {
           console.warn("[In-Flo Checkpoints] Failed before-turn snapshot:", err)
-          createCheckpoint({ threadId, runId, runOrdinal, workspacePath: repoRoot, status: "failed" })
+          createCheckpoint({
+            threadId,
+            runId,
+            runOrdinal,
+            workspacePath: normalizedWorkspace,
+            status: "failed",
+          })
           return null
         }
       })
@@ -117,28 +143,28 @@ export function createCheckpointHooks(): RunManagerCheckpointHooks {
       beforeTreeHash,
       threadId,
       runOrdinal,
-    }): Promise<CheckpointSummary | null> =>
-      withWorkspaceGitLock(repoRoot, async () => {
+      workspacePath,
+    }): Promise<CheckpointSummary | null> => {
+      const pathspec = getWorkspacePathspec(repoRoot, workspacePath)
+      return withWorkspaceGitLock(repoRoot, async () => {
         const refBefore = makeHiddenRefName(threadId, runOrdinal, "before")
         try {
-          const afterTreeHash = await captureWorkingTreeHash(repoRoot)
+          const afterTreeHash = await captureWorkingTreeHash(repoRoot, pathspec)
           let gitRefAfter = refBefore
           let filesChanged: string[] = []
           if (afterTreeHash !== beforeTreeHash) {
             gitRefAfter = makeHiddenRefName(threadId, runOrdinal, "after")
             await commitTreeToHiddenRef(repoRoot, afterTreeHash, gitRefAfter)
-            const diffRes = await runGit(
-              repoRoot,
-              ["diff", "--name-only", refBefore, gitRefAfter],
-              undefined,
-              10_000
-            )
-            filesChanged = diffRes.ok
-              ? diffRes.stdout
-                  .split(/\r?\n/)
-                  .map((l) => l.trim())
-                  .filter(Boolean)
-              : []
+            const diffArgs = ["diff", "--name-only", refBefore, gitRefAfter]
+            if (pathspec) diffArgs.push("--", pathspec)
+            const diffRes = await runGit(repoRoot, diffArgs, undefined, 10_000)
+            if (!diffRes.ok) {
+              throw new Error(`git diff --name-only failed: ${diffRes.stderr}`)
+            }
+            filesChanged = diffRes.stdout
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean)
           }
           const updated = updateCheckpoint(checkpointId, { gitRefAfter, filesChanged, status: "ready" })
           if (!updated) return null
@@ -156,7 +182,8 @@ export function createCheckpointHooks(): RunManagerCheckpointHooks {
           updateCheckpoint(checkpointId, { status: "failed" })
           return null
         }
-      }),
+      })
+    },
   }
 }
 
@@ -175,7 +202,7 @@ export async function rollbackThreadToOrdinal(
     if (runManager.hasActiveRun(threadId)) {
       throw new Error("Cannot roll back while a run is active. Stop the active run first.")
     }
-    const thread = getThreadWithMessages(threadId)
+    const thread = getThreadById(threadId)
     if (!thread) throw new Error("Thread not found.")
 
     const cp =
@@ -183,9 +210,21 @@ export async function rollbackThreadToOrdinal(
         ? getEarliestActiveCheckpoint(threadId)
         : getCheckpointForOrdinal(threadId, targetRunOrdinal)
     const targetRef = targetRunOrdinal === 0 ? (cp?.gitRefBefore ?? null) : (cp?.gitRefAfter ?? null)
-    const workspacePath = cp?.workspacePath || thread.workspacePath || ""
+    const cpWorkspace = cp?.workspacePath ? path.resolve(cp.workspacePath) : null
+    const threadWorkspace = thread.workspacePath ? path.resolve(thread.workspacePath) : null
+    if (
+      cpWorkspace &&
+      threadWorkspace &&
+      normalizePathForCompare(cpWorkspace) !== normalizePathForCompare(threadWorkspace)
+    ) {
+      throw new Error(
+        `Cannot roll back because the thread workspace changed from "${cpWorkspace}" to "${threadWorkspace}". Switch back to the original workspace first.`
+      )
+    }
+    const workspacePath = cpWorkspace || threadWorkspace || ""
     const repoRoot = workspacePath ? await resolveGitRepoRoot(workspacePath) : null
     if (!repoRoot || !targetRef) throw new Error("No valid Git checkpoint found for the selected turn.")
+    const pathspec = getWorkspacePathspec(repoRoot, workspacePath)
 
     return withWorkspaceGitLock(repoRoot, async () => {
       if (!(await runGit(repoRoot, ["rev-parse", "--verify", targetRef])).ok) {
@@ -220,9 +259,14 @@ export async function rollbackThreadToOrdinal(
       const currentTmpRef = `refs/inflo/checkpoints/_rollback_tmp_${uuidv4().slice(0, 8)}`
       const restoredFiles: string[] = []
       const removedFiles: string[] = []
+      const createdByRestore: string[] = []
+      let touchedFilesystem = false
+      let keepRecoveryRef = false
       try {
-        await commitTreeToHiddenRef(repoRoot, await captureWorkingTreeHash(repoRoot), currentTmpRef)
-        const diffRes = await runGit(repoRoot, ["diff", "--name-status", "-z", targetRef, currentTmpRef])
+        await commitTreeToHiddenRef(repoRoot, await captureWorkingTreeHash(repoRoot, pathspec), currentTmpRef)
+        const diffArgs = ["diff", "--name-status", "-z", targetRef, currentTmpRef]
+        if (pathspec) diffArgs.push("--", pathspec)
+        const diffRes = await runGit(repoRoot, diffArgs)
         if (!diffRes.ok) {
           throw new Error(`Failed to diff checkpoint snapshot: ${diffRes.stderr || "git diff failed"}`)
         }
@@ -235,22 +279,40 @@ export async function rollbackThreadToOrdinal(
               const oldPath = tokens[++i],
                 newPath = tokens[++i]
               if (newPath) removedFiles.push(newPath)
-              if (oldPath) restoredFiles.push(oldPath)
+              if (oldPath) {
+                restoredFiles.push(oldPath)
+                createdByRestore.push(oldPath)
+              }
             } else {
               const filePath = tokens[++i]
-              if (filePath) (code === "A" ? removedFiles : restoredFiles).push(filePath)
+              if (!filePath) continue
+              if (code === "A") {
+                removedFiles.push(filePath)
+              } else {
+                restoredFiles.push(filePath)
+                if (code === "D") createdByRestore.push(filePath)
+              }
             }
           }
         }
 
         const removeAddedFiles = () => {
+          const errors: string[] = []
           for (const rel of removedFiles) {
             const abs = path.resolve(repoRoot, rel)
             try {
-              if (fs.existsSync(abs) && fs.statSync(abs).isFile()) fs.unlinkSync(abs)
-            } catch {
-              /* ignore */
+              const st = fs.lstatSync(abs)
+              if (st.isFile() || st.isSymbolicLink()) {
+                touchedFilesystem = true
+                fs.unlinkSync(abs)
+              }
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException)?.code === "ENOENT") continue
+              errors.push(`${rel}: ${err instanceof Error ? err.message : String(err)}`)
             }
+          }
+          if (errors.length > 0) {
+            throw new Error(`Failed to remove files added after checkpoint: ${errors.join("; ")}`)
           }
         }
 
@@ -261,6 +323,7 @@ export async function rollbackThreadToOrdinal(
               throw new Error(`Failed to load checkpoint tree: ${readRes.stderr || "git read-tree failed"}`)
             }
             removeAddedFiles()
+            touchedFilesystem = true
             for (let i = 0; i < restoredFiles.length; i += 50) {
               const checkoutRes = await runGit(
                 repoRoot,
@@ -278,11 +341,62 @@ export async function rollbackThreadToOrdinal(
         } else {
           removeAddedFiles()
         }
+
+        commitRollbackTransaction(threadId, targetRunOrdinal)
+      } catch (err) {
+        // Restore pre-rollback snapshot if partial mutations occurred; keep temp ref if recovery fails
+        if (touchedFilesystem && (removedFiles.length > 0 || restoredFiles.length > 0)) {
+          let recoveryFailed = false
+          try {
+            const createdSet = new Set(createdByRestore)
+            for (const rel of createdSet) {
+              const abs = path.resolve(repoRoot, rel)
+              try {
+                const st = fs.lstatSync(abs)
+                if (st.isFile() || st.isSymbolicLink()) fs.unlinkSync(abs)
+              } catch (unlinkErr) {
+                if ((unlinkErr as NodeJS.ErrnoException)?.code !== "ENOENT") recoveryFailed = true
+              }
+            }
+            const toRestoreBack = [
+              ...new Set([...removedFiles, ...restoredFiles.filter((f) => !createdSet.has(f))]),
+            ]
+            if (toRestoreBack.length > 0) {
+              await withTempGitIndex("inflo-revert-idx", async (revertEnv) => {
+                const readRes = await runGit(repoRoot, ["read-tree", currentTmpRef], revertEnv, 10_000)
+                if (!readRes.ok) {
+                  recoveryFailed = true
+                  return
+                }
+                for (let i = 0; i < toRestoreBack.length; i += 50) {
+                  const coRes = await runGit(
+                    repoRoot,
+                    ["checkout-index", "-f", "--", ...toRestoreBack.slice(i, i + 50)],
+                    revertEnv,
+                    15_000
+                  )
+                  if (!coRes.ok) recoveryFailed = true
+                }
+              })
+            }
+          } catch {
+            recoveryFailed = true
+          }
+          if (recoveryFailed) {
+            keepRecoveryRef = true
+            const baseMsg = err instanceof Error ? err.message : String(err)
+            throw new Error(
+              `${baseMsg} (Automatic pre-rollback recovery was incomplete; snapshot retained at ${currentTmpRef})`
+            )
+          }
+        }
+        throw err
       } finally {
-        await runGit(repoRoot, ["update-ref", "-d", currentTmpRef]).catch(() => {})
+        if (!keepRecoveryRef) {
+          await runGit(repoRoot, ["update-ref", "-d", currentTmpRef]).catch(() => {})
+        }
       }
 
-      commitRollbackTransaction(threadId, targetRunOrdinal)
       return { targetRunOrdinal, restoredFiles, removedFiles }
     })
   })

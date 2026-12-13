@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from "next/server"
 import {
+  getWorkspaceGitStatusLite,
   getWorkspaceGitSummary,
   listWorkspaceBranches,
   runGitCommand,
 } from "@/server/workspace/git/git-client"
 import { getRunManager } from "@/server/agent/runs/run-manager"
 import { jsonError } from "@/server/http/route-helpers"
-import { ensureValidWorkspace, resolveDefaultWorkspaceRoot } from "@/server/workspace/access/workspace-guard"
+import {
+  ensureValidWorkspaceAsync,
+  resolveDefaultWorkspaceRoot,
+} from "@/server/workspace/access/workspace-guard"
 
 const MUTATING_ACTIONS = new Set([
   "stage-all",
@@ -67,7 +71,7 @@ const ACTIONS: Record<string, (root: string, body: Record<string, unknown>) => P
     }),
   refresh: async () => ({ ok: true, message: "" }),
   push: async (r) => {
-    const cur = await getWorkspaceGitSummary(r)
+    const cur = await getWorkspaceGitStatusLite(r)
     return runChecked(r, pushArgs(cur), "Push failed", `Pushed ${cur.branch || "branch"}`, {
       timeout: 30_000,
       includeStdout: true,
@@ -104,7 +108,7 @@ async function runCommit(
 ): Promise<ActionResult> {
   const msg = typeof body.message === "string" ? body.message.trim() : ""
   if (!msg) return badRequest("Commit message is required")
-  const cur = await getWorkspaceGitSummary(root)
+  const cur = await getWorkspaceGitStatusLite(root)
   if (cur.stagedCount === 0 && cur.dirty) await runGitCommand(root, ["add", "-A"])
 
   const committed = await runChecked(root, ["commit", "-m", msg], "Commit failed", "Committed changes", {
@@ -130,7 +134,7 @@ async function runCommit(
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
   try {
-    const root = ensureValidWorkspace(resolveDefaultWorkspaceRoot(sp.get("root")))
+    const root = await ensureValidWorkspaceAsync(resolveDefaultWorkspaceRoot(sp.get("root")))
     if (sp.get("branches") === "1") {
       const [summary, branches] = await Promise.all([
         getWorkspaceGitSummary(root),
@@ -147,7 +151,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
-    const root = ensureValidWorkspace(
+    const root = await ensureValidWorkspaceAsync(
       resolveDefaultWorkspaceRoot(typeof body.root === "string" ? body.root : null)
     )
     const action = typeof body.action === "string" ? body.action : ""

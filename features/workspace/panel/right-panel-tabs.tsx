@@ -156,6 +156,8 @@ interface RightPanelTabsProps {
   onQuickOpenFile?: () => void
 }
 
+const DND_MODIFIERS = [restrictToHorizontalAxis]
+
 export function RightPanelTabs({
   space,
   surfaces,
@@ -297,7 +299,7 @@ export function RightPanelTabs({
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
-          modifiers={[restrictToHorizontalAxis]}
+          modifiers={DND_MODIFIERS}
           onDragEnd={handleDragEnd}
         >
           <SortableContext items={ids} strategy={horizontalListSortingStrategy}>

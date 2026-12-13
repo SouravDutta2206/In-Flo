@@ -1,5 +1,4 @@
-import type { AcpConfigOption } from "@/shared/contracts/agents/configuration"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+import type { AcpConfigOption, ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 
 const DROPPED_MODE_RE = /^(?:plan|planning|plan[-_ ]?mode|architect)$/i
 const normalizeToken = (raw: string) =>

@@ -5,7 +5,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react"
 import { Brain, RefreshCw, Search, X } from "lucide-react"
 import { toast } from "sonner"
 import { useChat } from "@/features/chat/use-chat"
-import { getHybridFamilyById } from "@/shared/providers/provider-families"
+import { getHybridFamilyById, getProviderDisplayName } from "@/shared/providers/provider-families"
 import { useSettingsModalStore } from "@/features/settings/settings-modal-store"
 import { cn } from "@/lib/utils"
 import { useModelFetcher } from "@/features/chat/composer/model-selector/catalog/use-model-fetcher"
@@ -14,15 +14,16 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { ComposerControl } from "@/features/chat/composer/actions/composer-control"
 import { EffortGlyph } from "@/features/chat/composer/model-selector/presentation/effort-glyph"
-import { getProviderDisplayName } from "@/shared/providers/display-name"
 import {
   ModelPickerSidebar,
   type ModelPickerTabId,
 } from "@/features/chat/composer/model-selector/presentation/model-picker-sidebar"
 import { ModelListRow } from "@/features/chat/composer/model-selector/presentation/model-list-row"
-import { modelItemKey } from "@/features/chat/composer/model-selector/catalog/model-key"
+import {
+  modelItemKey,
+  useModelGroups,
+} from "@/features/chat/composer/model-selector/catalog/use-model-groups"
 import { useExternalCatalog } from "@/features/chat/composer/model-selector/catalog/use-external-catalog"
-import { useModelGroups } from "@/features/chat/composer/model-selector/catalog/use-model-groups"
 import { useActiveModel } from "@/features/chat/composer/model-selector/selection/use-active-model"
 import { useEffort } from "@/features/chat/composer/model-selector/selection/use-effort"
 import { useModelSearch } from "@/features/chat/composer/model-selector/search/use-model-search"
@@ -30,7 +31,7 @@ import { useListViewport } from "@/features/chat/composer/model-selector/present
 import { useModelSelection } from "@/features/chat/composer/model-selector/selection/use-model-selection"
 import { useSearchShortcuts } from "@/features/chat/composer/model-selector/search/use-search-shortcuts"
 
-export function ModelSelector({
+export const ModelSelector = React.memo(function ModelSelector({
   align = "end",
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
@@ -157,69 +158,27 @@ export function ModelSelector({
   const isSearching = searchTerm.trim().length > 0
   const showSidebar = !isSearching && (tabIds.length > 0 || canUseExternalAgents)
 
-  const handleOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      setOpen(nextOpen)
-      if (nextOpen) {
-        void fetchIfStale()
-        setSearchTerm(initialSearchQuery ?? "")
-        const activeIsFav = Boolean(
-          selectedModelObj && isPinned(selectedModelObj.provider, selectedModelObj.model_id)
-        )
-        setSelectedTab(
-          isExternalSelected
-            ? activeIsFav
-              ? "favorites"
-              : resolvedTabId
-            : allFavorites.length > 0
-              ? "favorites"
-              : resolvedTabId
-        )
-        setHighlightedKey(selectedModelObj ? modelItemKey(selectedModelObj) : null)
-        requestAnimationFrame(() => {
-          searchInputRef.current?.focus({ preventScroll: true })
-        })
-      }
-    },
-    [
-      allFavorites.length,
-      fetchIfStale,
-      initialSearchQuery,
-      isExternalSelected,
-      isPinned,
-      resolvedTabId,
-      selectedModelObj,
-      setOpen,
-    ]
-  )
-
-  const prevControlledOpenRef = useRef(false)
-  useEffect(() => {
-    const isNowOpen = Boolean(controlledOpen)
-    if (isNowOpen && !prevControlledOpenRef.current) {
-      void fetchIfStale()
-      setSearchTerm(initialSearchQuery ?? "")
-      const activeIsFav = Boolean(
-        selectedModelObj && isPinned(selectedModelObj.provider, selectedModelObj.model_id)
-      )
-      setSelectedTab(
-        isExternalSelected
-          ? activeIsFav
-            ? "favorites"
-            : resolvedTabId
-          : allFavorites.length > 0
-            ? "favorites"
-            : resolvedTabId
-      )
-      setHighlightedKey(selectedModelObj ? modelItemKey(selectedModelObj) : null)
-      requestAnimationFrame(() => {
-        searchInputRef.current?.focus({ preventScroll: true })
-      })
-    }
-    prevControlledOpenRef.current = isNowOpen
+  const initializePickerOnOpen = useCallback(() => {
+    void fetchIfStale()
+    setSearchTerm(initialSearchQuery ?? "")
+    const activeIsFav = Boolean(
+      selectedModelObj && isPinned(selectedModelObj.provider, selectedModelObj.model_id)
+    )
+    setSelectedTab(
+      isExternalSelected
+        ? activeIsFav
+          ? "favorites"
+          : resolvedTabId
+        : allFavorites.length > 0
+          ? "favorites"
+          : resolvedTabId
+    )
+    setHighlightedKey(selectedModelObj ? modelItemKey(selectedModelObj) : null)
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus({ preventScroll: true })
+    })
   }, [
     allFavorites.length,
-    controlledOpen,
     fetchIfStale,
     initialSearchQuery,
     isExternalSelected,
@@ -227,6 +186,29 @@ export function ModelSelector({
     resolvedTabId,
     selectedModelObj,
   ])
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setOpen(nextOpen)
+      if (nextOpen) initializePickerOnOpen()
+    },
+    [initializePickerOnOpen, setOpen]
+  )
+
+  const handleFocusSearch = useCallback(() => {
+    searchInputRef.current?.focus({ preventScroll: true })
+  }, [])
+  const handleManageProviders = useCallback(() => {
+    setOpen(false)
+    useSettingsModalStore.getState().openSettings("providers")
+  }, [setOpen])
+
+  const prevControlledOpenRef = useRef(false)
+  useEffect(() => {
+    const isNowOpen = Boolean(controlledOpen)
+    if (isNowOpen && !prevControlledOpenRef.current) initializePickerOnOpen()
+    prevControlledOpenRef.current = isNowOpen
+  }, [controlledOpen, initializePickerOnOpen])
 
   // Global shortcut: Ctrl+Shift+M / Cmd+Shift+M toggles model picker
   useEffect(() => {
@@ -449,11 +431,8 @@ export function ModelSelector({
                 tabs={sidebarTabs}
                 favoriteCount={allFavorites.length}
                 onSelectTab={handleSelectSidebarTab}
-                onFocusSearch={() => searchInputRef.current?.focus({ preventScroll: true })}
-                onManageProviders={() => {
-                  setOpen(false)
-                  useSettingsModalStore.getState().openSettings("providers")
-                }}
+                onFocusSearch={handleFocusSearch}
+                onManageProviders={handleManageProviders}
               />
             )}
 
@@ -671,4 +650,4 @@ export function ModelSelector({
       </PopoverContent>
     </Popover>
   )
-}
+})

@@ -1,5 +1,5 @@
 import type { ThreadSearchResult } from "@/shared/contracts/threads"
-import { stmt } from "@/server/db/core/statements"
+import { stmt } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
 
 export function searchThreadsFts(query: string, limit = 20): ThreadSearchResult[] {

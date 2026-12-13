@@ -159,13 +159,15 @@ class AgentAuthService {
     sentByPerson: boolean
   ): Promise<{ handled: boolean; message?: string }> {
     if (!sentByPerson) return { handled: false }
+    let isLogout = false
     try {
-      if (!this.getController(agentId).isLogoutPrompt?.(text, hasAttachments)) return { handled: false }
-      const state = await this.logout(agentId)
-      return { handled: true, message: state.message || "Signed out." }
-    } catch (err) {
-      return { handled: true, message: err instanceof AgentAuthError ? err.message : "Failed to sign out." }
+      isLogout = Boolean(this.getController(agentId).isLogoutPrompt?.(text, hasAttachments))
+    } catch {
+      return { handled: false }
     }
+    if (!isLogout) return { handled: false }
+    const state = await this.logout(agentId)
+    return { handled: true, message: state.message || "Signed out." }
   }
 
   async shutdownAll(): Promise<void> {

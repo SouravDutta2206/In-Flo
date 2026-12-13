@@ -28,23 +28,9 @@ function Host({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   )
 }
 
-function ContextStrip({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      data-slot="composer-context-strip"
-      className={cn(
-        "relative z-0 flex w-full items-center gap-2 overflow-x-clip px-2 pt-2 text-muted-foreground",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
 export const ComposerSurface = {
   Shell,
   Host,
-  ContextStrip,
 }
 
 export type ComposerBannerVariant = "default" | "info" | "warning" | "error"

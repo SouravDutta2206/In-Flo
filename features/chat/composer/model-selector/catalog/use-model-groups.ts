@@ -4,18 +4,47 @@ import {
   getFamilyIdForProvider,
   getHybridFamilyById,
   getHybridFamilyForAgent,
+  getProviderDisplayName,
 } from "@/shared/providers/provider-families"
 import type { AcpConfigOption, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 import type { GroupedModels, Model, ThinkingLevel } from "@/shared/contracts/models"
-import { getProviderDisplayName } from "@/shared/providers/display-name"
 import { type ProviderSidebarTab } from "@/features/chat/composer/model-selector/presentation/model-picker-sidebar"
-import { TAB_PREFERRED_ORDER } from "@/features/chat/composer/model-selector/catalog/model-groups"
-import type { TabBucket } from "@/features/chat/composer/model-selector/catalog/model-groups"
 import {
   toThinkingLevel,
   findAcpModelOption,
   findAcpThoughtOption,
 } from "@/features/chat/composer/model-selector/selection/thinking-level"
+
+export const TAB_PREFERRED_ORDER = [
+  "gemini",
+  "anthropic",
+  "openai",
+  "ollama",
+  "openrouter",
+  "groq",
+  "nvidia",
+  "huggingface",
+]
+
+export interface TabBucket {
+  tabId: string
+  acpAgent: ExternalAgentConfig | null
+  acpModels: Model[]
+  apiProvider: string | null
+  apiModels: Model[]
+  isStandaloneAcp: boolean
+}
+
+export interface RenderSection {
+  id: string
+  title: string | null
+  models: Model[]
+  acpAgent?: ExternalAgentConfig | null
+}
+
+export function modelItemKey(model: Pick<Model, "provider" | "model_id">): string {
+  return `${model.provider}:${model.model_id}`
+}
 
 interface ModelGroupsOptions {
   enabledExternalAgents: ExternalAgentConfig[]

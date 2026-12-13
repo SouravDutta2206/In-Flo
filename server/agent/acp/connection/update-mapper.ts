@@ -1,7 +1,9 @@
 import { v4 as uuidv4 } from "uuid"
 import { updateAgentSession, updateExternalAgent } from "@/server/db"
-import { normalizeConfigOptions } from "@/server/agent/acp/configuration/config-options"
-import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/slash-commands"
+import {
+  normalizeAcpAvailableCommands,
+  normalizeConfigOptions,
+} from "@/server/agent/acp/configuration/config-options"
 import type { PooledAcpSession } from "@/server/agent/acp/sessions/session-pool"
 import type { AgentSlashCommand } from "@/shared/contracts/agents/configuration"
 import type { TurnMessageAccumulator } from "@/server/agent/turns/turn-accumulator"

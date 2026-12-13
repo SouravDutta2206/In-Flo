@@ -1,7 +1,7 @@
 import { memo } from "react"
 import { Plus, Minus, ArrowRight } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { type DiffFileSummary } from "@/features/workspace/git/diff/diff-summary"
+import { type DiffFileSummary } from "@/features/workspace/git/diff/diff-parser"
 /** Mirrors T3 Code's DiffStatLabel compact count formatting (+21k -16k). */
 export function formatCompactDiffCount(value: number): string {
   if (value < 1000) return String(value)

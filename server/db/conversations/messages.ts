@@ -2,11 +2,23 @@ import { v4 as uuidv4 } from "uuid"
 import { threadTitleFromPrompt } from "@/shared/chat/composer-citation"
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
 import type { Thread } from "@/shared/contracts/threads"
-import { dynamicUpdate, stmt } from "@/server/db/core/statements"
+import { dynamicUpdate, nowIso, runInTransaction, stmt, toJson, toOptJson } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { nowIso, toJson, toOptJson } from "@/server/db/core/serialization"
-import { runInTransaction } from "@/server/db/core/transactions"
 import { getThreadWithMessages } from "@/server/db/conversations/threads"
+
+function invalidateThreadTranscriptAndCompactions(db: ReturnType<typeof getDb>, threadId: string): void {
+  const now = nowIso()
+  stmt(
+    db,
+    "UPDATE agent_sessions SET native_session_id = NULL, status = 'idle', builtin_transcript_json = NULL, builtin_system_date = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
+  ).run(now, threadId)
+  stmt(
+    db,
+    "UPDATE context_handoffs SET delivery_status = 'superseded', updated_at = ? WHERE thread_id = ? AND delivery_status = 'pending'"
+  ).run(now, threadId)
+  stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
+  stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId)
+}
 
 export function addMessage(
   threadId: string,
@@ -151,13 +163,7 @@ export function truncateThreadFromMessage(threadId: string, messageId: string): 
       target.created_at,
       target.rowid
     )
-    const now = nowIso()
-    stmt(
-      db,
-      "UPDATE agent_sessions SET builtin_transcript_json = NULL, builtin_system_date = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
-    ).run(now, threadId)
-    stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
-    stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId)
+    invalidateThreadTranscriptAndCompactions(db, threadId)
     return true
   })
   return changed ? getThreadWithMessages(threadId) : null
@@ -196,13 +202,7 @@ export function deleteMessagePair(threadId: string, messageId: string): Thread |
         delFts.run(id)
       } catch {}
     }
-    const now = nowIso()
-    stmt(
-      db,
-      "UPDATE agent_sessions SET builtin_transcript_json = NULL, builtin_system_date = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
-    ).run(now, threadId)
-    stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
-    stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId)
+    invalidateThreadTranscriptAndCompactions(db, threadId)
     return true
   })
   return changed ? getThreadWithMessages(threadId) : null

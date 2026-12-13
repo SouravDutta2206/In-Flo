@@ -24,6 +24,14 @@ interface ThreadActionsOptions extends Pick<
   ) => Promise<Project | null>
 }
 
+function patchThread(id: string, body: Record<string, unknown>) {
+  return fetch(`/api/threads/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+}
+
 export function useThreadActions({
   currentThreadRef,
   activeSpaceRef,
@@ -36,24 +44,49 @@ export function useThreadActions({
   selectThread,
   addProject,
 }: ThreadActionsOptions) {
+  const applyThreadPatch = useCallback(
+    (id: string, patch: Partial<Thread>) => {
+      setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)))
+      setCurrentThread((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev))
+    },
+    [setCurrentThread, setThreads]
+  )
+
+  const switchToNextActiveThread = useCallback(
+    async (excludeId?: string) => {
+      const next = threadsRef.current.find(
+        (t) => t.id !== excludeId && !t.archived && t.space === activeSpaceRef.current
+      )
+      if (next) {
+        await selectThread(next.id)
+      } else {
+        detachCurrentStream()
+        setCurrentThread(null)
+        setSelectedDocumentBanksState([])
+      }
+    },
+    [
+      activeSpaceRef,
+      detachCurrentStream,
+      selectThread,
+      setCurrentThread,
+      setSelectedDocumentBanksState,
+      threadsRef,
+    ]
+  )
+
   const renameThreadById = useCallback(
     async (id: string, title: string) => {
       const trimmed = title.trim()
       if (!trimmed) return
       try {
-        const res = await fetch(`/api/threads/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: trimmed }),
-        })
-        if (!res.ok) return
-        setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, title: trimmed } : t)))
-        setCurrentThread((prev) => (prev && prev.id === id ? { ...prev, title: trimmed } : prev))
+        const res = await patchThread(id, { title: trimmed })
+        if (res.ok) applyThreadPatch(id, { title: trimmed })
       } catch (err) {
         console.error("Failed to rename thread:", err)
       }
     },
-    [setCurrentThread, setThreads]
+    [applyThreadPatch]
   )
 
   const togglePinThreadById = useCallback(
@@ -62,11 +95,7 @@ export function useThreadActions({
       if (!target) return
       const nextPinned = !target.pinned
       try {
-        const res = await fetch(`/api/threads/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pinned: nextPinned }),
-        })
+        const res = await patchThread(id, { pinned: nextPinned })
         if (!res.ok) return
         setThreads((prev) =>
           prev
@@ -87,48 +116,26 @@ export function useThreadActions({
   const unsettleThreadById = useCallback(
     async (id: string) => {
       try {
-        const response = await fetch(`/api/threads/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ archived: false }),
-        })
+        const response = await patchThread(id, { archived: false })
         if (!response.ok) throw new Error("Restore failed")
-        setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, archived: false } : t)))
-        setCurrentThread((prev) => (prev && prev.id === id ? { ...prev, archived: false } : prev))
+        applyThreadPatch(id, { archived: false })
       } catch (err) {
         toast.error("Could not restore the thread")
         console.error("Failed to unsettle thread:", err)
       }
     },
-    [setCurrentThread, setThreads]
+    [applyThreadPatch]
   )
 
   const settleThreadById = useCallback(
     async (id: string) => {
       const target = threadsRef.current.find((t) => t.id === id)
       try {
-        const response = await fetch(`/api/threads/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ archived: true, pinned: false }),
-        })
+        const response = await patchThread(id, { archived: true, pinned: false })
         if (!response.ok) throw new Error("Archive failed")
         const shouldSwitch = currentThreadRef.current?.id === id
-        const nextActive = shouldSwitch
-          ? threadsRef.current.find((t) => t.id !== id && !t.archived && t.space === activeSpaceRef.current)
-          : undefined
-
         setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, archived: true, pinned: false } : t)))
-
-        if (shouldSwitch) {
-          if (nextActive) {
-            void selectThread(nextActive.id)
-          } else {
-            detachCurrentStream()
-            setCurrentThread(null)
-            setSelectedDocumentBanksState([])
-          }
-        }
+        if (shouldSwitch) void switchToNextActiveThread(id)
 
         toast(target ? `Settled "${target.title}"` : "Thread settled", {
           action: {
@@ -143,17 +150,7 @@ export function useThreadActions({
         console.error("Failed to settle thread:", err)
       }
     },
-    [
-      activeSpaceRef,
-      currentThreadRef,
-      detachCurrentStream,
-      selectThread,
-      setCurrentThread,
-      setSelectedDocumentBanksState,
-      setThreads,
-      threadsRef,
-      unsettleThreadById,
-    ]
+    [currentThreadRef, setThreads, switchToNextActiveThread, threadsRef, unsettleThreadById]
   )
 
   const deleteThreadById = useCallback(
@@ -163,36 +160,14 @@ export function useThreadActions({
         if (!res.ok && res.status !== 404) throw new Error(`Delete returned ${res.status}`)
         useRightPanelStore.getState().removeThreadPanel(id)
         const shouldSwitch = currentThreadRef.current?.id === id
-        const nextInSpace = shouldSwitch
-          ? threadsRef.current.find((t) => t.id !== id && t.space === activeSpaceRef.current && !t.archived)
-          : undefined
-
         setThreads((prev) => prev.filter((t) => t.id !== id))
-
-        if (shouldSwitch) {
-          if (nextInSpace) {
-            void selectThread(nextInSpace.id)
-          } else {
-            detachCurrentStream()
-            setCurrentThread(null)
-            setSelectedDocumentBanksState([])
-          }
-        }
+        if (shouldSwitch) void switchToNextActiveThread(id)
       } catch (err) {
         console.error("Failed to delete thread:", err)
         toast.error("Failed to delete the conversation")
       }
     },
-    [
-      activeSpaceRef,
-      currentThreadRef,
-      detachCurrentStream,
-      selectThread,
-      setCurrentThread,
-      setSelectedDocumentBanksState,
-      setThreads,
-      threadsRef,
-    ]
+    [currentThreadRef, setThreads, switchToNextActiveThread]
   )
 
   const deleteCurrentThread = useCallback(async () => {
@@ -200,27 +175,11 @@ export function useThreadActions({
     if (!cur) return
     if (cur.ephemeral) {
       useRightPanelStore.getState().removeThreadPanel(cur.id)
-      const nextInSpace = threadsRef.current.find((t) => t.space === activeSpaceRef.current && !t.archived)
-      if (nextInSpace) {
-        await selectThread(nextInSpace.id)
-      } else {
-        detachCurrentStream()
-        setCurrentThread(null)
-        setSelectedDocumentBanksState([])
-      }
+      await switchToNextActiveThread()
       return
     }
     await deleteThreadById(cur.id)
-  }, [
-    activeSpaceRef,
-    currentThreadRef,
-    deleteThreadById,
-    detachCurrentStream,
-    selectThread,
-    setCurrentThread,
-    setSelectedDocumentBanksState,
-    threadsRef,
-  ])
+  }, [currentThreadRef, deleteThreadById, switchToNextActiveThread])
 
   const updateThreadWorkspace = useCallback(
     async (workspacePath: string) => {
@@ -229,32 +188,18 @@ export function useThreadActions({
       if (!proj) return
       await updatePreferences({ defaultWorkspace: proj.rootPath })
       if (!cur || cur.ephemeral) return
-      const res = await fetch(`/api/threads/${cur.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workspacePath: proj.rootPath,
-          projectId: proj.id,
-        }),
+      const res = await patchThread(cur.id, {
+        workspacePath: proj.rootPath,
+        projectId: proj.id,
       }).catch(() => null)
       if (res?.ok) {
         const updated = (await res.json()) as Thread
-        setCurrentThread((prev) =>
-          prev?.id === cur.id
-            ? { ...prev, workspacePath: updated.workspacePath, projectId: updated.projectId }
-            : prev
-        )
-        setThreads((prev) =>
-          prev.map((t) =>
-            t.id === updated.id
-              ? { ...t, workspacePath: updated.workspacePath, projectId: updated.projectId }
-              : t
-          )
-        )
+        applyThreadPatch(updated.id, { workspacePath: updated.workspacePath, projectId: updated.projectId })
       } else toast.error("Could not update the thread workspace")
     },
-    [addProject, currentThreadRef, setCurrentThread, setThreads, updatePreferences]
+    [addProject, applyThreadPatch, currentThreadRef, updatePreferences]
   )
+
   return {
     unsettleThreadById,
     deleteThreadById,

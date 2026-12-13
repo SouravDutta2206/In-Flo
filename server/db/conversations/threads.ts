@@ -3,15 +3,21 @@ import { v4 as uuidv4 } from "uuid"
 import type { AgentMessage, MessagePart, SourceItem } from "@/shared/contracts/chat/messages"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
 import type { Thread } from "@/shared/contracts/threads"
-import { dynamicUpdate, stmt, type SqlParam } from "@/server/db/core/statements"
+import {
+  dynamicUpdate,
+  getDefaultWorkspaceFallback,
+  nowIso,
+  runInTransaction,
+  safeJsonParse,
+  stmt,
+  toInt,
+  toJson,
+  type SqlParam,
+} from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { getDefaultWorkspaceFallback } from "@/server/db/core/database-paths"
-import { nowIso, safeJsonParse, toInt, toJson } from "@/server/db/core/serialization"
-import { runInTransaction } from "@/server/db/core/transactions"
-import { computeThreadUsageTelemetry } from "@/server/db/runs/usage"
 import { listCheckpointsForThread } from "@/server/db/recovery/checkpoints"
 import { listQueuedMessages } from "@/server/db/runs/queue"
-import { listRunsForThread } from "@/server/db/runs/runs"
+import { computeThreadUsageTelemetry, listRunsForThread } from "@/server/db/runs/runs"
 import { getSettingValue } from "@/server/db/settings/preferences"
 import { listProjects, getProject, getProjectByPath } from "@/server/db/projects/projects"
 
@@ -111,7 +117,7 @@ export function listThreads(
   }
 
   const sql = `
-    SELECT t.*, (SELECT MAX(m.created_at) FROM messages m WHERE m.thread_id = t.id) AS last_message_at
+    SELECT t.*, (SELECT MAX(m.created_at) FROM messages m WHERE m.thread_id = t.id AND COALESCE(m.rolled_back, 0) = 0) AS last_message_at
     FROM threads t ${where}
     ORDER BY COALESCE(t.pinned, 0) DESC, COALESCE(last_message_at, t.updated_at) DESC ${limitClause}
   `
@@ -133,6 +139,11 @@ export function getThreadRecentMessages(
      ) ORDER BY created_at ASC, rowid ASC`
   ).all(threadId, safeLimit) as Array<{ id: string; role: string; content: string; created_at: string }>
   return rows.map((r) => ({ id: r.id, role: r.role, content: r.content, createdAt: r.created_at }))
+}
+
+export function getThreadById(threadId: string): Thread | null {
+  const row = stmt(getDb(), "SELECT * FROM threads WHERE id = ?").get(threadId) as ThreadRow | undefined
+  return row ? mapThread(row) : null
 }
 
 export function getThreadWithMessages(threadId: string): Thread | null {
@@ -268,6 +279,15 @@ export function createThread(opts?: {
 export function updateThreadMetadata(id: string, updates: ThreadMetadataUpdates): Thread | null {
   const db = getDb()
   const updated = runInTransaction(db, () => {
+    const prevClearRow =
+      updates.contextClearedAfterOrdinal !== undefined
+        ? (stmt(
+            db,
+            "SELECT context_cleared_after_ordinal, context_clear_ordinals_json FROM threads WHERE id = ?"
+          ).get(id) as
+            | { context_cleared_after_ordinal?: number | null; context_clear_ordinals_json?: string | null }
+            | undefined)
+        : undefined
     const row = dynamicUpdate<ThreadMetadataUpdates, ThreadRow>(
       db,
       "threads",
@@ -292,6 +312,22 @@ export function updateThreadMetadata(id: string, updates: ThreadMetadataUpdates)
       { touchUpdatedAt: true, returning: "*" }
     )
     if (!row) return null
+    if (updates.contextClearedAfterOrdinal !== undefined) {
+      const ord = Number(updates.contextClearedAfterOrdinal || 0)
+      const prevOrd = Number(prevClearRow?.context_cleared_after_ordinal || 0)
+      const parsed = safeJsonParse<number[]>(prevClearRow?.context_clear_ordinals_json, [])
+      const seeded = Array.isArray(parsed) && parsed.length > 0 ? parsed : prevOrd > 0 ? [prevOrd] : []
+      const next = [
+        ...new Set([
+          ...seeded.filter((n) => Number.isFinite(n) && n > 0 && n <= ord),
+          ...(ord > 0 ? [ord] : []),
+        ]),
+      ].sort((a, b) => a - b)
+      stmt(db, "UPDATE threads SET context_clear_ordinals_json = ? WHERE id = ?").run(
+        JSON.stringify(next),
+        id
+      )
+    }
     if (updates.title !== undefined) {
       try {
         stmt(db, "UPDATE messages_fts SET thread_title = ? WHERE thread_id = ?").run(updates.title, id)

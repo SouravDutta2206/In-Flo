@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { CheckCircle2, Copy, ExternalLink, KeyRound, Loader2, LogOut, ShieldAlert, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -36,7 +36,7 @@ function isPhaseActive(phase?: AgentAuthState["phase"] | null): boolean {
   return phase === "starting" || phase === "waiting" || phase === "verifying"
 }
 
-export function AgentAuthenticationSection({
+export const AgentAuthenticationSection = memo(function AgentAuthenticationSection({
   agent,
   onAuthChanged,
   hasSharedApiKey = false,
@@ -179,24 +179,30 @@ export function AgentAuthenticationSection({
     }
   }
 
+  const postAuthAction = async (
+    action: string,
+    body?: Record<string, unknown>
+  ): Promise<{ ok: boolean; data: Record<string, unknown> }> => {
+    const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/auth/${action}`, {
+      method: "POST",
+      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    })
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    return { ok: res.ok, data }
+  }
+
   const handleStart = async () => {
     setSubmitting(true)
     try {
-      // POST /start FIRST so the server transitions to the new flow & revision before /stream opens
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/auth/start`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          methodId: selectedMethodId || undefined,
-          callbackMode: "server",
-        }),
+      const { ok, data } = await postAuthAction("start", {
+        methodId: selectedMethodId || undefined,
+        callbackMode: "server",
       })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
+      if (!ok) {
         setStreamActive(false)
-        toast.error(data.error || "Failed to start sign-in")
-      } else if (data && typeof data === "object" && "phase" in data) {
-        applyIncomingState(data as AgentAuthState)
+        toast.error((data.error as string) || "Failed to start sign-in")
+      } else if ("phase" in data) {
+        applyIncomingState(data as unknown as AgentAuthState)
       }
     } catch {
       setStreamActive(false)
@@ -212,17 +218,9 @@ export function AgentAuthenticationSection({
       return
     }
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/auth/cancel`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ flowId: authState.flowId }),
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data && typeof data === "object" && "phase" in data) {
-        applyIncomingState(data as AgentAuthState)
-      } else {
-        setStreamActive(false)
-      }
+      const { ok, data } = await postAuthAction("cancel", { flowId: authState.flowId })
+      if (ok && "phase" in data) applyIncomingState(data as unknown as AgentAuthState)
+      else setStreamActive(false)
       toast.info("Sign-in cancelled")
     } catch {
       setStreamActive(false)
@@ -233,22 +231,15 @@ export function AgentAuthenticationSection({
     if (!authState?.flowId || !callbackInput.trim()) return
     setSubmitting(true)
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/auth/complete`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          flowId: authState.flowId,
-          callbackUrl: callbackInput.trim(),
-        }),
+      const { ok, data } = await postAuthAction("complete", {
+        flowId: authState.flowId,
+        callbackUrl: callbackInput.trim(),
       })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        toast.error(data.error || "Invalid callback or sign-in code")
+      if (!ok) {
+        toast.error((data.error as string) || "Invalid callback or sign-in code")
       } else {
         setCallbackInput("")
-        if (data && typeof data === "object" && "phase" in data) {
-          applyIncomingState(data as AgentAuthState)
-        }
+        if ("phase" in data) applyIncomingState(data as unknown as AgentAuthState)
       }
     } catch {
       toast.error("Failed to submit callback")
@@ -263,21 +254,13 @@ export function AgentAuthenticationSection({
     const payload = { ...credentialValues }
     setCredentialValues({})
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/auth/respond`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          flowId: authState.flowId,
-          interactionId,
-          response: { type: "credentials", values: payload },
-        }),
+      const { ok, data } = await postAuthAction("respond", {
+        flowId: authState.flowId,
+        interactionId,
+        response: { type: "credentials", values: payload },
       })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        toast.error(data.error || "Failed to submit credentials")
-      } else if (data && typeof data === "object" && "phase" in data) {
-        applyIncomingState(data as AgentAuthState)
-      }
+      if (!ok) toast.error((data.error as string) || "Failed to submit credentials")
+      else if ("phase" in data) applyIncomingState(data as unknown as AgentAuthState)
     } catch {
       toast.error("Failed to submit credentials")
     } finally {
@@ -289,18 +272,13 @@ export function AgentAuthenticationSection({
     setLogoutDialogOpen(false)
     setSubmitting(true)
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/auth/logout`, {
-        method: "POST",
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        toast.error(data.error || "Failed to sign out")
+      const { ok, data } = await postAuthAction("logout")
+      if (!ok) {
+        toast.error((data.error as string) || "Failed to sign out")
       } else {
-        if (data && typeof data === "object" && "phase" in data) {
-          applyIncomingState(data as AgentAuthState)
-        }
+        if ("phase" in data) applyIncomingState(data as unknown as AgentAuthState)
         toast.success(
-          typeof data?.message === "string" && data.message.trim()
+          typeof data.message === "string" && data.message.trim()
             ? data.message
             : `Signed out of ${agent.name}`
         )
@@ -642,4 +620,4 @@ export function AgentAuthenticationSection({
       </Dialog>
     </div>
   )
-}
+})

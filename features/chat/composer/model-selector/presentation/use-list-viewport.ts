@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useCallback } from "react"
 import type { Model } from "@/shared/contracts/models"
-import { modelItemKey } from "@/features/chat/composer/model-selector/catalog/model-key"
+import { modelItemKey } from "@/features/chat/composer/model-selector/catalog/use-model-groups"
 
 interface ListViewportOptions {
   selectedModelObj: Model | null

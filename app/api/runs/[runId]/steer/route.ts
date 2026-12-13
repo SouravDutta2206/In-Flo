@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { removeSteerFromRun, steerRun } from "@/server/agent/interactions/steering"
+import { removeSteerFromRun, steerRun } from "@/server/agent/interactions/run-interactions"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
 
 export const runtime = "nodejs"

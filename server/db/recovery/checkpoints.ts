@@ -1,8 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import type { CheckpointSummary } from "@/shared/contracts/runs/status"
-import { dynamicUpdate, stmt } from "@/server/db/core/statements"
+import { dynamicUpdate, nowIso, safeJsonParse, stmt, toJson } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { nowIso, safeJsonParse, toJson } from "@/server/db/core/serialization"
 
 // ── Checkpoints ──────────────────────────────────────────────────────────────
 

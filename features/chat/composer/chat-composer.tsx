@@ -66,19 +66,23 @@ import type { ComposerCitation } from "@/shared/chat/composer-citation"
 import { getThreadPanelKey, useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 import { cn } from "@/lib/utils"
 import { ACCEPTED_ATTACHMENT_TYPES } from "@/shared/documents/supported-formats"
-import type { ComposerFiles } from "@/features/chat/composer/attachments/composer-files"
-import { EMPTY_FILES } from "@/features/chat/composer/attachments/composer-files"
+import {
+  EMPTY_FILES,
+  useAttachments,
+  useFileDrop,
+  type ComposerFiles,
+} from "@/features/chat/composer/attachments/use-attachments"
 import { useCommandMenu } from "@/features/chat/composer/editor/use-command-menu"
-import { useAttachments } from "@/features/chat/composer/attachments/use-attachments"
 import { usePromptStash } from "@/features/chat/composer/editor/use-prompt-stash"
 import { useCommandSelection } from "@/features/chat/composer/editor/use-command-selection"
 import { useEditorShortcuts } from "@/features/chat/composer/editor/use-editor-shortcuts"
-import { useFileDrop } from "@/features/chat/composer/attachments/use-file-drop"
+
+import type { QueuedSteerMessage } from "@/shared/contracts/runs/queue"
+
+const EMPTY_STEERS: QueuedSteerMessage[] = []
 
 interface ChatComposerProps {
   ref?: Ref<ChatComposerHandle>
-  input: string
-  setInput: (value: string) => void
   isSubmitting: boolean
   setIsSubmitting: (value: boolean) => void
   onBankIndicatorClick?: () => void
@@ -86,16 +90,17 @@ interface ChatComposerProps {
 
 export interface ChatComposerHandle {
   insertCitation: (citation: ComposerCitation) => boolean
+  setInput: (value: string) => void
+  appendMention: (mention: string) => void
 }
 
 export function ChatComposer({
   ref,
-  input,
-  setInput,
   isSubmitting,
   setIsSubmitting,
   onBankIndicatorClick,
 }: ChatComposerProps) {
+  const [input, setInput] = useState("")
   const {
     activeSpace,
     settings,
@@ -184,6 +189,8 @@ export function ChatComposer({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const draftsByKeyRef = useRef<Map<string, string>>(new Map())
   const activeDraftKey = currentThread?.id ?? `draft:${activeSpace}`
+  const activeDraftKeyRef = useRef(activeDraftKey)
+  activeDraftKeyRef.current = activeDraftKey
   const prevDraftKeyRef = useRef<string>(activeDraftKey)
   const promotedThreadIdRef = useRef<string | null>(null)
   const [editorSessionKey, setEditorSessionKey] = useState(0)
@@ -215,7 +222,10 @@ export function ChatComposer({
   const [helpDialogOpen, setHelpDialogOpen] = useState(false)
   const [rewind, setRewind] = useState<{ threadId: string; target: number; latest: number } | null>(null)
   const [isRewinding, setIsRewinding] = useState(false)
-  const latestTurn = currentThread?.messages?.reduce((max, m) => Math.max(max, m.runOrdinal ?? 0), 0) ?? 0
+  const latestTurn = useMemo(
+    () => currentThread?.messages?.reduce((max, m) => Math.max(max, m.runOrdinal ?? 0), 0) ?? 0,
+    [currentThread?.messages]
+  )
   const rewindTargetOrdinal =
     rewind && rewind.threadId === currentThread?.id && rewind.latest === latestTurn ? rewind.target : null
 
@@ -271,13 +281,21 @@ export function ChatComposer({
 
   // Pending clarification & approval detection from latest assistant message
   const lastMessage = currentThread?.messages?.[currentThread.messages.length - 1]
-  const pendingAskUser = lastMessage?.parts?.find(
-    (p): p is Extract<NonNullable<typeof lastMessage>["parts"][number], { type: "ask_user" }> =>
-      p.type === "ask_user" && p.status === "pending"
+  const pendingAskUser = useMemo(
+    () =>
+      lastMessage?.parts?.find(
+        (p): p is Extract<NonNullable<typeof lastMessage>["parts"][number], { type: "ask_user" }> =>
+          p.type === "ask_user" && p.status === "pending"
+      ),
+    [lastMessage?.parts]
   )
-  const pendingApproval = lastMessage?.parts?.find(
-    (p): p is Extract<NonNullable<typeof lastMessage>["parts"][number], { type: "tool_call" }> =>
-      p.type === "tool_call" && p.status === "awaiting_approval" && Boolean(p.approvalId)
+  const pendingApproval = useMemo(
+    () =>
+      lastMessage?.parts?.find(
+        (p): p is Extract<NonNullable<typeof lastMessage>["parts"][number], { type: "tool_call" }> =>
+          p.type === "tool_call" && p.status === "awaiting_approval" && Boolean(p.approvalId)
+      ),
+    [lastMessage?.parts]
   )
   const hasPendingQuestions = Boolean(pendingAskUser)
 
@@ -291,6 +309,15 @@ export function ChatComposer({
         setStashMenuOpen(false)
         return true
       },
+      setInput(value) {
+        setInput(value)
+      },
+      appendMention(mention) {
+        setInput((prev) => {
+          const prefix = prev.length > 0 && !/\s$/.test(prev) ? `${prev} ` : prev
+          return `${prefix}${mention} `
+        })
+      },
     }),
     [activeDraftKey]
   )
@@ -302,7 +329,15 @@ export function ChatComposer({
 
   const isCurrentThreadGenerating =
     isGenerating && (!activeRunThreadId || activeRunThreadId === currentThread?.id)
-  const visibleQueuedSteers = currentThread?.id && activeRunThreadId === currentThread.id ? queuedSteers : []
+  const visibleQueuedSteers =
+    currentThread?.id && activeRunThreadId === currentThread.id ? queuedSteers : EMPTY_STEERS
+  const handleModelSelectorOpenChange = useCallback((next: boolean) => {
+    setModelSelectorOpen(next)
+    if (!next) setModelSelectorInitialQuery("")
+  }, [])
+  const handleStopRun = useCallback(() => {
+    void stopRun()
+  }, [stopRun])
 
   const isChatSpace = activeSpace === "chat"
   const isCodeSpace = activeSpace === "code"
@@ -563,8 +598,17 @@ export function ChatComposer({
 
   const handleRecallQueuedSteer = useCallback(
     async (steerId: string) => {
+      const originDraftKey = activeDraftKeyRef.current
       const recalled = await removeQueuedSteer(steerId)
       if (!recalled) return
+      if (activeDraftKeyRef.current !== originDraftKey) {
+        const existingDraft = draftsByKeyRef.current.get(originDraftKey) || ""
+        draftsByKeyRef.current.set(
+          originDraftKey,
+          existingDraft.trim() ? `${recalled}\n${existingDraft}` : recalled
+        )
+        return
+      }
       const currentDraft = inputRef.current.trim()
       const nextValue = currentDraft ? `${recalled}\n${inputRef.current}` : recalled
       setInput(nextValue)
@@ -623,20 +667,36 @@ export function ChatComposer({
       }
     }
 
+    const restoreDraftIfEmpty = (originKey: string, originalText: string) => {
+      if (activeDraftKeyRef.current === originKey) {
+        if (!inputRef.current.trim()) {
+          setInput(originalText)
+          draftsByKeyRef.current.set(originKey, originalText)
+          movePromptCursor(originalText.length)
+        }
+      } else if (!(draftsByKeyRef.current.get(originKey) || "").trim()) {
+        draftsByKeyRef.current.set(originKey, originalText)
+      }
+    }
+
     if (canSteer || willQueue) {
       if (isSteering) return
+      const originDraftKey = activeDraftKey
+      const submittedText = input
       setValidationMessage(null)
       setInput("")
-      draftsByKeyRef.current.set(activeDraftKey, "")
+      draftsByKeyRef.current.set(originDraftKey, "")
       setCursorPos(0)
       setHistoryIndex(-1)
       setOriginalInput(null)
       setStashMenuOpen(false)
       setIsSteering(true)
       try {
-        await sendMessage(trimmed, files, willQueue ? { forceQueue: true } : undefined)
+        const accepted = await sendMessage(trimmed, files, willQueue ? { forceQueue: true } : undefined)
+        if (!accepted) restoreDraftIfEmpty(originDraftKey, submittedText)
       } catch (error) {
         console.error("Error steering/queueing message:", error)
+        restoreDraftIfEmpty(originDraftKey, submittedText)
       } finally {
         setIsSteering(false)
         requestAnimationFrame(() => promptEditorRef.current?.focus())
@@ -651,9 +711,12 @@ export function ChatComposer({
       return
     }
 
+    const originDraftKey = activeDraftKey
+    let restoreKey = originDraftKey
+    const submittedText = input
     setValidationMessage(null)
     setInput("")
-    draftsByKeyRef.current.set(activeDraftKey, "")
+    draftsByKeyRef.current.set(originDraftKey, "")
     setCursorPos(0)
     setIsSubmitting(true)
     setHistoryIndex(-1)
@@ -661,20 +724,23 @@ export function ChatComposer({
     setStashMenuOpen(false)
 
     try {
-      await sendMessage(trimmed, files, {
+      const accepted = await sendMessage(trimmed, files, {
         onThreadCreated(threadId) {
           promotedThreadIdRef.current = threadId
-          draftIds.current.delete(activeDraftKey)
+          restoreKey = threadId
+          draftIds.current.delete(originDraftKey)
           setFilesByDraft((prev) => {
-            if (!prev[activeDraftKey]) return prev
-            const next = { ...prev, [threadId]: prev[activeDraftKey] }
-            delete next[activeDraftKey]
+            if (!prev[originDraftKey]) return prev
+            const next = { ...prev, [threadId]: prev[originDraftKey] }
+            delete next[originDraftKey]
             return next
           })
         },
       })
+      if (!accepted) restoreDraftIfEmpty(restoreKey, submittedText)
     } catch (error) {
       console.error("Error sending message:", error)
+      restoreDraftIfEmpty(restoreKey, submittedText)
     } finally {
       setIsSubmitting(false)
     }
@@ -1030,10 +1096,7 @@ export function ChatComposer({
                   <ModelSelector
                     align="end"
                     open={modelSelectorOpen}
-                    onOpenChange={(next) => {
-                      setModelSelectorOpen(next)
-                      if (!next) setModelSelectorInitialQuery("")
-                    }}
+                    onOpenChange={handleModelSelectorOpenChange}
                     initialSearchQuery={modelSelectorInitialQuery}
                   />
 
@@ -1046,7 +1109,7 @@ export function ChatComposer({
                     hasSendableContent={Boolean(input.trim())}
                     disabled={hasPendingQuestions}
                     submitTooltip={submitTooltip}
-                    onStop={() => void stopRun()}
+                    onStop={handleStopRun}
                   />
                 </div>
               </div>
@@ -1090,10 +1153,10 @@ export function ChatComposer({
                 if (rewindTargetOrdinal === null || isCurrentThreadGenerating) return
                 setIsRewinding(true)
                 try {
-                  await rollbackToTurn(rewindTargetOrdinal)
+                  const ok = await rollbackToTurn(rewindTargetOrdinal)
+                  if (ok) setRewind(null)
                 } finally {
                   setIsRewinding(false)
-                  setRewind(null)
                 }
               }}
             >

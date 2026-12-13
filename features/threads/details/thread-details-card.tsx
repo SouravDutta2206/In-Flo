@@ -57,6 +57,56 @@ export interface ThreadDetailsCardContentProps {
   onClosePopover?: () => void
 }
 
+function ContextUsageRow({
+  usageStats,
+}: {
+  usageStats: {
+    estTokens: number
+    maxTokens: number
+    totalSessionTokens: number
+    cacheHitPct: number | null
+    pct: number
+  }
+}) {
+  return (
+    <div className="p-1.5 space-y-0.5">
+      <div
+        title={`~${usageStats.estTokens.toLocaleString()} / ${usageStats.maxTokens.toLocaleString()} tokens${
+          usageStats.totalSessionTokens > 0
+            ? ` · ${usageStats.totalSessionTokens.toLocaleString()} total session tokens`
+            : ""
+        }`}
+        className="flex items-center justify-between gap-2.5 h-8 px-2.5 rounded-lg text-[13px]"
+      >
+        <span className="flex items-center gap-2 text-muted-foreground min-w-0">
+          <Gauge className="h-4 w-4 shrink-0" />
+          <span className="text-xs font-medium text-foreground/90">Context</span>
+          {usageStats.cacheHitPct !== null && (
+            <span
+              title="Prompt cache hit rate across this thread"
+              className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-600 dark:text-emerald-400"
+            >
+              {usageStats.cacheHitPct}% cache
+            </span>
+          )}
+        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="w-16 h-1.5 rounded-full bg-muted overflow-hidden">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all",
+                usageStats.pct > 80 ? "bg-destructive" : usageStats.pct > 55 ? "bg-warning" : "bg-primary"
+              )}
+              style={{ width: `${Math.max(3, usageStats.pct)}%` }}
+            />
+          </div>
+          <span className="text-2xs font-mono text-muted-foreground w-7 text-right">{usageStats.pct}%</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardContentProps) {
   const { activeSpace, currentThread, settings, loadProjects } = useChat((state) => ({
     activeSpace: state.activeSpace,
@@ -170,43 +220,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
           <OpenInPicker workspaceRoot={null} scratch={true} isFile={false} variant="panel" />
         </div>
 
-        <div className="p-1.5 space-y-0.5">
-          <div
-            title={`~${usageStats.estTokens.toLocaleString()} / ${usageStats.maxTokens.toLocaleString()} tokens${
-              usageStats.totalSessionTokens > 0
-                ? ` · ${usageStats.totalSessionTokens.toLocaleString()} total session tokens`
-                : ""
-            }`}
-            className="flex items-center justify-between gap-2.5 h-8 px-2.5 rounded-lg text-[13px]"
-          >
-            <span className="flex items-center gap-2 text-muted-foreground min-w-0">
-              <Gauge className="h-4 w-4 shrink-0" />
-              <span className="text-xs font-medium text-foreground/90">Context</span>
-              {usageStats.cacheHitPct !== null && (
-                <span
-                  title="Prompt cache hit rate across this thread"
-                  className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-600 dark:text-emerald-400"
-                >
-                  {usageStats.cacheHitPct}% cache
-                </span>
-              )}
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="w-16 h-1.5 rounded-full bg-muted overflow-hidden">
-                <div
-                  className={cn(
-                    "h-full rounded-full transition-all",
-                    usageStats.pct > 80 ? "bg-destructive" : usageStats.pct > 55 ? "bg-warning" : "bg-primary"
-                  )}
-                  style={{ width: `${Math.max(3, usageStats.pct)}%` }}
-                />
-              </div>
-              <span className="text-2xs font-mono text-muted-foreground w-7 text-right">
-                {usageStats.pct}%
-              </span>
-            </div>
-          </div>
-        </div>
+        <ContextUsageRow usageStats={usageStats} />
       </div>
     )
   }
@@ -631,43 +645,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
           })()}
 
         {/* Bottom group: Context */}
-        <div className="p-1.5 space-y-0.5">
-          <div
-            title={`~${usageStats.estTokens.toLocaleString()} / ${usageStats.maxTokens.toLocaleString()} tokens${
-              usageStats.totalSessionTokens > 0
-                ? ` · ${usageStats.totalSessionTokens.toLocaleString()} total session tokens`
-                : ""
-            }`}
-            className="flex items-center justify-between gap-2.5 h-8 px-2.5 rounded-lg text-[13px]"
-          >
-            <span className="flex items-center gap-2 text-muted-foreground min-w-0">
-              <Gauge className="h-4 w-4 shrink-0" />
-              <span className="text-xs font-medium text-foreground/90">Context</span>
-              {usageStats.cacheHitPct !== null && (
-                <span
-                  title="Prompt cache hit rate across this thread"
-                  className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-600 dark:text-emerald-400"
-                >
-                  {usageStats.cacheHitPct}% cache
-                </span>
-              )}
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="w-16 h-1.5 rounded-full bg-muted overflow-hidden">
-                <div
-                  className={cn(
-                    "h-full rounded-full transition-all",
-                    usageStats.pct > 80 ? "bg-destructive" : usageStats.pct > 55 ? "bg-warning" : "bg-primary"
-                  )}
-                  style={{ width: `${Math.max(3, usageStats.pct)}%` }}
-                />
-              </div>
-              <span className="text-2xs font-mono text-muted-foreground w-7 text-right">
-                {usageStats.pct}%
-              </span>
-            </div>
-          </div>
-        </div>
+        <ContextUsageRow usageStats={usageStats} />
       </div>
 
       {/* Commit / Commit & Push Dialog */}

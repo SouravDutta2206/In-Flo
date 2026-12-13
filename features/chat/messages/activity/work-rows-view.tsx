@@ -8,10 +8,14 @@ import {
   type ThinkingPart,
   type ToolCallPart,
 } from "@/features/chat/messages/activity/work-summary"
-import { computeDiffStats, formatToolActionLabel } from "@/features/chat/messages/activity/tool-labels"
+import {
+  computeDiffStats,
+  firstMeaningfulLine,
+  formatDurationCompact,
+  formatToolActionLabel,
+} from "@/features/chat/messages/activity/tool-labels"
 
 import { getToolIcon } from "@/features/chat/messages/activity/activity-icons-view"
-import { formatDurationCompact, firstMeaningfulLine } from "@/features/chat/messages/activity/format-activity"
 
 export const ThoughtWorkRow = memo(function ThoughtWorkRow({
   part,
@@ -92,6 +96,10 @@ export const ToolWorkRow = memo(function ToolWorkRow({
   const failed = part.status === "error" || part.status === "denied"
   const { verb, target, filePath } = formatToolActionLabel(part, inProgress)
   const diffStats = useMemo(() => computeDiffStats(part.diff), [part.diff])
+  const diffLines = useMemo(
+    () => (expanded && part.diff ? part.diff.split("\n") : null),
+    [expanded, part.diff]
+  )
   const durationLabel = part.durationMs ? formatDurationCompact(part.durationMs) : ""
   const cat = classifyToolAction(part.name)
 
@@ -204,7 +212,7 @@ export const ToolWorkRow = memo(function ToolWorkRow({
                 </button>
               </div>
               <pre className="p-2 text-[11.5px] leading-relaxed">
-                {part.diff.split("\n").map((line, i) => {
+                {diffLines!.map((line, i) => {
                   const isAdd = line.startsWith("+") && !line.startsWith("+++")
                   const isDel = line.startsWith("-") && !line.startsWith("---")
                   const isHunk = line.startsWith("@@")

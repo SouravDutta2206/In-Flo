@@ -6,12 +6,12 @@ import { NextRequest, NextResponse } from "next/server"
 import { detectFileLanguage } from "@/shared/documents/file-language"
 import { jsonError } from "@/server/http/route-helpers"
 import {
-  ensureValidWorkspace,
+  hasNullByte,
+  readFilePrefix,
   resolveDefaultWorkspaceRoot,
   resolveHostDirectoryPath,
-  resolveWorkspacePath,
   resolveWorkspaceTargetAsync,
-  toRelativePath,
+  writeWorkspaceFileWithConflictCheck,
 } from "@/server/workspace/access/workspace-guard"
 
 export const runtime = "nodejs"
@@ -62,17 +62,6 @@ function detectMediaMeta(
   if (VIDEO_MIME[ext]) return { kind: "video", mimeType: VIDEO_MIME[ext]! }
   if (AUDIO_MIME[ext]) return { kind: "audio", mimeType: AUDIO_MIME[ext]! }
   return ext === "pdf" ? { kind: "pdf", mimeType: "application/pdf" } : null
-}
-
-async function readBufferChunk(filePath: string, maxBytes: number): Promise<Buffer> {
-  const fh = await fsp.open(filePath, "r")
-  try {
-    const buf = Buffer.allocUnsafe(maxBytes)
-    const { bytesRead } = await fh.read(buf, 0, maxBytes, 0)
-    return buf.subarray(0, bytesRead)
-  } finally {
-    await fh.close()
-  }
 }
 
 function parseByteRange(rangeHeader: string, totalSize: number): { start: number; end: number } | null {
@@ -138,7 +127,7 @@ export async function GET(req: NextRequest) {
     if (!resolved) return NextResponse.json({ error: "File not found" }, { status: 404 })
 
     const targetAbs = resolved.absPath
-    const stat = await fsp.stat(targetAbs)
+    const stat = resolved.stat ?? (await fsp.stat(targetAbs))
     if (stat.isDirectory()) {
       return NextResponse.json(
         { error: "Path is a directory, not a file", isDirectory: true, relativePath: resolved.relativePath },
@@ -194,11 +183,9 @@ export async function GET(req: NextRequest) {
     const truncated = stat.size > readLimit
     const bytesToRead = Math.min(stat.size, readLimit)
     const buf =
-      bytesToRead === stat.size
-        ? await fsp.readFile(targetAbs)
-        : await readBufferChunk(targetAbs, bytesToRead)
+      bytesToRead === stat.size ? await fsp.readFile(targetAbs) : await readFilePrefix(targetAbs, bytesToRead)
 
-    if (buf.subarray(0, Math.min(buf.length, 8192)).includes(0)) {
+    if (hasNullByte(buf, 8192)) {
       return NextResponse.json({
         kind: "binary",
         ...base,
@@ -237,27 +224,37 @@ export async function PUT(req: NextRequest) {
     const rawRoot = typeof body.root === "string" ? body.root : ""
     const relPath = typeof body.path === "string" ? body.path : ""
     const content = typeof body.content === "string" ? body.content : null
+    const expectedMtimeMs =
+      typeof body.expectedMtimeMs === "number" && Number.isFinite(body.expectedMtimeMs)
+        ? body.expectedMtimeMs
+        : null
+    const force = body.force === true
     if (!rawRoot || !relPath || content === null) {
       return NextResponse.json({ error: "root, path, and content are required" }, { status: 400 })
     }
 
-    const root = ensureValidWorkspace(rawRoot)
-    const targetAbs = resolveWorkspacePath(root, relPath)
-    try {
-      if (!(await fsp.stat(targetAbs)).isFile())
-        return NextResponse.json({ error: "Target file not found" }, { status: 404 })
-    } catch {
+    const result = await writeWorkspaceFileWithConflictCheck({
+      rawRoot,
+      relPath,
+      content,
+      expectedMtimeMs,
+      force,
+    })
+    if (result.status === "not_found") {
       return NextResponse.json({ error: "Target file not found" }, { status: 404 })
     }
-
-    await fsp.writeFile(targetAbs, content, "utf-8")
-    const stat = await fsp.stat(targetAbs)
-    return NextResponse.json({
-      status: "saved",
-      relativePath: toRelativePath(root, targetAbs),
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-    })
+    if (result.status === "conflict") {
+      return NextResponse.json(
+        {
+          error: "File was modified externally since it was loaded.",
+          conflict: true,
+          currentMtimeMs: result.currentMtimeMs,
+          size: result.size,
+        },
+        { status: 409 }
+      )
+    }
+    return NextResponse.json(result)
   } catch (err) {
     return jsonError(err, "Failed to save file", 400)
   }

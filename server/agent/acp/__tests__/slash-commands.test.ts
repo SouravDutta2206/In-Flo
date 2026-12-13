@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/slash-commands"
+import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/config-options"
 import { enrichCodexSlashCommands } from "@/server/agent/acp/configuration/codex-skills"
 
 test("normalizeAcpAvailableCommands classifies skills, sets wireName, and deduplicates", () => {

@@ -1,10 +1,8 @@
 import { v4 as uuidv4 } from "uuid"
-import type { QueuedTurn } from "@/shared/contracts/runs/queue"
+import type { QueuedSubmissionOptions, QueuedTurn } from "@/shared/contracts/runs/queue"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
-import { stmt } from "@/server/db/core/statements"
+import { nowIso, runInTransaction, safeJsonParse, stmt, toInt } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { nowIso, safeJsonParse, toInt } from "@/server/db/core/serialization"
-import { runInTransaction } from "@/server/db/core/transactions"
 
 // ── Follow-up Queue ──────────────────────────────────────────────────────────
 
@@ -19,6 +17,7 @@ type QueuedRow = {
   target_provider: string | null
   target_model: string | null
   config_overrides_json?: string | null
+  submission_options_json?: string | null
   position: number
   status: string
   created_at: string
@@ -36,6 +35,9 @@ const mapQueued = (r: QueuedRow): QueuedTurn => ({
   webSearch: Boolean(r.web_search),
   configOverrides: r.config_overrides_json
     ? safeJsonParse<Record<string, string> | undefined>(r.config_overrides_json, undefined)
+    : undefined,
+  submissionOptions: r.submission_options_json
+    ? safeJsonParse<QueuedSubmissionOptions | undefined>(r.submission_options_json, undefined)
     : undefined,
   position: Number(r.position),
   createdAt: r.created_at,
@@ -60,6 +62,7 @@ export function enqueueMessage(opts: {
   targetProvider?: string | null
   targetModel?: string | null
   configOverrides?: Record<string, string>
+  submissionOptions?: QueuedSubmissionOptions
 }): QueuedTurn {
   const db = getDb()
   const id = uuidv4()
@@ -67,6 +70,10 @@ export function enqueueMessage(opts: {
   const overridesJson =
     opts.configOverrides && Object.keys(opts.configOverrides).length > 0
       ? JSON.stringify(opts.configOverrides)
+      : null
+  const submissionOptionsJson =
+    opts.submissionOptions && Object.keys(opts.submissionOptions).length > 0
+      ? JSON.stringify(opts.submissionOptions)
       : null
   const position = runInTransaction(db, () => {
     const posRow = stmt(
@@ -78,8 +85,8 @@ export function enqueueMessage(opts: {
       db,
       `INSERT INTO queued_messages (
         id, thread_id, content, files_json, target_agent_id, target_provider, target_model, config_overrides_json,
-        deep_research, web_search, position, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
+        submission_options_json, deep_research, web_search, position, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
     ).run(
       id,
       opts.threadId,
@@ -89,6 +96,7 @@ export function enqueueMessage(opts: {
       opts.targetProvider ?? null,
       opts.targetModel ?? null,
       overridesJson,
+      submissionOptionsJson,
       toInt(opts.deepResearch),
       toInt(opts.webSearch),
       nextPos,
@@ -107,6 +115,7 @@ export function enqueueMessage(opts: {
     targetProvider: opts.targetProvider ?? null,
     targetModel: opts.targetModel ?? null,
     configOverrides: opts.configOverrides,
+    submissionOptions: opts.submissionOptions,
     position,
     createdAt: now,
   }

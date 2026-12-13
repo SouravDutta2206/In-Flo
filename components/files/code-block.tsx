@@ -1,117 +1,67 @@
 "use client"
 
-import React, { isValidElement, useMemo, useState } from "react"
+import React, { isValidElement, memo, useMemo, useState } from "react"
 import { Check, Copy, WrapText } from "lucide-react"
 import { FileEntryIcon } from "@/components/files/file-entry-icon"
-import { highlightCodeToLines } from "@/components/files/prism-highlighter"
+import { highlightCodeToHtml } from "@/components/files/prism-highlighter"
 import { cn } from "@/lib/utils"
 
-const LANGUAGE_FILE_HINT: Record<string, string> = {
-  ts: "file.ts",
-  typescript: "file.ts",
-  tsx: "file.tsx",
-  js: "file.js",
-  javascript: "file.js",
-  jsx: "file.jsx",
-  mjs: "file.js",
-  cjs: "file.js",
-  py: "file.py",
-  python: "file.py",
-  json: "file.json",
-  css: "file.css",
-  scss: "file.scss",
-  html: "file.html",
-  xml: "file.xml",
-  svg: "file.svg",
-  md: "file.md",
-  markdown: "file.md",
-  mdx: "file.mdx",
-  sh: "script.sh",
-  bash: "script.sh",
-  zsh: "script.sh",
-  shell: "script.sh",
-  ps1: "script.ps1",
-  powershell: "script.ps1",
-  rs: "main.rs",
-  rust: "main.rs",
-  go: "main.go",
-  java: "Main.java",
-  kt: "Main.kt",
-  kotlin: "Main.kt",
-  c: "main.c",
-  cpp: "main.cpp",
-  cs: "Program.cs",
-  csharp: "Program.cs",
-  sql: "query.sql",
-  yml: "config.yml",
-  yaml: "config.yaml",
-  toml: "config.toml",
-  docker: "Dockerfile",
-  dockerfile: "Dockerfile",
-  diff: "changes.diff",
-  graphql: "schema.graphql",
-  rb: "app.rb",
-  ruby: "app.rb",
-  php: "index.php",
-  swift: "App.swift",
-  dart: "main.dart",
-  lua: "init.lua",
-  makefile: "Makefile",
-}
-
-const LANGUAGE_LABELS: Record<string, string> = {
-  ts: "TypeScript",
-  typescript: "TypeScript",
-  tsx: "TSX",
-  js: "JavaScript",
-  javascript: "JavaScript",
-  jsx: "JSX",
-  py: "Python",
-  python: "Python",
-  json: "JSON",
-  css: "CSS",
-  scss: "SCSS",
-  html: "HTML",
-  xml: "XML",
-  svg: "SVG",
-  md: "Markdown",
-  markdown: "Markdown",
-  mdx: "MDX",
-  sh: "Shell",
-  bash: "Bash",
-  zsh: "Zsh",
-  shell: "Shell",
-  ps1: "PowerShell",
-  powershell: "PowerShell",
-  rs: "Rust",
-  rust: "Rust",
-  go: "Go",
-  java: "Java",
-  kt: "Kotlin",
-  kotlin: "Kotlin",
-  c: "C",
-  cpp: "C++",
-  cs: "C#",
-  csharp: "C#",
-  sql: "SQL",
-  yml: "YAML",
-  yaml: "YAML",
-  toml: "TOML",
-  docker: "Dockerfile",
-  dockerfile: "Dockerfile",
-  diff: "Diff",
-  graphql: "GraphQL",
-  rb: "Ruby",
-  ruby: "Ruby",
-  php: "PHP",
-  swift: "Swift",
-  dart: "Dart",
-  lua: "Lua",
-  makefile: "Makefile",
-  text: "Text",
-  txt: "Text",
-  plain: "Text",
-  plaintext: "Text",
+// [displayLabel, iconFilenameHint]
+const LANGUAGE_META: Readonly<Record<string, readonly [string, string]>> = {
+  typescript: ["TypeScript", "file.ts"],
+  ts: ["TypeScript", "file.ts"],
+  tsx: ["TSX", "file.tsx"],
+  javascript: ["JavaScript", "file.js"],
+  js: ["JavaScript", "file.js"],
+  mjs: ["JavaScript", "file.js"],
+  cjs: ["JavaScript", "file.js"],
+  jsx: ["JSX", "file.jsx"],
+  python: ["Python", "file.py"],
+  py: ["Python", "file.py"],
+  json: ["JSON", "file.json"],
+  css: ["CSS", "file.css"],
+  scss: ["SCSS", "file.scss"],
+  html: ["HTML", "file.html"],
+  xml: ["XML", "file.xml"],
+  svg: ["SVG", "file.svg"],
+  markdown: ["Markdown", "file.md"],
+  md: ["Markdown", "file.md"],
+  mdx: ["MDX", "file.mdx"],
+  sh: ["Shell", "script.sh"],
+  shell: ["Shell", "script.sh"],
+  bash: ["Bash", "script.sh"],
+  zsh: ["Zsh", "script.sh"],
+  powershell: ["PowerShell", "script.ps1"],
+  ps1: ["PowerShell", "script.ps1"],
+  rust: ["Rust", "main.rs"],
+  rs: ["Rust", "main.rs"],
+  go: ["Go", "main.go"],
+  java: ["Java", "Main.java"],
+  kotlin: ["Kotlin", "Main.kt"],
+  kt: ["Kotlin", "Main.kt"],
+  c: ["C", "main.c"],
+  cpp: ["C++", "main.cpp"],
+  csharp: ["C#", "Program.cs"],
+  cs: ["C#", "Program.cs"],
+  sql: ["SQL", "query.sql"],
+  yaml: ["YAML", "config.yaml"],
+  yml: ["YAML", "config.yml"],
+  toml: ["TOML", "config.toml"],
+  dockerfile: ["Dockerfile", "Dockerfile"],
+  docker: ["Dockerfile", "Dockerfile"],
+  diff: ["Diff", "changes.diff"],
+  graphql: ["GraphQL", "schema.graphql"],
+  ruby: ["Ruby", "app.rb"],
+  rb: ["Ruby", "app.rb"],
+  php: ["PHP", "index.php"],
+  swift: ["Swift", "App.swift"],
+  dart: ["Dart", "main.dart"],
+  lua: ["Lua", "init.lua"],
+  makefile: ["Makefile", "Makefile"],
+  text: ["Text", "code.txt"],
+  txt: ["Text", "code.txt"],
+  plain: ["Text", "code.txt"],
+  plaintext: ["Text", "code.txt"],
 }
 
 function extractTextFromReactNode(node: React.ReactNode): string {
@@ -125,37 +75,40 @@ function extractTextFromReactNode(node: React.ReactNode): string {
 }
 
 function isPlainTextLanguage(lang: string): boolean {
-  const lower = lang.toLowerCase()
-  return !lower || lower === "text" || lower === "txt" || lower === "plain" || lower === "plaintext"
+  return !lang || lang === "text" || lang === "txt" || lang === "plain" || lang === "plaintext"
 }
 
-export interface MarkdownCodeBlockProps {
+interface MarkdownCodeBlockProps {
   code: string
   language?: string
   title?: string
   className?: string
 }
 
-export function MarkdownCodeBlock({ code, language = "text", title, className }: MarkdownCodeBlockProps) {
+const MarkdownCodeBlock = memo(function MarkdownCodeBlock({
+  code,
+  language = "text",
+  title,
+  className,
+}: MarkdownCodeBlockProps) {
   const [copied, setCopied] = useState(false)
   const [wrap, setWrap] = useState(false)
 
   const normalizedLang = (language || "text").trim().toLowerCase()
+  const meta = LANGUAGE_META[normalizedLang]
+  const trimmedTitle = title?.trim()
   const displayTitle =
-    title?.trim() ||
-    LANGUAGE_LABELS[normalizedLang] ||
-    (normalizedLang && normalizedLang !== "text" ? normalizedLang : "Code")
-  const iconHint = title?.trim() || LANGUAGE_FILE_HINT[normalizedLang] || "code.txt"
+    trimmedTitle || meta?.[0] || (normalizedLang && normalizedLang !== "text" ? normalizedLang : "Code")
+  const iconHint = trimmedTitle || meta?.[1] || "code.txt"
   const plain = isPlainTextLanguage(normalizedLang)
 
   // Strip a single trailing newline typical of fenced blocks so there's no blank ghost line
   const trimmedCode = code.endsWith("\n") ? code.slice(0, -1) : code
 
-  const highlightedHtml = useMemo(() => {
-    if (plain) return null
-    const lines = highlightCodeToLines(trimmedCode, normalizedLang)
-    return lines.join("\n")
-  }, [trimmedCode, normalizedLang, plain])
+  const highlightedHtml = useMemo(
+    () => (plain ? null : highlightCodeToHtml(trimmedCode, normalizedLang)),
+    [trimmedCode, normalizedLang, plain]
+  )
 
   const handleCopy = async () => {
     if (typeof navigator === "undefined" || !navigator.clipboard) return
@@ -177,7 +130,6 @@ export function MarkdownCodeBlock({ code, language = "text", title, className }:
       data-wrap={wrap ? "true" : "false"}
       data-language={normalizedLang || "text"}
     >
-      {/* T3 Code MarkdownCodeBlockFrame header */}
       <div className="chat-markdown-codeblock-header flex h-8 items-center justify-between gap-2 border-b border-border/45 px-3 select-none">
         <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
           <FileEntryIcon pathValue={iconHint} kind="file" className="h-3.5 w-3.5 shrink-0" />
@@ -212,7 +164,6 @@ export function MarkdownCodeBlock({ code, language = "text", title, className }:
         </div>
       </div>
 
-      {/* Syntax-highlighted or plain pre block */}
       <pre className="inflo-code-view overflow-x-auto">
         {highlightedHtml !== null ? (
           <code
@@ -225,13 +176,13 @@ export function MarkdownCodeBlock({ code, language = "text", title, className }:
       </pre>
     </div>
   )
-}
+})
 
 interface MarkdownPreProps extends React.HTMLAttributes<HTMLPreElement> {
   children?: React.ReactNode
 }
 
-export function MarkdownPre({ children }: MarkdownPreProps) {
+export const MarkdownPre = memo(function MarkdownPre({ children }: MarkdownPreProps) {
   let language = "text"
   let title: string | undefined
   let codeText = ""
@@ -243,9 +194,7 @@ export function MarkdownPre({ children }: MarkdownPreProps) {
   ) {
     const cls = children.props.className || ""
     const langMatch = /language-([^\s]+)/i.exec(cls)
-    if (langMatch?.[1]) {
-      language = langMatch[1]
-    }
+    if (langMatch?.[1]) language = langMatch[1]
     const meta = children.props.node?.data?.meta
     if (typeof meta === "string") {
       const titleMatch = /(?:title|filename)=["']?([^"'\s]+)["']?/i.exec(meta)
@@ -257,4 +206,4 @@ export function MarkdownPre({ children }: MarkdownPreProps) {
   }
 
   return <MarkdownCodeBlock code={codeText} language={language} title={title} />
-}
+})

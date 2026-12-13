@@ -13,6 +13,7 @@ import {
   IGNORED_DIR_GLOBS,
   IGNORED_DIRS,
   ensureValidWorkspace,
+  filterPathsWithinWorkspace,
   resolveWorkspacePath,
   toRelativePath,
 } from "@/server/workspace/access/workspace-guard"
@@ -34,6 +35,12 @@ const SHELL_BIN = IS_WIN
 const makePatch = (rel: string, prev: string, next: string) =>
   createTwoFilesPatch(rel, rel, prev, next, "before", "after", { context: 3 })
 const readOptionalUtf8 = (abs: string) => fs.readFile(abs, "utf-8").catch(() => "")
+
+function assertSafeRelativeGlob(pattern: string, errorMessage: string): void {
+  if (path.isAbsolute(pattern) || /^[a-zA-Z]:/.test(pattern) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(pattern)) {
+    throw new Error(errorMessage)
+  }
+}
 
 function applyFileEdit(prev: string, oldText: string, newText: string, replaceAll: boolean) {
   if (!oldText) return { ok: false as const, reason: "empty" as const, count: 0 }
@@ -163,13 +170,7 @@ export function createCodingTools(workspaceRoot: string): AgentTool[] {
       }),
       async execute(_id, params) {
         const limit = clampInt(params.limit, 100, 1, 300)
-        if (
-          path.isAbsolute(params.pattern) ||
-          /^[a-zA-Z]:/.test(params.pattern) ||
-          /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(params.pattern)
-        ) {
-          throw new Error("Glob pattern must stay within the workspace root.")
-        }
+        assertSafeRelativeGlob(params.pattern, "Glob pattern must stay within the workspace root.")
         const rawMatches = await fg(params.pattern, {
           cwd: root,
           ignore: IGNORED_DIR_GLOBS,
@@ -177,14 +178,7 @@ export function createCodingTools(workspaceRoot: string): AgentTool[] {
           onlyFiles: true,
           followSymbolicLinks: false,
         })
-        const matches = rawMatches.filter((m) => {
-          try {
-            resolveWorkspacePath(root, m)
-            return true
-          } catch {
-            return false
-          }
-        })
+        const matches = await filterPathsWithinWorkspace(root, rawMatches)
         const sliced = matches.slice(0, limit)
         const text =
           sliced.length > 0
@@ -259,14 +253,8 @@ export function createCodingTools(workspaceRoot: string): AgentTool[] {
         let filePaths: string[]
         if (stat.isFile()) filePaths = stat.size <= MAX_GREP_FILE_BYTES ? [searchBase] : []
         else {
-          if (
-            params.glob &&
-            (path.isAbsolute(params.glob) ||
-              /^[a-zA-Z]:/.test(params.glob) ||
-              /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(params.glob))
-          ) {
-            throw new Error("Glob filter must stay within the workspace root.")
-          }
+          if (params.glob)
+            assertSafeRelativeGlob(params.glob, "Glob filter must stay within the workspace root.")
           const entries = await fg(params.glob ? `**/${params.glob}` : "**/*", {
             cwd: searchBase,
             ignore: IGNORED_DIR_GLOBS,

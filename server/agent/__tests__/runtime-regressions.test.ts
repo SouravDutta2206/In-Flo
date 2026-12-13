@@ -18,7 +18,7 @@ const db = await import("@/server/db")
 const { getRunManager } = await import("@/server/agent/runs/run-manager")
 const { registerBackendResolver } = await import("@/server/agent/backend")
 const { BuiltinPiBackend } = await import("@/server/agent/builtin/builtin-backend")
-const { steerRun, removeSteerFromRun } = await import("@/server/agent/interactions/steering")
+const { steerRun, removeSteerFromRun } = await import("@/server/agent/interactions/run-interactions")
 const { indexChatAttachment } = await import("@/server/rag/documents")
 const backend = new BuiltinPiBackend()
 registerBackendResolver((id) => (id === backend.id ? backend : null))
@@ -409,4 +409,682 @@ test("getEarliestActiveCheckpoint finds the next active checkpoint after rolling
   const earliest = db.getEarliestActiveCheckpoint(thread.id)
   assert.equal(earliest?.id, cp2.id)
   assert.equal(earliest?.gitRefBefore, "refs/inflo/checkpoints/before-2")
+})
+
+test("deleting a message during async compaction prevents stale transcript commit", async (t) => {
+  const { runEpochCompaction } = await import("@/server/agent/builtin/compaction/compaction")
+  const thread = db.createThread()
+  const session = db.getOrCreateAgentSession({
+    threadId: thread.id,
+    agentId: "builtin",
+    driverKind: "builtin",
+    workspacePath: null,
+  })
+  let lastUserId = ""
+  for (let i = 1; i <= 6; i++) {
+    const r = db.createRun({
+      threadId: thread.id,
+      agentId: "builtin",
+      ordinal: i,
+      model: "mock-runtime",
+      provider: "ollama",
+      status: "completed",
+    })
+    lastUserId = db.addMessage(thread.id, {
+      role: "user",
+      content: `turn ${i} secret`,
+      parts: [],
+      runId: r.id,
+    }).id
+    db.addMessage(thread.id, { role: "assistant", content: `reply ${i}`, parts: [], runId: r.id })
+  }
+
+  const gate = Promise.withResolvers<void>()
+  mockChat(t, async () => {
+    await gate.promise
+    return { content: "Compacted summary" }
+  })
+
+  const pending = runEpochCompaction({ threadId: thread.id, provider: "ollama", modelId: "mock-runtime" })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.ok(db.deleteMessagePair(thread.id, lastUserId))
+  gate.resolve()
+
+  const compacted = await pending
+  assert.equal(compacted, null)
+  assert.equal(db.getAgentSession(thread.id, "builtin")?.id, session.id)
+  assert.equal(db.getAgentSession(thread.id, "builtin")?.builtinTranscriptJson, null)
+  assert.equal(db.getLatestCompaction(thread.id), null)
+})
+
+test("cancelling an expired explicit runId does not cancel a newer active run on the same thread", async (t) => {
+  const threadId = db.createThread().id
+  const release = Promise.withResolvers<void>()
+  t.mock.method(backend, "startTurn", async (input: TurnStartInput) => {
+    if (input.userContent === "run-b") {
+      await Promise.race([
+        release.promise,
+        new Promise<void>((resolve) =>
+          input.signal.addEventListener("abort", () => resolve(), { once: true })
+        ),
+      ])
+    }
+    return { status: input.signal.aborted ? "cancelled" : "completed" }
+  })
+
+  const runA = await start(turn(threadId, "run-a"))
+  await runA.done
+  const runB = await start(turn(threadId, "run-b"))
+
+  assert.equal(await manager.cancelRunByRequest(runA.runId, threadId), false)
+  assert.equal(runB.abortController.signal.aborted, false)
+
+  assert.equal(await manager.cancelRunByRequest("starting", threadId), true)
+  assert.equal(runB.abortController.signal.aborted, true)
+  release.resolve()
+  await runB.done
+})
+
+test("queued messages preserve original approvalPolicy when settings become more permissive", async (t) => {
+  const inputs: TurnStartInput[] = []
+  const release = Promise.withResolvers<void>()
+  const nextDone = Promise.withResolvers<void>()
+  t.mock.method(backend, "startTurn", async (input: TurnStartInput) => {
+    inputs.push(input)
+    if (inputs.length === 1) await release.promise
+    else nextDone.resolve()
+    return { status: "completed" }
+  })
+
+  const threadId = db.createThread().id
+  const first = await start({ ...turn(threadId, "first"), approvalPolicy: "ask" })
+  const queued = await manager.dispatchTurn({
+    ...turn(threadId, "queued-safe"),
+    forceQueue: true,
+    approvalPolicy: "ask",
+  })
+  assert.equal(queued.status, "queued")
+
+  db.updateAppPreferences({ approvalPolicy: "auto-all" })
+  release.resolve()
+  await first.done
+  await nextDone.promise
+  await manager.getLiveRun(threadId)?.done
+  assert.equal(inputs[1]?.approvalPolicy, "ask")
+})
+
+test("deleting messages clears external native_session_id and supersedes pending handoffs", () => {
+  const thread = db.createThread({ space: "code", workspacePath: dir })
+  const u1 = db.addMessage(thread.id, { role: "user", content: "hello", parts: [] })
+  db.addMessage(thread.id, { role: "assistant", content: "world", parts: [] })
+  const session = db.getOrCreateAgentSession({
+    threadId: thread.id,
+    agentId: "claude-code",
+    driverKind: "acp",
+    workspacePath: dir,
+  })
+  db.updateAgentSession(session.id, { nativeSessionId: "old-native", lastSyncedRunOrdinal: 1 })
+  assert.ok(db.deleteMessagePair(thread.id, u1.id))
+  const after = db.getAgentSession(thread.id, "claude-code")
+  assert.equal(after?.nativeSessionId, null)
+  assert.equal(after?.lastSyncedRunOrdinal, 0)
+})
+
+test("subdirectory checkpoint rollback preserves sibling files outside workspace and fails when unlink fails", async (t) => {
+  const { execFileSync } = await import("node:child_process")
+  const { createCheckpointHooks, rollbackThreadToOrdinal } =
+    await import("@/server/agent/recovery/checkpoints")
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-cp-repo-"))
+  try {
+    const projectA = path.join(repoDir, "project-a")
+    fs.mkdirSync(projectA, { recursive: true })
+    fs.writeFileSync(path.join(projectA, "a.txt"), "v1")
+    fs.writeFileSync(path.join(repoDir, "other.txt"), "sibling-v1")
+    execFileSync("git", ["init"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["add", "-A"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir, stdio: "ignore" })
+
+    const hooks = createCheckpointHooks()
+    const thread = db.createThread({ space: "code", workspacePath: projectA })
+    const r1 = db.createRun({
+      threadId: thread.id,
+      agentId: "builtin",
+      ordinal: 1,
+      model: "mock",
+      provider: "ollama",
+      status: "completed",
+    })
+    const before1 = await hooks.captureBeforeTurn({
+      threadId: thread.id,
+      runId: r1.id,
+      runOrdinal: 1,
+      workspacePath: projectA,
+    })
+    assert.ok(before1)
+    fs.writeFileSync(path.join(projectA, "a.txt"), "v2")
+    await hooks.captureAfterTurn({
+      ...before1,
+      threadId: thread.id,
+      runId: r1.id,
+      runOrdinal: 1,
+      workspacePath: projectA,
+    })
+
+    // Add a file in project-a and modify a sibling file outside project-a
+    const addedPath = path.join(projectA, "added.txt")
+    fs.writeFileSync(addedPath, "extra")
+    fs.writeFileSync(path.join(repoDir, "other.txt"), "sibling-v2")
+
+    // Inject unlink failure: rollback must reject and NOT mark run rolled back
+    const unlinkMock = t.mock.method(fs, "unlinkSync", (p: fs.PathLike) => {
+      if (String(p).endsWith("added.txt")) throw Object.assign(new Error("EPERM"), { code: "EPERM" })
+      return fs.rmSync(p)
+    })
+    await assert.rejects(() => rollbackThreadToOrdinal(thread.id, 1), /Failed to remove files/)
+    assert.equal(db.listRunsForThread(thread.id)[0].status, "completed")
+    unlinkMock.mock.restore()
+
+    // Normal rollback removes project-a/added.txt while leaving sibling other.txt untouched
+    const res = await rollbackThreadToOrdinal(thread.id, 1)
+    assert.equal(fs.existsSync(addedPath), false)
+    assert.equal(fs.readFileSync(path.join(repoDir, "other.txt"), "utf8"), "sibling-v2")
+    assert.ok(res.removedFiles.some((f) => f.endsWith("project-a/added.txt")))
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true })
+  }
+})
+
+test("workspace file write returns conflict on external modification when expectedMtimeMs is stale", async () => {
+  const { writeWorkspaceFileWithConflictCheck } = await import("@/server/workspace/access/workspace-guard")
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-file-conflict-"))
+  try {
+    const filePath = path.join(wsDir, "note.txt")
+    fs.writeFileSync(filePath, "initial")
+    const initialMtime = fs.statSync(filePath).mtimeMs
+    const later = new Date(initialMtime + 5000)
+    fs.writeFileSync(filePath, "external-edit")
+    fs.utimesSync(filePath, later, later)
+
+    const conflictRes = await writeWorkspaceFileWithConflictCheck({
+      rawRoot: wsDir,
+      relPath: "note.txt",
+      content: "stale-draft",
+      expectedMtimeMs: initialMtime,
+    })
+    assert.equal(conflictRes.status, "conflict")
+    assert.equal(fs.readFileSync(filePath, "utf8"), "external-edit")
+
+    const forceRes = await writeWorkspaceFileWithConflictCheck({
+      rawRoot: wsDir,
+      relPath: "note.txt",
+      content: "forced-draft",
+      expectedMtimeMs: initialMtime,
+      force: true,
+    })
+    assert.equal(forceRes.status, "saved")
+    assert.equal(fs.readFileSync(filePath, "utf8"), "forced-draft")
+  } finally {
+    fs.rmSync(wsDir, { recursive: true, force: true })
+  }
+})
+
+test("rollback after compaction retains all turns after compaction boundary and restores clear ordinal", async () => {
+  const { loadBuiltinTranscriptMessages } = await import("@/server/agent/builtin/compaction/compaction")
+  const thread = db.createThread()
+  let turn2AsstId = ""
+  for (let i = 1; i <= 10; i++) {
+    const r = db.createRun({
+      threadId: thread.id,
+      agentId: "builtin",
+      ordinal: i,
+      model: "mock",
+      provider: "ollama",
+      status: "completed",
+    })
+    db.addMessage(thread.id, { role: "user", content: `turn-${i}`, parts: [], runId: r.id })
+    const asst = db.addMessage(thread.id, { role: "assistant", content: `ans-${i}`, parts: [], runId: r.id })
+    if (i === 2) turn2AsstId = asst.id
+  }
+  db.saveThreadCompaction({
+    threadId: thread.id,
+    compactedThroughMessageId: turn2AsstId,
+    compactedThroughOrdinal: 2,
+    summaryText: "summary through turn 2",
+    estimatedTokens: 20,
+  })
+  db.updateThread(thread.id, { contextClearedAfterOrdinal: 10 })
+
+  db.commitRollbackTransaction(thread.id, 9)
+  const after = db.getThreadWithMessages(thread.id)!
+  assert.equal(after.contextClearedAfterOrdinal, 0)
+  const rebuilt = loadBuiltinTranscriptMessages(null, after.messages || [], db.getLatestCompaction(thread.id))
+  const serialized = JSON.stringify(rebuilt)
+  assert.match(serialized, /summary through turn 2/)
+  for (const n of [3, 4, 5, 6, 7, 8, 9]) assert.match(serialized, new RegExp(`turn-${n}`))
+  assert.doesNotMatch(serialized, /turn-1"|turn-2"|turn-10/)
+})
+
+test("listThreads ignores rolled-back messages for lastMessageAt ordering", () => {
+  const thread = db.createThread()
+  const r1 = db.createRun({
+    threadId: thread.id,
+    agentId: "builtin",
+    ordinal: 1,
+    model: "mock",
+    provider: "ollama",
+    status: "completed",
+  })
+  db.addMessage(thread.id, {
+    role: "user",
+    content: "turn1",
+    parts: [],
+    runId: r1.id,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  })
+  const r2 = db.createRun({
+    threadId: thread.id,
+    agentId: "builtin",
+    ordinal: 2,
+    model: "mock",
+    provider: "ollama",
+    status: "completed",
+  })
+  db.addMessage(thread.id, {
+    role: "user",
+    content: "turn2",
+    parts: [],
+    runId: r2.id,
+    createdAt: "2026-01-02T00:00:00.000Z",
+  })
+  db.commitRollbackTransaction(thread.id, 1)
+  const listed = db.listThreads().find((t) => t.id === thread.id)
+  assert.equal(listed?.lastMessageAt, "2026-01-01T00:00:00.000Z")
+})
+
+test("forced-queue /goal for a disabled agent does not abort an active run and auth command errors are not swallowed", async (t) => {
+  const { getAgentAuthService } = await import("@/server/agent/auth/auth-service")
+  const unknownLogout = await getAgentAuthService().tryHandlePromptCommand(
+    "nonexistent-agent",
+    "/logout",
+    false,
+    true
+  )
+  assert.equal(unknownLogout.handled, false)
+
+  const threadId = db.createThread({ space: "code", workspacePath: dir }).id
+  const release = Promise.withResolvers<void>()
+  t.mock.method(backend, "startTurn", async (input: TurnStartInput) => {
+    await Promise.race([
+      release.promise,
+      new Promise<void>((resolve) => input.signal.addEventListener("abort", () => resolve(), { once: true })),
+    ])
+    return { status: input.signal.aborted ? "cancelled" : "completed" }
+  })
+
+  const active = await start({ ...turn(threadId, "working"), space: "code", workspacePath: dir })
+  const res = await manager.dispatchTurn({
+    ...turn(threadId, "/goal ship it"),
+    space: "code",
+    workspacePath: dir,
+    agentId: "disabled-ext-agent",
+    forceQueue: true,
+  })
+  assert.equal(res.status, "queued")
+  assert.equal(active.abortController.signal.aborted, false)
+  release.resolve()
+  await active.done
+})
+
+test("rollback rejects when thread workspace changed after checkpoint instead of overwriting the new project", async () => {
+  const { execFileSync } = await import("node:child_process")
+  const { createCheckpointHooks, rollbackThreadToOrdinal } =
+    await import("@/server/agent/recovery/checkpoints")
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-cp-switch-"))
+  try {
+    const dirA = path.join(repoDir, "A")
+    const dirB = path.join(repoDir, "B")
+    fs.mkdirSync(dirA, { recursive: true })
+    fs.mkdirSync(dirB, { recursive: true })
+    fs.writeFileSync(path.join(dirA, "test.txt"), "a-v1")
+    fs.writeFileSync(path.join(dirB, "file.txt"), "b-v1")
+    execFileSync("git", ["init"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["add", "-A"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir, stdio: "ignore" })
+
+    const hooks = createCheckpointHooks()
+    const thread = db.createThread({ space: "code", workspacePath: dirA })
+    const r1 = db.createRun({
+      threadId: thread.id,
+      agentId: "builtin",
+      ordinal: 1,
+      model: "mock",
+      provider: "ollama",
+      status: "completed",
+    })
+    const before1 = await hooks.captureBeforeTurn({
+      threadId: thread.id,
+      runId: r1.id,
+      runOrdinal: 1,
+      workspacePath: dirA,
+    })
+    assert.ok(before1)
+    fs.writeFileSync(path.join(dirA, "test.txt"), "a-v2")
+    await hooks.captureAfterTurn({
+      ...before1,
+      threadId: thread.id,
+      runId: r1.id,
+      runOrdinal: 1,
+      workspacePath: dirA,
+    })
+
+    // Switch thread workspace to B and edit B/file.txt
+    db.updateThread(thread.id, { workspacePath: dirB })
+    fs.writeFileSync(path.join(dirB, "file.txt"), "b-v2")
+
+    await assert.rejects(() => rollbackThreadToOrdinal(thread.id, 0), /workspace changed/i)
+    assert.equal(fs.readFileSync(path.join(dirB, "file.txt"), "utf8"), "b-v2")
+    assert.equal(fs.readFileSync(path.join(dirA, "test.txt"), "utf8"), "a-v2")
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true })
+  }
+})
+
+test("concurrent workspace file writes with the same expectedMtimeMs serialize and reject the second with conflict", async () => {
+  const { writeWorkspaceFileWithConflictCheck } = await import("@/server/workspace/access/workspace-guard")
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-concurrent-write-"))
+  try {
+    const filePath = path.join(wsDir, "shared.txt")
+    fs.writeFileSync(filePath, "base")
+    const baseMtime = fs.statSync(filePath).mtimeMs
+
+    const [first, second] = await Promise.all([
+      writeWorkspaceFileWithConflictCheck({
+        rawRoot: wsDir,
+        relPath: "shared.txt",
+        content: "writer-1",
+        expectedMtimeMs: baseMtime,
+      }),
+      writeWorkspaceFileWithConflictCheck({
+        rawRoot: wsDir,
+        relPath: "shared.txt",
+        content: "writer-2",
+        expectedMtimeMs: baseMtime,
+      }),
+    ])
+    const statuses = [first.status, second.status].sort()
+    assert.deepEqual(statuses, ["conflict", "saved"])
+    assert.equal(fs.readFileSync(filePath, "utf8"), first.status === "saved" ? "writer-1" : "writer-2")
+  } finally {
+    fs.rmSync(wsDir, { recursive: true, force: true })
+  }
+})
+
+test("automatic compaction producer excludes precreated current-turn messages and legacy compaction records fall back to ordinal", async (t) => {
+  const { convertHistoryToPiMessages, loadBuiltinTranscriptMessages, runEpochCompaction } =
+    await import("@/server/agent/builtin/compaction/compaction")
+  const thread = db.createThread()
+  db.getOrCreateAgentSession({
+    threadId: thread.id,
+    agentId: "builtin",
+    driverKind: "builtin",
+    workspacePath: null,
+  })
+  let turn6AsstId = ""
+  for (let i = 1; i <= 6; i++) {
+    const r = db.createRun({
+      threadId: thread.id,
+      agentId: "builtin",
+      ordinal: i,
+      model: "mock-runtime",
+      provider: "ollama",
+      status: "completed",
+    })
+    db.addMessage(thread.id, { role: "user", content: `turn-${i}-prompt`, parts: [], runId: r.id })
+    const asst = db.addMessage(thread.id, {
+      role: "assistant",
+      content: `turn-${i}-reply`,
+      parts: [],
+      runId: r.id,
+    })
+    if (i === 6) turn6AsstId = asst.id
+  }
+
+  const priorMessages = db.getThreadWithMessages(thread.id)!.messages!
+  const existingPi = convertHistoryToPiMessages(priorMessages)
+
+  // Precreate Turn 7 messages just like RunManager does before calling run-turn.ts
+  const r7 = db.createRun({
+    threadId: thread.id,
+    agentId: "builtin",
+    ordinal: 7,
+    model: "mock-runtime",
+    provider: "ollama",
+    status: "running",
+  })
+  db.addMessage(thread.id, { role: "user", content: "turn-7-prompt", parts: [], runId: r7.id })
+  db.addMessage(thread.id, { role: "assistant", content: "", parts: [], runId: r7.id })
+
+  mockChat(t, async () => ({ content: "Summary of turns 1-2" }))
+  const compacted = await runEpochCompaction({
+    threadId: thread.id,
+    provider: "ollama",
+    modelId: "mock-runtime",
+    existingMessages: existingPi,
+    sourceMessages: priorMessages,
+  })
+  assert.ok(compacted)
+  assert.equal(compacted.compactedThroughOrdinal, 2)
+
+  // Roll back to turn 6 and verify turns 3..6 are all retained (turn 3 is NOT dropped)
+  db.commitRollbackTransaction(thread.id, 6)
+  const afterRollback = db.getThreadWithMessages(thread.id)!
+  const rebuilt = loadBuiltinTranscriptMessages(
+    null,
+    afterRollback.messages || [],
+    db.getLatestCompaction(thread.id)
+  )
+  const serialized = JSON.stringify(rebuilt)
+  for (const n of [3, 4, 5, 6]) assert.match(serialized, new RegExp(`turn-${n}-prompt`))
+  assert.doesNotMatch(serialized, /turn-1-prompt|turn-2-prompt/)
+
+  // Legacy-shaped record: compactedThroughOrdinal=2 but compactedThroughMessageId mistakenly points to turn 6
+  const legacyRebuilt = loadBuiltinTranscriptMessages(null, afterRollback.messages || [], {
+    summaryText: "Legacy summary of turns 1-2",
+    compactedThroughOrdinal: 2,
+    compactedThroughMessageId: turn6AsstId,
+  })
+  const legacySerialized = JSON.stringify(legacyRebuilt)
+  for (const n of [3, 4, 5, 6]) assert.match(legacySerialized, new RegExp(`turn-${n}-prompt`))
+})
+
+test("migrating legacy context_cleared_after_ordinal backfills history so subsequent clear and rollback restores prior boundary", () => {
+  const legacyDb = new DatabaseSync(":memory:")
+  try {
+    legacyDb.exec(`
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, space TEXT NOT NULL DEFAULT 'chat',
+        context_cleared_after_ordinal INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      INSERT INTO threads (id, title, space, context_cleared_after_ordinal, created_at, updated_at)
+      VALUES ('t-legacy', 'Legacy', 'chat', 2, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+    `)
+    db.initializeDatabase(legacyDb)
+    db.initializeDatabase(legacyDb)
+    const migrated = legacyDb
+      .prepare("SELECT context_clear_ordinals_json FROM threads WHERE id = 't-legacy'")
+      .get() as { context_clear_ordinals_json: string }
+    assert.equal(migrated.context_clear_ordinals_json, "[2]")
+  } finally {
+    legacyDb.close()
+  }
+
+  // Exercise full clear(2) -> clear(7) -> rollback(5) restores 2 on the live DB
+  const thread = db.createThread()
+  db.getDb()
+    .prepare(
+      "UPDATE threads SET context_cleared_after_ordinal = 2, context_clear_ordinals_json = '[]' WHERE id = ?"
+    )
+    .run(thread.id)
+  db.updateThread(thread.id, { contextClearedAfterOrdinal: 7 })
+  db.commitRollbackTransaction(thread.id, 5)
+  assert.equal(db.getThreadById(thread.id)?.contextClearedAfterOrdinal, 2)
+})
+
+test("long conversation compaction summarizes all older turns across multiple passes without dropping turns", async (t) => {
+  const { runEpochCompaction } = await import("@/server/agent/builtin/compaction/compaction")
+  const thread = db.createThread()
+  db.getOrCreateAgentSession({
+    threadId: thread.id,
+    agentId: "builtin",
+    driverKind: "builtin",
+    workspacePath: null,
+  })
+  const pad = "x".repeat(2600)
+  for (let i = 1; i <= 16; i++) {
+    const r = db.createRun({
+      threadId: thread.id,
+      agentId: "builtin",
+      ordinal: i,
+      model: "mock-runtime",
+      provider: "ollama",
+      status: "completed",
+    })
+    db.addMessage(thread.id, { role: "user", content: `TURN_${i}_USER ${pad}`, parts: [], runId: r.id })
+    db.addMessage(thread.id, { role: "assistant", content: `TURN_${i}_ASST ${pad}`, parts: [], runId: r.id })
+  }
+
+  const requests = mockChat(t, async (n) => ({ content: `Merged summary pass ${n}` }))
+  const compacted = await runEpochCompaction({
+    threadId: thread.id,
+    provider: "ollama",
+    modelId: "mock-runtime",
+  })
+  assert.ok(compacted)
+  assert.equal(compacted.compactedThroughOrdinal, 12)
+  assert.ok(requests.length >= 2, `expected multi-pass compaction, got ${requests.length} pass(es)`)
+  const allSummarizerPrompts = requests.map((r) => JSON.stringify(r)).join("\n")
+  for (let i = 1; i <= 12; i++) {
+    assert.match(allSummarizerPrompts, new RegExp(`TURN_${i}_USER`))
+    assert.match(allSummarizerPrompts, new RegExp(`TURN_${i}_ASST`))
+  }
+  const savedTranscript = db.getAgentSession(thread.id, "builtin")?.builtinTranscriptJson || ""
+  for (let i = 13; i <= 16; i++) {
+    assert.match(savedTranscript, new RegExp(`TURN_${i}_USER`))
+  }
+})
+
+test("concurrent workspace saves through a direct path and a junction/symlink share the canonical write lock", async () => {
+  const { writeWorkspaceFileWithConflictCheck } = await import("@/server/workspace/access/workspace-guard")
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-junction-lock-"))
+  try {
+    const folder = path.join(wsDir, "folder")
+    const alias = path.join(wsDir, "alias")
+    fs.mkdirSync(folder, { recursive: true })
+    const filePath = path.join(folder, "file.txt")
+    fs.writeFileSync(filePath, "initial")
+    fs.symlinkSync(folder, alias, process.platform === "win32" ? "junction" : "dir")
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const mtime = fs.statSync(filePath).mtimeMs
+      const [direct, aliased] = await Promise.all([
+        writeWorkspaceFileWithConflictCheck({
+          rawRoot: wsDir,
+          relPath: "folder/file.txt",
+          content: `direct-${attempt}`,
+          expectedMtimeMs: mtime,
+        }),
+        writeWorkspaceFileWithConflictCheck({
+          rawRoot: wsDir,
+          relPath: "alias/file.txt",
+          content: `alias-${attempt}`,
+          expectedMtimeMs: mtime,
+        }),
+      ])
+      assert.deepEqual([direct.status, aliased.status].sort(), ["conflict", "saved"])
+    }
+  } finally {
+    fs.rmSync(wsDir, { recursive: true, force: true })
+  }
+})
+
+test("repeated compaction skips redundant runs and preserves long existing summaries past 3000 chars", async (t) => {
+  const { runEpochCompaction } = await import("@/server/agent/builtin/compaction/compaction")
+  const thread = db.createThread()
+  const session = db.getOrCreateAgentSession({
+    threadId: thread.id,
+    agentId: "builtin",
+    driverKind: "builtin",
+    workspacePath: null,
+  })
+  const addTurn = (ord: number) => {
+    const r = db.createRun({
+      threadId: thread.id,
+      agentId: "builtin",
+      ordinal: ord,
+      model: "mock-runtime",
+      provider: "ollama",
+      status: "completed",
+    })
+    db.addMessage(thread.id, { role: "user", content: `turn-${ord}-u`, parts: [], runId: r.id })
+    db.addMessage(thread.id, { role: "assistant", content: `turn-${ord}-a`, parts: [], runId: r.id })
+  }
+  for (let i = 1; i <= 6; i++) addTurn(i)
+
+  const longSummary = `${"summary-body ".repeat(260)}TAIL_MARKER_3400`
+  const requests = mockChat(t, async (n) => ({ content: n === 1 ? longSummary : "Merged summary v2" }))
+
+  const first = await runEpochCompaction({ threadId: thread.id, provider: "ollama", modelId: "mock-runtime" })
+  assert.ok(first)
+  assert.equal(first.compactedThroughOrdinal, 2)
+  assert.equal(requests.length, 1)
+
+  // Immediate repeat with no new turns must skip redundant compaction
+  const redundant = await runEpochCompaction({
+    threadId: thread.id,
+    provider: "ollama",
+    modelId: "mock-runtime",
+  })
+  assert.equal(redundant, null)
+  assert.equal(requests.length, 1)
+
+  // Add a 7th turn, append it to cached transcript, and compact again: marker past 3,200 chars must be preserved
+  addTurn(7)
+  const cached = JSON.parse(db.getAgentSession(thread.id, "builtin")!.builtinTranscriptJson!)
+  cached.push(
+    { role: "user", content: "turn-7-u", timestamp: Date.now() },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "turn-7-a" }],
+      api: "openai-completions",
+      provider: "ollama",
+      model: "mock-runtime",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "stop",
+      timestamp: Date.now(),
+    }
+  )
+  db.updateAgentSession(session.id, { builtinTranscriptJson: JSON.stringify(cached) })
+
+  const second = await runEpochCompaction({
+    threadId: thread.id,
+    provider: "ollama",
+    modelId: "mock-runtime",
+  })
+  assert.ok(second)
+  assert.equal(second.compactedThroughOrdinal, 3)
+  assert.equal(requests.length, 2)
+  assert.match(JSON.stringify(requests[1]), /TAIL_MARKER_3400/)
+  assert.match(JSON.stringify(requests[1]), /turn-3-u/)
 })

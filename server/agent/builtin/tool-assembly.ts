@@ -11,8 +11,8 @@ import {
   isThreadAutoApproved,
   setThreadAutoApproved,
   waitForApproval,
-} from "@/server/agent/interactions/approvals"
-import { truncateKeepEnds } from "@/server/agent/turns/output-formatting"
+} from "@/server/agent/interactions/run-interactions"
+import { truncateKeepEnds } from "@/server/agent/turns/turn-formatting"
 import { computeCodingDiffPreview, createCodingTools } from "@/server/tools/coding/coding-tools"
 import { createGitReadTools } from "@/server/tools/git/git-tools"
 import { createHtmlRenderTool } from "@/server/tools/rendering/html-tools"
@@ -20,7 +20,7 @@ import { createDocumentTools } from "@/server/tools/documents/document-tools"
 import { createWebTools } from "@/server/tools/web/web-tools"
 import { createMetaTools } from "@/server/tools/shared/meta"
 import { createThreadTools } from "@/server/tools/thread/thread-tools"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+import type { ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 import type {
   ClarificationQuestionInput,
   MessagePart,

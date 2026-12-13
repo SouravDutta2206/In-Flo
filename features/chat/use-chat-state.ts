@@ -1,9 +1,12 @@
 "use client"
 
 import { useRef, useState } from "react"
-import type { AcpConfigOption, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
+import type {
+  AcpConfigOption,
+  ExternalAgentConfig,
+  ApprovalPolicy,
+} from "@/shared/contracts/agents/configuration"
 import type { AgentStartupPhase, ThreadRunStatusSummary } from "@/shared/contracts/runs/status"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
 import type { ToolGroup } from "@/shared/contracts/settings"
 import type { DocumentBank, SelectedDocumentBank } from "@/shared/contracts/documents"
 import type { Project, WorkspaceSpace } from "@/shared/contracts/projects"

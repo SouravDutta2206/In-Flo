@@ -7,7 +7,7 @@ import type {
   PlanStep,
 } from "@/shared/contracts/chat/messages"
 import { normalizeClarificationQuestions } from "@/shared/chat/clarification"
-import { waitForUserAnswers } from "@/server/agent/interactions/questions"
+import { waitForUserAnswers } from "@/server/agent/interactions/run-interactions"
 import { defineTool, textResult } from "@/server/tools/shared/helpers"
 
 const ClarificationOptionSchema = Type.Union([

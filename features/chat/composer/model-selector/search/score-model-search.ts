@@ -1,6 +1,5 @@
-import { getFamilyIdForProvider } from "@/shared/providers/provider-families"
+import { getFamilyIdForProvider, getProviderDisplayName } from "@/shared/providers/provider-families"
 import type { Model } from "@/shared/contracts/models"
-import { getProviderDisplayName } from "@/shared/providers/display-name"
 
 export function scoreModelSearch(
   model: Model,

@@ -23,12 +23,16 @@ import {
   flushFileSave,
   getUnconfirmedFileDraft,
   queueFileSave,
+  syncFileBaseMtime,
 } from "@/features/workspace/preview/editing/file-save-coordinator"
 import { FileBreadcrumbs } from "@/features/workspace/explorer/file-breadcrumbs"
 import { FileBrowserPanel } from "@/features/workspace/explorer/file-browser-panel"
 import { FileEntryIcon } from "@/components/files/file-entry-icon"
 import { FileExplorerPane } from "@/features/workspace/explorer/file-explorer-pane"
-import { OpenInFilePicker, openPathInEditor } from "@/features/workspace/external-editors/open-in-file-picker"
+import {
+  OpenInPicker as OpenInFilePicker,
+  openPathInEditor,
+} from "@/features/workspace/external-editors/open-in-picker"
 import { CodeFileViewer } from "@/features/workspace/preview/viewers/code-file-viewer"
 import { ImageFileViewer } from "@/features/workspace/preview/viewers/image-file-viewer"
 import { TableFileViewer } from "@/features/workspace/preview/viewers/table-file-viewer"
@@ -36,16 +40,33 @@ import { MarkdownFileViewer } from "@/features/workspace/preview/viewers/markdow
 import { PdfFileViewer } from "@/features/workspace/preview/viewers/pdf-file-viewer"
 import { formatFileSize, retainedBreadcrumbTrail } from "@/features/workspace/explorer/file-path"
 import { cn } from "@/lib/utils"
-import {
-  EXPLORER_OPEN_KEY,
-  WORD_WRAP_KEY,
-  RENDER_MARKDOWN_KEY,
-  RENDER_TABLE_KEY,
-  RENDER_HTML_KEY,
-  RENDER_SVG_KEY,
-  readBoolPref,
-  writeBoolPref,
-} from "@/features/workspace/preview/preview-preferences"
+
+const EXPLORER_OPEN_KEY = "inflo:file-explorer-open"
+const WORD_WRAP_KEY = "inflo:file-word-wrap"
+const RENDER_MARKDOWN_KEY = "inflo:render-markdown"
+const RENDER_TABLE_KEY = "inflo:render-table"
+const RENDER_HTML_KEY = "inflo:render-html"
+const RENDER_SVG_KEY = "inflo:render-svg"
+
+function readBoolPref(key: string, fallback: boolean): boolean {
+  if (typeof window === "undefined") return fallback
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (raw === "1" || raw === "true") return true
+    if (raw === "0" || raw === "false") return false
+  } catch {
+    // ignore
+  }
+  return fallback
+}
+
+function writeBoolPref(key: string, value: boolean) {
+  try {
+    window.localStorage.setItem(key, value ? "1" : "0")
+  } catch {
+    // ignore
+  }
+}
 import { ToolbarIconButton } from "@/features/workspace/preview/toolbar-icon-button"
 
 interface FilePayload {
@@ -244,12 +265,12 @@ export function FilePreviewPanel({
           // Preserve an unconfirmed in-flight autosave draft if reopening mid-flush
           const canonicalPath = payload.relativePath || relativePath
           if (!isIndexedFile && workspaceRoot && payload.content !== undefined && !payload.truncated) {
-            const unconfirmed = getUnconfirmedFileDraft({
-              workspaceRoot,
-              relativePath: canonicalPath,
-            })
+            const target = { workspaceRoot, relativePath: canonicalPath }
+            const unconfirmed = getUnconfirmedFileDraft(target)
             if (unconfirmed !== null) {
               payload.content = unconfirmed
+            } else {
+              syncFileBaseMtime(target, payload.mtimeMs)
             }
           }
           setFile(payload)
@@ -379,6 +400,24 @@ export function FilePreviewPanel({
     if (!workspaceRoot || !relativePath || isIndexedFile) return
     flushFileSave({ workspaceRoot, relativePath })
   }, [workspaceRoot, relativePath, isIndexedFile])
+
+  const handleOpenFilePreview = useCallback(
+    (path: string) => {
+      setRenderMarkdownPref(true)
+      writeBoolPref(RENDER_MARKDOWN_KEY, true)
+      setRenderTablePref(true)
+      writeBoolPref(RENDER_TABLE_KEY, true)
+      setRenderHtmlPref(true)
+      writeBoolPref(RENDER_HTML_KEY, true)
+      setRenderSvgPref(true)
+      writeBoolPref(RENDER_SVG_KEY, true)
+      onOpenFile(path)
+    },
+    [onOpenFile]
+  )
+  const handleRefreshSelectedFile = useCallback(() => {
+    setFileRefreshNonce((n) => n + 1)
+  }, [])
 
   const handleCopy = async () => {
     if (!file?.content) return
@@ -749,18 +788,8 @@ export function FilePreviewPanel({
               selectedPath={relativePath}
               selectedPathRevealId={revealRequestId}
               onOpenFile={onOpenFile}
-              onOpenFilePreview={(path) => {
-                setRenderMarkdownPref(true)
-                writeBoolPref(RENDER_MARKDOWN_KEY, true)
-                setRenderTablePref(true)
-                writeBoolPref(RENDER_TABLE_KEY, true)
-                setRenderHtmlPref(true)
-                writeBoolPref(RENDER_HTML_KEY, true)
-                setRenderSvgPref(true)
-                writeBoolPref(RENDER_SVG_KEY, true)
-                onOpenFile(path)
-              }}
-              onRefreshSelectedFile={previewPath ? () => setFileRefreshNonce((n) => n + 1) : undefined}
+              onOpenFilePreview={handleOpenFilePreview}
+              onRefreshSelectedFile={previewPath ? handleRefreshSelectedFile : undefined}
             />
           </FileExplorerPane>
         )}

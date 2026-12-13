@@ -1,7 +1,7 @@
 import {
   getClientSettings,
   getExternalAgent,
-  getThreadWithMessages,
+  getThreadById,
   listExternalAgents,
   listProjects,
   updateExternalAgent,
@@ -90,22 +90,21 @@ function resolveDiscoveryWorkspace(opts?: {
   workspacePath?: string
   sessionWorkspacePath?: string
 }): string | undefined {
-  const candidates = [
-    opts?.workspacePath,
-    opts?.sessionWorkspacePath,
-    opts?.threadId ? getThreadWithMessages(opts.threadId)?.workspacePath : undefined,
-    getClientSettings().defaultWorkspace,
-    listProjects()[0]?.rootPath,
-  ]
-  for (const candidate of candidates) {
-    if (!candidate?.trim()) continue
+  const tryValid = (candidate?: string | null): string | undefined => {
+    if (!candidate?.trim()) return undefined
     try {
       return ensureValidWorkspace(candidate)
     } catch {
-      continue
+      return undefined
     }
   }
-  return undefined
+  return (
+    tryValid(opts?.workspacePath) ??
+    tryValid(opts?.sessionWorkspacePath) ??
+    (opts?.threadId ? tryValid(getThreadById(opts.threadId)?.workspacePath) : undefined) ??
+    tryValid(getClientSettings().defaultWorkspace) ??
+    tryValid(listProjects()[0]?.rootPath)
+  )
 }
 
 /**

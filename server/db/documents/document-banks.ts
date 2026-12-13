@@ -1,8 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import type { DocumentBank } from "@/shared/contracts/documents"
-import { stmt } from "@/server/db/core/statements"
+import { nowIso, stmt } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { nowIso } from "@/server/db/core/serialization"
 
 // ── Document Banks ───────────────────────────────────────────────────────────
 

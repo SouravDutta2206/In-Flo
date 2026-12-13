@@ -15,10 +15,10 @@ import {
   makeAuthStatus,
   makeCliNotInstalledStatus,
   makeUnauthenticatedStatus,
+  runAuthCliProcess,
   tryDisposableAcpLogout,
   unlinkFilesQuietly,
 } from "@/server/agent/auth/flow/auth-helpers"
-import { runAuthCliProcess } from "@/server/agent/auth/flow/cli-auth-runner"
 import {
   ANTIGRAVITY_AMBIENT_STRIP_VARS,
   buildAgentProcessEnv,

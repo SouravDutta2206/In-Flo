@@ -1,14 +1,13 @@
 import { Type } from "typebox"
 import type { AgentTool } from "@/server/agent/engine"
 import { buildContext } from "@/server/rag/retrieval/context"
-import { pageRows, scopedFiles } from "@/server/rag/retrieval/search"
+import { pageRows } from "@/server/rag/retrieval/search"
 import { getDb, stmt, getDocumentBank } from "@/server/db"
 import { formatRagContext, indexFileIntoBank, queryDocuments } from "@/server/rag/documents"
 import type { CitationRegistry } from "@/server/agent/turns/citation-registry"
 import type { SourceItem } from "@/shared/contracts/chat/messages"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
-import { clampInt, defineTool, textResult } from "@/server/tools/shared/helpers"
-import { syncSources } from "@/server/tools/shared/sync-sources"
+import { clampInt, defineTool, syncSources, textResult } from "@/server/tools/shared/helpers"
 
 export function createDocumentTools(opts: {
   selectedBankIds: string[]
@@ -18,8 +17,17 @@ export function createDocumentTools(opts: {
 }): AgentTool[] {
   const selectedBankIds = new Set(opts.selectedBankIds)
   const fileIds = () => opts.attachedFiles.map((f) => f.id)
-  const allowedFile = (id: string) =>
-    scopedFiles({ bankIds: opts.selectedBankIds, fileIds: fileIds() }).find((f) => f.id === id)
+  const allowedFile = (id: string): { id: string; name: string } | undefined => {
+    const attachedIds = fileIds()
+    if (!opts.selectedBankIds.length && !attachedIds.length) return undefined
+    const row = stmt(getDb(), "SELECT id, name, bank_id FROM document_files WHERE id = ?").get(id) as
+      { id: string; name: string; bank_id: string | null } | undefined
+    if (!row) return undefined
+    if (row.bank_id ? selectedBankIds.has(row.bank_id) : attachedIds.includes(row.id)) {
+      return { id: row.id, name: row.name }
+    }
+    return undefined
+  }
   const unavailable = () =>
     textResult("File unavailable. Use list_documents to find an enabled file ID.", { count: 0 })
   function passages(chunks: ReturnType<typeof buildContext>, continuation = "") {

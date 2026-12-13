@@ -1,10 +1,60 @@
 import type { Thread } from "@/shared/contracts/threads"
-import { useCallback } from "react"
+import { useCallback, type DragEvent } from "react"
 import { v4 as uuidv4 } from "uuid"
 import { toast } from "sonner"
 import { isSupportedDocFile } from "@/shared/documents/supported-formats"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
-import type { ComposerFiles } from "@/features/chat/composer/attachments/composer-files"
+
+export interface ComposerFiles {
+  files: UploadedFileContext[]
+  uploadingNames: string[]
+}
+
+export const EMPTY_FILES: ComposerFiles = { files: [], uploadingNames: [] }
+
+export function useFileDrop({
+  uploadSelectedFiles,
+  dragDepthRef,
+  setIsDragOver,
+}: {
+  uploadSelectedFiles: (fileList: File[]) => Promise<void>
+  dragDepthRef: React.RefObject<number>
+  setIsDragOver: React.Dispatch<React.SetStateAction<boolean>>
+}) {
+  const handlePaste = (e: ClipboardEvent) => {
+    const pastedFiles = Array.from(e.clipboardData?.files ?? [])
+    if (pastedFiles.length > 0) {
+      e.preventDefault()
+      void uploadSelectedFiles(pastedFiles)
+    }
+  }
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return
+    e.preventDefault()
+    dragDepthRef.current += 1
+    setIsDragOver(true)
+  }
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = "copy"
+  }
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return
+    e.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setIsDragOver(false)
+  }
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return
+    e.preventDefault()
+    dragDepthRef.current = 0
+    setIsDragOver(false)
+    const dropped = Array.from(e.dataTransfer.files ?? [])
+    if (dropped.length > 0) void uploadSelectedFiles(dropped)
+  }
+  return { handleDragEnter, handleDragOver, handleDragLeave, handleDrop, handlePaste }
+}
 
 interface AttachmentsOptions {
   currentThread: Thread | null
@@ -45,41 +95,46 @@ export function useAttachments({
         uploadingNames: [...prev.uploadingNames, ...supported.map((f) => f.name)],
       }))
 
-      const added: UploadedFileContext[] = []
+      let addedCount = 0
       try {
         for (const file of supported) {
-          const formData = new FormData()
-          formData.append("file", file)
-          if (currentThread?.id && !currentThread.ephemeral) {
-            formData.append("threadId", currentThread.id)
-          } else {
-            const draftId = draftIds.current.get(activeDraftKey) ?? uuidv4()
-            draftIds.current.set(activeDraftKey, draftId)
-            formData.append("draftId", draftId)
+          try {
+            const formData = new FormData()
+            formData.append("file", file)
+            if (currentThread?.id && !currentThread.ephemeral) {
+              formData.append("threadId", currentThread.id)
+            } else {
+              const draftId = draftIds.current.get(activeDraftKey) ?? uuidv4()
+              draftIds.current.set(activeDraftKey, draftId)
+              formData.append("draftId", draftId)
+            }
+
+            const response = await fetch("/api/files/process", {
+              method: "POST",
+              body: formData,
+            })
+
+            if (!response.ok) {
+              const error = await response.json().catch(() => ({}))
+              toast.error(`Failed to index ${file.name}: ${error.error || response.statusText}`)
+              continue
+            }
+
+            const indexed = (await response.json()) as UploadedFileContext
+            addedCount += 1
+            updateFiles((prev) => ({
+              ...prev,
+              files: prev.files.some((f) => f.id === indexed.id) ? prev.files : [...prev.files, indexed],
+            }))
+          } catch (err) {
+            console.error(`Error uploading ${file.name}:`, err)
+            toast.error(`Failed to upload ${file.name}`)
           }
-
-          const response = await fetch("/api/files/process", {
-            method: "POST",
-            body: formData,
-          })
-
-          if (!response.ok) {
-            const error = await response.json().catch(() => ({}))
-            toast.error(`Failed to index ${file.name}: ${error.error || response.statusText}`)
-            continue
-          }
-
-          const indexed = (await response.json()) as UploadedFileContext
-          added.push(indexed)
         }
 
-        if (added.length > 0) {
-          updateFiles((prev) => ({ ...prev, files: [...prev.files, ...added] }))
-          toast.success(`Indexed ${added.length} document${added.length > 1 ? "s" : ""}`)
+        if (addedCount > 0) {
+          toast.success(`Indexed ${addedCount} document${addedCount > 1 ? "s" : ""}`)
         }
-      } catch (err) {
-        console.error("Error uploading files:", err)
-        toast.error("Failed to upload file")
       } finally {
         const doneNames = new Set(supported.map((f) => f.name))
         updateFiles((prev) => ({
@@ -94,13 +149,14 @@ export function useAttachments({
   const handleRemoveFile = useCallback(
     async (file: UploadedFileContext) => {
       try {
-        await fetch(`/api/files/clear?fileId=${encodeURIComponent(file.id)}`, {
+        const res = await fetch(`/api/files/clear?fileId=${encodeURIComponent(file.id)}`, {
           method: "DELETE",
         })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        updateFiles((prev) => ({ ...prev, files: prev.files.filter((f) => f.id !== file.id) }))
       } catch {
-        // ignore
+        toast.error(`Unable to remove ${file.name}`)
       }
-      updateFiles((prev) => ({ ...prev, files: prev.files.filter((f) => f.id !== file.id) }))
     },
     [updateFiles]
   )

@@ -3,8 +3,7 @@ import type { AgentTool } from "@/server/agent/engine"
 import { fetchWebPage, searchWeb } from "@/server/web/search"
 import type { CitationRegistry } from "@/server/agent/turns/citation-registry"
 import type { SourceItem } from "@/shared/contracts/chat/messages"
-import { clampInt, defineTool, textResult } from "@/server/tools/shared/helpers"
-import { syncSources } from "@/server/tools/shared/sync-sources"
+import { clampInt, defineTool, syncSources, textResult } from "@/server/tools/shared/helpers"
 
 export function createWebTools(opts: {
   tavilyApiKey: string

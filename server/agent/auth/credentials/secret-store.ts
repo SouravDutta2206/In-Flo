@@ -32,9 +32,14 @@ function getMasterKey(): Buffer | null {
   return globalForSecrets.__infloMasterKey ?? null
 }
 
+let ensuredSecretsDir: string | null = null
+
 export function getSecretsDir(): string {
   const dir = path.join(getDataDir(), "secrets")
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (ensuredSecretsDir !== dir) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    ensuredSecretsDir = dir
+  }
   return dir
 }
 
@@ -84,7 +89,6 @@ function decryptPayload(buf: Buffer): string | null {
 export function getSecretSync(name: string): string | null {
   const filePath = secretFilePath(name)
   try {
-    if (!fs.existsSync(filePath)) return null
     const buf = fs.readFileSync(filePath)
     return buf.length > 0 ? decryptPayload(buf) : null
   } catch {

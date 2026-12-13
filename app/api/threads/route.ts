@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { createThread, listThreads, updateThread } from "@/server/db"
+import { createThread, listThreads, updateThreadMetadata } from "@/server/db"
+import { jsonError } from "@/server/http/route-helpers"
 import { runGitCommand } from "@/server/workspace/git/git-client"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
 
@@ -31,16 +32,13 @@ export async function POST(req: NextRequest) {
       const branchRes = await runGitCommand(thread.workspacePath, ["rev-parse", "--abbrev-ref", "HEAD"], 2500)
       const branchName = branchRes.ok ? branchRes.stdout.trim() : ""
       if (branchName) {
-        const updated = updateThread(thread.id, { lastEditedBranch: branchName })
-        if (updated) return NextResponse.json(updated)
+        const updated = updateThreadMetadata(thread.id, { lastEditedBranch: branchName })
+        if (updated) return NextResponse.json({ ...updated, messages: [] })
       }
     }
 
     return NextResponse.json(thread)
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create thread" },
-      { status: 500 }
-    )
+    return jsonError(err, "Failed to create thread", 500)
   }
 }

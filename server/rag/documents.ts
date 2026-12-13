@@ -1,4 +1,4 @@
-export { buildChunksFromPages, splitText } from "@/server/rag/ingestion/chunking"
+export { buildChunksFromPages } from "@/server/rag/ingestion/chunking"
 export { extractDocumentPages } from "@/server/documents/extraction/document-pages"
 export { isSupportedDocumentFilename } from "@/shared/documents/supported-formats"
 export { buildFts5Query, queryDocuments } from "@/server/rag/retrieval/search"

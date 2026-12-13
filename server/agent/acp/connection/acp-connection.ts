@@ -18,7 +18,7 @@ import {
   runtimePathJoin,
   runtimeTmpdir,
 } from "@/server/agent/auth/credentials/env-hygiene"
-import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/slash-commands"
+import { normalizeAcpAvailableCommands } from "@/server/agent/acp/configuration/config-options"
 import type { AgentSlashCommand, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 
 export const ANTIGRAVITY_STDOUT_AUTH_PREFIX = "Open the following link to authenticate the ACP server: "

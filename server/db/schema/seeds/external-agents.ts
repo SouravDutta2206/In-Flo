@@ -1,8 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { AgentAuthDriverKind } from "@/shared/contracts/agents/authentication"
 import type { AgentKind } from "@/shared/contracts/agents/configuration"
-import { nowIso } from "@/server/db/core/serialization"
-import { stmt } from "@/server/db/core/statements"
+import { nowIso, stmt } from "@/server/db/core/primitives"
 export const PRESET_EXTERNAL_AGENTS: Array<{
   id: string
   name: string

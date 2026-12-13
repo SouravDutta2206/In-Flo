@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useMemo } from "react"
+import React, { memo, useCallback, useMemo, useRef } from "react"
 import ReactMarkdown, { type Options } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
@@ -18,9 +18,7 @@ import { cn } from "@/lib/utils"
 import { MarkdownPre } from "@/components/files/code-block"
 import { MarkdownTable } from "@/features/chat/messages/rendering/markdown-table"
 import { MarkdownFileLink } from "@/features/chat/messages/rendering/markdown-file-link"
-import { CitationLink } from "@/features/chat/messages/citations/citation-link"
-import { SourcesFooter } from "@/features/chat/messages/citations/sources-footer"
-import { ThinkingBlock } from "@/features/chat/messages/activity/thinking-block"
+import { CitationLink, SourcesFooter } from "@/features/chat/messages/citations/sources-footer"
 import { useChat } from "@/features/chat/use-chat"
 import { getThreadPanelKey } from "@/features/workspace/panel/right-panel-store"
 import {
@@ -31,14 +29,13 @@ import {
 } from "@/features/workspace/external-editors/workspace-file-open"
 import { ComposerCitationLink } from "@/features/chat/messages/citations/assistant-quote-navigation"
 import { parseCitationHref } from "@/shared/chat/composer-citation"
+import type { SourceItem } from "@/shared/contracts/chat/messages"
 
 interface MessageContentProps {
   content: string
   isUser: boolean
-  thinking?: string
   isStreaming?: boolean
-  thinkingDuration?: number
-  sources?: Record<string, import("@/shared/contracts/chat/messages").SourceItem>
+  sources?: Record<string, SourceItem>
   hideSourcesFooter?: boolean
   compact?: boolean
   className?: string
@@ -77,54 +74,72 @@ export function parseWorkspaceFileTarget(raw: string): { path: string; line: num
   return { path: clean.replace(/\\/g, "/"), line }
 }
 
-/**
- * Normalize Markdown content while preserving code blocks and math delimiters.
- * Converts citation markers [N] to markdown links [N](citation:N) when sources exist.
- * For user messages, preserves single line breaks just like T3 Code's lineBreaks mode.
- */
+const HAS_MATH_RE = /\$|\(\(/
+const IDENTITY_URL_TRANSFORM = (url: string) => url
+
 function normalizeMarkdownContent(
   text: string,
   sources?: MessageContentProps["sources"],
   preserveSingleLineBreaks?: boolean
 ): string {
+  const hasSources = Boolean(sources && Object.keys(sources).length > 0)
+  const hasMath = HAS_MATH_RE.test(text)
+  if (!hasMath && !hasSources && !preserveSingleLineBreaks) return text.trim()
+
   const codeBlocks: string[] = []
-  let processedText = text.replace(/```[\s\S]*?```|`[^`\n]+`/g, (match) => {
-    codeBlocks.push(match)
-    return `___CODE${codeBlocks.length - 1}___`
-  })
+  let processedText = text.includes("`")
+    ? text.replace(/```[\s\S]*?```|`[^`\n]+`/g, (match) => {
+        codeBlocks.push(match)
+        return `___CODE${codeBlocks.length - 1}___`
+      })
+    : text
 
   const displayMath: string[] = []
-  processedText = processedText.replace(/\$\$([\s\S]*?)\$\$/g, (match, formula) => {
-    const trimmed = String(formula).trim()
-    displayMath.push(trimmed ? `$$\n${trimmed}\n$$` : match)
-    return `___DISPLAY_MATH${displayMath.length - 1}___`
-  })
-
   const inlineMath: string[] = []
-  processedText = processedText.replace(/\$([^$\n]+?)\$|\(\(([^$\n]+?)\)\)/g, (match, formula1, formula2) => {
-    const formula = (formula1 || formula2 || "").toString()
-    const usesDollar = match.startsWith("$")
-    inlineMath.push(usesDollar ? `$${formula.trim()}$` : `\\(${formula.trim()}\\)`)
-    return `___INLINE_MATH${inlineMath.length - 1}___`
-  })
+  if (hasMath) {
+    processedText = processedText.replace(/\$\$([\s\S]*?)\$\$/g, (match, formula) => {
+      const trimmed = String(formula).trim()
+      displayMath.push(trimmed ? `$$\n${trimmed}\n$$` : match)
+      return `___DISPLAY_MATH${displayMath.length - 1}___`
+    })
 
-  if (sources && Object.keys(sources).length > 0) {
+    processedText = processedText.replace(
+      /\$([^$\n]+?)\$|\(\(([^$\n]+?)\)\)/g,
+      (match, formula1, formula2) => {
+        const formula = (formula1 || formula2 || "").toString()
+        const usesDollar = match.startsWith("$")
+        inlineMath.push(usesDollar ? `$${formula.trim()}$` : `\\(${formula.trim()}\\)`)
+        return `___INLINE_MATH${inlineMath.length - 1}___`
+      }
+    )
+  }
+
+  if (hasSources && sources) {
     processedText = processedText.replace(/\[(\d+)\](?!\()/g, (match, id) => {
       return sources[id] ? `[${id}](citation:${id})` : match
     })
   }
 
   if (preserveSingleLineBreaks) {
-    // Convert single newlines inside paragraphs into Markdown hard breaks (`  \n`)
-    // without disturbing blank lines, list items, headings, blockquotes, or tables.
     processedText = processedText.replace(/([^\n])\n(?![\n#>*\-+`]|\d+\.\s|\|)/g, "$1  \n")
   }
 
-  return processedText
-    .replace(/___DISPLAY_MATH(\d+)___/g, (_m, index) => `\n\n${displayMath[parseInt(index, 10)]}\n\n`)
-    .replace(/___INLINE_MATH(\d+)___/g, (_m, index) => inlineMath[parseInt(index, 10)])
-    .replace(/___CODE(\d+)___/g, (_m, index) => codeBlocks[parseInt(index, 10)])
-    .trim()
+  if (displayMath.length > 0) {
+    processedText = processedText.replace(
+      /___DISPLAY_MATH(\d+)___/g,
+      (_m, index) => `\n\n${displayMath[parseInt(index, 10)]}\n\n`
+    )
+  }
+  if (inlineMath.length > 0) {
+    processedText = processedText.replace(
+      /___INLINE_MATH(\d+)___/g,
+      (_m, index) => inlineMath[parseInt(index, 10)]
+    )
+  }
+  if (codeBlocks.length > 0) {
+    processedText = processedText.replace(/___CODE(\d+)___/g, (_m, index) => codeBlocks[parseInt(index, 10)])
+  }
+  return processedText.trim()
 }
 
 type GitHubAlertKind = "note" | "tip" | "important" | "warning" | "caution"
@@ -177,8 +192,9 @@ interface CodeProps extends React.HTMLAttributes<HTMLElement> {
   children?: React.ReactNode
 }
 
-const remarkPlugins = [remarkGfm, remarkMath]
-const rehypePlugins: Options["rehypePlugins"] = [
+const REMARK_BASE = [remarkGfm]
+const REMARK_MATH = [remarkGfm, remarkMath]
+const REHYPE_MATH: Options["rehypePlugins"] = [
   [
     rehypeKatex,
     {
@@ -190,12 +206,10 @@ const rehypePlugins: Options["rehypePlugins"] = [
   ],
 ]
 
-export function MessageContent({
+export const MessageContent = memo(function MessageContent({
   content,
   isUser,
-  thinking,
   isStreaming,
-  thinkingDuration,
   sources,
   hideSourcesFooter = false,
   compact = false,
@@ -203,61 +217,74 @@ export function MessageContent({
   assistantQuoteSourceId,
   assistantQuoteSection,
 }: MessageContentProps) {
-  const { activeSpace, currentThread, projects, settings } = useChat((state) => ({
-    activeSpace: state.activeSpace,
-    currentThread: state.currentThread,
-    projects: state.projects,
-    settings: state.settings,
-  }))
-  const threadKey = getThreadPanelKey(currentThread?.id, activeSpace)
+  const { activeSpace, threadId, threadWorkspacePath, threadProjectId, projects, defaultWorkspace } = useChat(
+    (state) => ({
+      activeSpace: state.activeSpace,
+      threadId: state.currentThread?.id,
+      threadWorkspacePath: state.currentThread?.workspacePath,
+      threadProjectId: state.currentThread?.projectId,
+      projects: state.projects,
+      defaultWorkspace: state.settings.defaultWorkspace,
+    })
+  )
+  const threadKey = getThreadPanelKey(threadId, activeSpace)
 
   const workspaceRoot = useMemo(() => {
     if (activeSpace !== "code") return null
-    if (currentThread?.workspacePath) return currentThread.workspacePath
-    if (currentThread?.projectId) {
-      const found = projects.find((p) => p.id === currentThread.projectId)
+    if (threadWorkspacePath) return threadWorkspacePath
+    if (threadProjectId) {
+      const found = projects.find((p) => p.id === threadProjectId)
       if (found) return found.rootPath
     }
-    return projects[0]?.rootPath || settings.defaultWorkspace || null
-  }, [
-    activeSpace,
-    currentThread?.workspacePath,
-    currentThread?.projectId,
-    projects,
-    settings.defaultWorkspace,
-  ])
+    return projects[0]?.rootPath || defaultWorkspace || null
+  }, [activeSpace, threadWorkspacePath, threadProjectId, projects, defaultWorkspace])
 
-  const contextPaths = useMemo(
-    () =>
-      activeSpace === "code"
-        ? extractContextualWorkspacePaths(content, currentThread?.messages, workspaceRoot)
-        : [],
-    [activeSpace, content, currentThread?.messages, workspaceRoot]
-  )
+  const contentRef = useRef(content)
+  contentRef.current = content
+  const workspaceRootRef = useRef(workspaceRoot)
+  workspaceRootRef.current = workspaceRoot
+  const sourcesRef = useRef(sources)
+  sourcesRef.current = sources
+
+  const localContextPathsRef = useRef<string[]>([])
+  const localContextCacheKeyRef = useRef<string>("")
+  const getLocalContextPaths = useCallback(() => {
+    if (activeSpace !== "code") return []
+    const key = `${workspaceRootRef.current ?? ""}\0${contentRef.current}`
+    if (localContextCacheKeyRef.current !== key) {
+      localContextCacheKeyRef.current = key
+      localContextPathsRef.current = extractContextualWorkspacePaths(
+        contentRef.current,
+        undefined,
+        workspaceRootRef.current
+      )
+    }
+    return localContextPathsRef.current
+  }, [activeSpace])
 
   const resolveDisplayPath = useCallback(
     (rawPath: string) => {
-      const stripped = stripWorkspacePrefix(rawPath, workspaceRoot)
+      const stripped = stripWorkspacePrefix(rawPath, workspaceRootRef.current)
       if (!stripped.includes("/")) {
-        const contextual = matchContextualPath(stripped, contextPaths)
+        const contextual = matchContextualPath(stripped, getLocalContextPaths())
         if (contextual) return contextual
       }
       return stripped
     },
-    [contextPaths, workspaceRoot]
+    [getLocalContextPaths]
   )
 
   const openWorkspaceFile = useCallback(
     (target: { path: string; line: number | null }) => {
       void openWorkspaceFileResolved({
         threadKey,
-        workspaceRoot,
+        workspaceRoot: workspaceRootRef.current,
         rawPath: target.path,
         line: target.line,
-        contextPaths,
+        contextPaths: getLocalContextPaths(),
       })
     },
-    [contextPaths, threadKey, workspaceRoot]
+    [getLocalContextPaths, threadKey]
   )
 
   const components = useMemo(
@@ -317,11 +344,9 @@ export function MessageContent({
         if (citation) return <ComposerCitationLink citation={citation} />
 
         if (href?.startsWith("citation:")) {
-          const id = href.replace("citation:", "")
-          const source = sources?.[id]
-          if (source) {
-            return <CitationLink id={id} source={source} />
-          }
+          const id = href.slice(9)
+          const source = sourcesRef.current?.[id]
+          if (source) return <CitationLink id={id} source={source} />
         }
         if (activeSpace === "code" && href) {
           const fileTarget = parseWorkspaceFileTarget(href)
@@ -355,13 +380,14 @@ export function MessageContent({
         )
       },
     }),
-    [sources, activeSpace, isUser, resolveDisplayPath, openWorkspaceFile]
+    [activeSpace, isUser, resolveDisplayPath, openWorkspaceFile]
   )
 
   const normalizedContent = useMemo(
     () => normalizeMarkdownContent(content, sources, isUser),
     [content, sources, isUser]
   )
+  const hasMath = HAS_MATH_RE.test(normalizedContent)
 
   return (
     <div
@@ -375,19 +401,11 @@ export function MessageContent({
         className
       )}
     >
-      {!isUser && thinking && (
-        <ThinkingBlock
-          thinking={thinking}
-          isStreaming={Boolean(isStreaming && !content)}
-          thinkingDuration={thinkingDuration}
-        />
-      )}
-
       <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
+        remarkPlugins={hasMath ? REMARK_MATH : REMARK_BASE}
+        rehypePlugins={hasMath ? REHYPE_MATH : undefined}
         components={components}
-        urlTransform={(url) => url}
+        urlTransform={IDENTITY_URL_TRANSFORM}
       >
         {normalizedContent}
       </ReactMarkdown>
@@ -397,4 +415,4 @@ export function MessageContent({
       )}
     </div>
   )
-}
+})

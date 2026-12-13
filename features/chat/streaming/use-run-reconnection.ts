@@ -39,6 +39,7 @@ export function mergeReconnectedThreadMessages(
 
 interface RunReconnectionOptions extends Pick<
   ChatState,
+  | "navigationRef"
   | "currentThreadRef"
   | "setCurrentThread"
   | "attachedStreamRef"
@@ -57,6 +58,7 @@ interface RunReconnectionOptions extends Pick<
 }
 
 export function useRunReconnection({
+  navigationRef,
   currentThreadRef,
   setCurrentThread,
   attachedStreamRef,
@@ -76,6 +78,7 @@ export function useRunReconnection({
       ) {
         return
       }
+      const navigation = navigationRef.current
       detachCurrentStream()
       const controller = new AbortController()
       attachedStreamRef.current = { threadId, runId, controller }
@@ -91,6 +94,7 @@ export function useRunReconnection({
             if (
               !fresh ||
               controller.signal.aborted ||
+              navigation !== navigationRef.current ||
               attachedStreamRef.current?.controller !== controller ||
               currentThreadRef.current?.id !== threadId
             )
@@ -122,12 +126,30 @@ export function useRunReconnection({
             detachCurrentStream()
           }
           // The run may have completed before the stream connected; fetch the settled thread.
-          if (currentThreadRef.current?.id === threadId && !attachedStreamRef.current) {
+          if (
+            navigation === navigationRef.current &&
+            currentThreadRef.current?.id === threadId &&
+            !attachedStreamRef.current
+          ) {
             void fetch(`/api/threads/${threadId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((fresh: Thread | null) => {
-                if (fresh && currentThreadRef.current?.id === threadId && !attachedStreamRef.current) {
-                  setCurrentThread((prev) => (prev?.id === threadId ? fresh : prev))
+                if (
+                  fresh &&
+                  navigation === navigationRef.current &&
+                  currentThreadRef.current?.id === threadId &&
+                  !attachedStreamRef.current
+                ) {
+                  setCurrentThread((prev) =>
+                    prev?.id === threadId
+                      ? {
+                          ...fresh,
+                          ...(prev.queuedMessages !== initialQueue
+                            ? { queuedMessages: prev.queuedMessages, queueHeld: prev.queueHeld }
+                            : {}),
+                        }
+                      : prev
+                  )
                 }
               })
               .catch(() => {})
@@ -158,6 +180,7 @@ export function useRunReconnection({
       consumeRunStream,
       currentThreadRef,
       detachCurrentStream,
+      navigationRef,
       setAttachedRunId,
       setAttachedThreadId,
       setCurrentThread,

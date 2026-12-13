@@ -7,8 +7,20 @@ import {
   type ComposerCommandItem,
   type ComposerTrigger,
 } from "@/features/chat/composer/editor/composer-command-menu"
-import type { WorkspaceTreeEntry } from "@/features/chat/composer/editor/workspace-entry"
-import { splitParentPath } from "@/features/chat/composer/editor/split-parent-path"
+
+interface WorkspaceTreeEntry {
+  name: string
+  relativePath: string
+  type: "dir" | "file"
+}
+
+function splitParentPath(relativePath: string): { basename: string; dir: string } {
+  const normalized = relativePath.replace(/\\/g, "/")
+  const idx = normalized.lastIndexOf("/")
+  return idx < 0
+    ? { basename: normalized, dir: "" }
+    : { basename: normalized.slice(idx + 1), dir: normalized.slice(0, idx) }
+}
 
 interface CommandMenuOptions {
   activeSpace: WorkspaceSpace

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getRunManager } from "@/server/agent/runs/run-manager"
-import { resolveApproval } from "@/server/agent/interactions/approvals"
-import type { ApprovalDecision } from "@/shared/contracts/agents/permissions"
+import { resolveApproval } from "@/server/agent/interactions/run-interactions"
+import type { ApprovalDecision } from "@/shared/contracts/agents/configuration"
 
 export const runtime = "nodejs"
 

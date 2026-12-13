@@ -1,34 +1,138 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
-import { ChevronDown, ChevronRight } from "lucide-react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ChevronDown, ChevronRight, Lightbulb } from "lucide-react"
 import { cn } from "@/lib/utils"
+import type { ApprovalDecision } from "@/shared/contracts/agents/configuration"
+import type { AgentStartupPhase } from "@/shared/contracts/runs/status"
 import { useChat } from "@/features/chat/use-chat"
-import { useActiveWorkspace } from "@/features/workspace/use-active-workspace"
 import { getThreadPanelKey } from "@/features/workspace/panel/right-panel-store"
 import { openWorkspaceFileResolved } from "@/features/workspace/external-editors/workspace-file-open"
-import { WorkLogBlock, WorkLogList } from "@/features/chat/messages/activity/work-log"
+import { ActivityShimmerOverlay, WorkLogBlock, WorkLogList } from "@/features/chat/messages/activity/work-log"
 import { MessageContent } from "@/features/chat/messages/rendering/message-content"
-
 import {
   splitExpandedWorkParts,
   summarizeWorkParts,
+  type ThinkingPart,
   type ToolCallPart,
+  type WorkSectionPart,
 } from "@/features/chat/messages/activity/work-summary"
-import type { WorkingSectionProps } from "@/features/chat/messages/activity/work-parts"
-import { formatDurationCompact } from "@/features/chat/messages/activity/format-activity"
+import {
+  firstMeaningfulLine,
+  formatDurationCompact,
+  formatToolActionLabel,
+} from "@/features/chat/messages/activity/tool-labels"
+import { getToolIcon } from "@/features/chat/messages/activity/activity-icons-view"
 import { ThoughtWorkRow, ToolWorkRow } from "@/features/chat/messages/activity/work-rows-view"
-
 import { PendingApprovalBanner } from "@/features/chat/messages/activity/pending-approval-view"
 import { CollapsibleToolSubGroup } from "@/features/chat/messages/activity/tool-group-view"
-import { LiveActivityPreview } from "@/features/chat/messages/activity/live-activity-view"
 
-/**
- * T3 Code WorkingSection:
- * Houses all consecutive `thinking` and `tool_call` steps into T3 Code's unified
- * `Working for Xs` (live) / `Worked for Xs` (completed collapsible fold) experience.
- */
-export function WorkingSection({
+export interface WorkingSectionProps {
+  parts: WorkSectionPart[]
+  isStreaming: boolean
+  isMessageStreaming?: boolean
+  startedAt?: string
+  totalDurationMs?: number
+  onApprove?: (approvalId: string, decision: ApprovalDecision) => Promise<void>
+}
+
+const LiveActivityPreview = memo(function LiveActivityPreview({
+  part,
+}: {
+  part: ThinkingPart | ToolCallPart
+}) {
+  const isToolRunning = part.type === "tool_call" && part.status === "running"
+  const shouldShimmer = part.type === "thinking" || isToolRunning
+  let rowContent: React.ReactNode
+  if (part.type === "thinking") {
+    rowContent = (
+      <span className="flex min-w-0 items-center gap-2 text-sm text-secondary-label">
+        <Lightbulb className="h-3.5 w-3.5 shrink-0 text-icon-muted" />
+        <span className="truncate">{firstMeaningfulLine(part.text) || "Thinking..."}</span>
+      </span>
+    )
+  } else {
+    const { verb, target } = formatToolActionLabel(part, isToolRunning)
+    rowContent = (
+      <span className="flex min-w-0 items-center gap-2 text-sm text-secondary-label">
+        <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-icon-muted">
+          {getToolIcon(part, isToolRunning)}
+        </span>
+        <span className="truncate">
+          {verb}
+          {target ? ` ${target}` : ""}
+        </span>
+      </span>
+    )
+  }
+
+  return (
+    <div className="relative overflow-hidden py-0.5">
+      {rowContent}
+      {shouldShimmer ? <ActivityShimmerOverlay>{rowContent}</ActivityShimmerOverlay> : null}
+    </div>
+  )
+})
+
+const WorkingHeaderLabel = memo(function WorkingHeaderLabel({
+  isActivelyWorking,
+  startedAt,
+  onlyThinking,
+  hasVisibleParts,
+  computedDurationMs,
+  activeStartupStatus,
+}: {
+  isActivelyWorking: boolean
+  startedAt?: string
+  onlyThinking: boolean
+  hasVisibleParts: boolean
+  computedDurationMs: number
+  activeStartupStatus: { phase: AgentStartupPhase; agentId: string; agentName: string } | null
+}) {
+  const fallbackOriginRef = useRef<number>(Date.now())
+  const [elapsedSec, setElapsedSec] = useState<number>(() => {
+    if (startedAt) {
+      const diff = Date.now() - new Date(startedAt).getTime()
+      if (Number.isFinite(diff) && diff > 0) return Math.floor(diff / 1000)
+    }
+    return 0
+  })
+
+  useEffect(() => {
+    if (!isActivelyWorking) return
+    const parsedStart = startedAt ? new Date(startedAt).getTime() : NaN
+    const origin = Number.isFinite(parsedStart) ? parsedStart : fallbackOriginRef.current
+    const tick = () => {
+      const next = Math.floor(Math.max(0, Date.now() - origin) / 1000)
+      setElapsedSec((prev) => (prev === next ? prev : next))
+    }
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => window.clearInterval(timer)
+  }, [isActivelyWorking, startedAt])
+
+  let label: string
+  if (isActivelyWorking) {
+    if (!hasVisibleParts && activeStartupStatus) {
+      const phaseLabel =
+        activeStartupStatus.phase === "resume"
+          ? `Resuming ${activeStartupStatus.agentName} session`
+          : `Starting ${activeStartupStatus.agentName}`
+      label = elapsedSec >= 1 ? `${phaseLabel} · ${elapsedSec}s` : phaseLabel
+    } else if (onlyThinking && hasVisibleParts) {
+      label = elapsedSec >= 1 ? `Thinking for ${elapsedSec}s` : "Thinking"
+    } else {
+      label = elapsedSec >= 1 ? `Working for ${elapsedSec}s` : "Working"
+    }
+  } else {
+    const dur = formatDurationCompact(computedDurationMs)
+    label = onlyThinking ? (dur ? `Thought for ${dur}` : "Thought") : dur ? `Worked for ${dur}` : "Worked"
+  }
+
+  return <span className={cn("shrink-0", isActivelyWorking && "live-tool-shine")}>{label}</span>
+})
+
+export const WorkingSection = memo(function WorkingSection({
   parts,
   isStreaming,
   isMessageStreaming,
@@ -36,13 +140,33 @@ export function WorkingSection({
   totalDurationMs,
   onApprove,
 }: WorkingSectionProps) {
-  const { activeSpace, currentThreadId, activeStartupStatus } = useChat((state) => ({
+  const {
+    activeSpace,
+    currentThreadId,
+    threadWorkspacePath,
+    threadProjectId,
+    projects,
+    defaultWorkspace,
+    activeStartupStatus,
+  } = useChat((state) => ({
     activeSpace: state.activeSpace,
     currentThreadId: state.currentThread?.id,
+    threadWorkspacePath: state.currentThread?.workspacePath,
+    threadProjectId: state.currentThread?.projectId,
+    projects: state.projects,
+    defaultWorkspace: state.settings.defaultWorkspace,
     activeStartupStatus: state.activeStartupStatus,
   }))
-  const { workspaceRoot } = useActiveWorkspace()
   const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
+  const workspaceRoot = useMemo(() => {
+    if (activeSpace !== "code") return null
+    if (threadWorkspacePath) return threadWorkspacePath
+    if (threadProjectId) {
+      const found = projects.find((p) => p.id === threadProjectId)
+      if (found) return found.rootPath
+    }
+    return projects[0]?.rootPath || defaultWorkspace || null
+  }, [activeSpace, threadWorkspacePath, threadProjectId, projects, defaultWorkspace])
 
   const visibleParts = useMemo(
     () =>
@@ -56,31 +180,7 @@ export function WorkingSection({
   const effectiveMessageStreaming = isMessageStreaming ?? isStreaming
   const hasRunningTool = visibleParts.some((p) => p.type === "tool_call" && p.status === "running")
   const isActivelyWorking = isStreaming || (effectiveMessageStreaming && hasRunningTool)
-
-  // Default: collapsed when finished (T3 Code turn-fold), expanded only if user clicks
   const [expanded, setExpanded] = useState(false)
-
-  // Live elapsed timer while actively working
-  const fallbackOriginRef = useRef<number>(Date.now())
-  const [elapsedMs, setElapsedMs] = useState<number>(() => {
-    if (startedAt) {
-      const diff = Date.now() - new Date(startedAt).getTime()
-      if (Number.isFinite(diff) && diff > 0) return diff
-    }
-    return 0
-  })
-
-  useEffect(() => {
-    if (!isActivelyWorking) return
-    const parsedStart = startedAt ? new Date(startedAt).getTime() : NaN
-    const origin = Number.isFinite(parsedStart) ? parsedStart : fallbackOriginRef.current
-    const tick = () => {
-      setElapsedMs(Math.max(0, Date.now() - origin))
-    }
-    tick()
-    const timer = window.setInterval(tick, 1000)
-    return () => window.clearInterval(timer)
-  }, [isActivelyWorking, startedAt])
 
   const pendingApprovals = useMemo(
     () =>
@@ -93,72 +193,50 @@ export function WorkingSection({
     [effectiveMessageStreaming, visibleParts]
   )
 
-  // Compute aggregate duration from parts or fallback to turn duration
   const computedDurationMs = useMemo(() => {
+    if (isActivelyWorking) return 0
     let sum = 0
     for (const p of visibleParts) {
       if (p.type !== "text" && p.durationMs && p.durationMs > 0) sum += p.durationMs
     }
     if (sum > 0) return sum
-    if (totalDurationMs && totalDurationMs > 0) return totalDurationMs
-    return 0
-  }, [visibleParts, totalDurationMs])
+    return totalDurationMs && totalDurationMs > 0 ? totalDurationMs : 0
+  }, [isActivelyWorking, visibleParts, totalDurationMs])
 
   const onlyThinking = visibleParts.length > 0 && visibleParts.every((p) => p.type === "thinking")
-  const hasFoldedText = useMemo(() => visibleParts.some((p) => p.type === "text"), [visibleParts])
-  const expandedChunks = useMemo(
-    () => (hasFoldedText ? splitExpandedWorkParts(visibleParts) : null),
-    [hasFoldedText, visibleParts]
+  const hasFoldedText = useMemo(
+    () => (expanded ? visibleParts.some((p) => p.type === "text") : false),
+    [expanded, visibleParts]
   )
-  const { summary: summaryText } = useMemo(() => summarizeWorkParts(visibleParts), [visibleParts])
+  const expandedChunks = useMemo(
+    () => (expanded && hasFoldedText ? splitExpandedWorkParts(visibleParts) : null),
+    [expanded, hasFoldedText, visibleParts]
+  )
+  const summaryText = useMemo(
+    () => (isActivelyWorking || onlyThinking ? "" : summarizeWorkParts(visibleParts).summary),
+    [isActivelyWorking, onlyThinking, visibleParts]
+  )
 
-  // Header label matching T3 Code ("Starting {Agent}" / "Resuming {Agent} session" / "Working for Xs" / "Worked for Xs")
-  const headerLabel = useMemo(() => {
-    if (isActivelyWorking) {
-      const sec = Math.floor(elapsedMs / 1000)
-      if (visibleParts.length === 0 && activeStartupStatus) {
-        const phaseLabel =
-          activeStartupStatus.phase === "resume"
-            ? `Resuming ${activeStartupStatus.agentName} session`
-            : `Starting ${activeStartupStatus.agentName}`
-        return sec >= 1 ? `${phaseLabel} · ${sec}s` : phaseLabel
-      }
-      if (onlyThinking && visibleParts.length > 0) {
-        return sec >= 1 ? `Thinking for ${sec}s` : "Thinking"
-      }
-      return sec >= 1 ? `Working for ${sec}s` : "Working"
-    }
-    const dur = formatDurationCompact(computedDurationMs)
-    if (onlyThinking) {
-      return dur ? `Thought for ${dur}` : "Thought"
-    }
-    return dur ? `Worked for ${dur}` : "Worked"
-  }, [
-    isActivelyWorking,
-    elapsedMs,
-    onlyThinking,
-    visibleParts.length,
-    computedDurationMs,
-    activeStartupStatus,
-  ])
-
-  // Latest active tool/thought item for the compact live shimmer line when collapsed during streaming
   const latestLivePart = useMemo(() => {
+    if (!isActivelyWorking || expanded) return null
     for (let i = visibleParts.length - 1; i >= 0; i -= 1) {
       const p = visibleParts[i]
       if (p && p.type !== "text") return p
     }
     return null
-  }, [visibleParts])
+  }, [isActivelyWorking, expanded, visibleParts])
 
-  const handleOpenFile = (filePath: string) => {
-    if (activeSpace !== "code") return
-    void openWorkspaceFileResolved({
-      threadKey,
-      workspaceRoot,
-      rawPath: filePath,
-    })
-  }
+  const handleOpenFile = useCallback(
+    (filePath: string) => {
+      if (activeSpace !== "code") return
+      void openWorkspaceFileResolved({
+        threadKey,
+        workspaceRoot,
+        rawPath: filePath,
+      })
+    },
+    [activeSpace, threadKey, workspaceRoot]
+  )
 
   if (visibleParts.length === 0 && !isActivelyWorking) {
     return null
@@ -166,7 +244,6 @@ export function WorkingSection({
 
   return (
     <div className="mb-1.5" data-working-section="">
-      {/* T3 Code TurnFold / WorkingTimelineRow Header */}
       <div className="border-b border-border/60 pb-2 pt-0.5">
         <div className="flex items-center gap-1.5">
           <button
@@ -175,8 +252,15 @@ export function WorkingSection({
             onClick={() => setExpanded((v) => !v)}
             className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 py-0.5 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
           >
-            <span className={cn("shrink-0", isActivelyWorking && "live-tool-shine")}>{headerLabel}</span>
-            {!isActivelyWorking && summaryText && !onlyThinking ? (
+            <WorkingHeaderLabel
+              isActivelyWorking={isActivelyWorking}
+              startedAt={startedAt}
+              onlyThinking={onlyThinking}
+              hasVisibleParts={visibleParts.length > 0}
+              computedDurationMs={computedDurationMs}
+              activeStartupStatus={isActivelyWorking ? activeStartupStatus : null}
+            />
+            {summaryText ? (
               <span className="truncate text-xs text-muted-foreground/75">· {summaryText}</span>
             ) : null}
             {expanded ? (
@@ -187,15 +271,13 @@ export function WorkingSection({
           </button>
         </div>
 
-        {/* While actively working & collapsed: show live single-line activity row with shimmer */}
-        {isActivelyWorking && !expanded && latestLivePart ? (
+        {latestLivePart ? (
           <div className="mt-1 px-1">
             <LiveActivityPreview part={latestLivePart} />
           </div>
         ) : null}
       </div>
 
-      {/* Expanded WorkLog list housing thoughts, tool calls, and any folded intermediate text */}
       {expanded && visibleParts.length > 0 && (
         <WorkLogBlock layout="group-content">
           {expandedChunks ? (
@@ -265,7 +347,6 @@ export function WorkingSection({
         </WorkLogBlock>
       )}
 
-      {/* Pending approvals always surface visibly outside collapsed fold */}
       {pendingApprovals.length > 0 && onApprove && (
         <div className="mt-2 space-y-2">
           {pendingApprovals.map((part) => (
@@ -275,4 +356,4 @@ export function WorkingSection({
       )}
     </div>
   )
-}
+})

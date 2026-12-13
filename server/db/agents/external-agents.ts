@@ -6,9 +6,8 @@ import type {
   ExternalAgentConfig,
 } from "@/shared/contracts/agents/configuration"
 import type { AgentAuthDriverKind, AgentAuthStatus } from "@/shared/contracts/agents/authentication"
-import { dynamicUpdate, stmt } from "@/server/db/core/statements"
+import { dynamicUpdate, safeJsonParse, stmt, toInt, toJson, toOptJson } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { safeJsonParse, toInt, toJson, toOptJson } from "@/server/db/core/serialization"
 
 // ── External Agents ──────────────────────────────────────────────────────────
 

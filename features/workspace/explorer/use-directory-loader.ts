@@ -118,11 +118,37 @@ export function useDirectoryLoader({
   // Auto-revalidate loaded root & currently expanded directories when workspace refreshes
   useEffect(() => {
     if (refreshTick === 0) return
-    void loadDirectory("", true)
-    const openDirs = Object.keys(expandedRef.current).filter((k) => expandedRef.current[k])
-    for (const dir of openDirs) {
-      void loadDirectory(dir, true)
+    const dirsToRefresh = ["", ...Object.keys(expandedRef.current).filter((k) => expandedRef.current[k])]
+    let cancelled = false
+    void Promise.all(
+      dirsToRefresh.map(async (dirPath) => {
+        try {
+          const params = new URLSearchParams({ root: workspaceRoot, path: dirPath || "." })
+          const res = await fetch(`/api/workspace/tree?${params.toString()}`)
+          if (!res.ok) return null
+          const data = await res.json()
+          return [dirPath, (data.entries || []) as TreeEntry[]] as const
+        } catch {
+          return null
+        }
+      })
+    ).then((results) => {
+      if (cancelled) return
+      setChildrenByDir((prev) => {
+        let changed = false
+        const next = { ...prev }
+        for (const item of results) {
+          if (!item) continue
+          next[item[0]] = item[1]
+          changed = true
+        }
+        return changed ? next : prev
+      })
+      if (results.some((r) => r && r[0] === "")) setRootReady(true)
+    })
+    return () => {
+      cancelled = true
     }
-  }, [refreshTick, loadDirectory, expandedRef])
+  }, [refreshTick, workspaceRoot, expandedRef, setChildrenByDir, setRootReady])
   return { loadDirectory }
 }

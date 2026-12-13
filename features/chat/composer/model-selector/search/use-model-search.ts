@@ -1,9 +1,15 @@
 import { useMemo } from "react"
-import { getAcpSubheading, getApiSubheading } from "@/shared/providers/provider-families"
+import {
+  getAcpSubheading,
+  getApiSubheading,
+  getProviderDisplayName,
+} from "@/shared/providers/provider-families"
 import type { Model } from "@/shared/contracts/models"
-import { getProviderDisplayName } from "@/shared/providers/display-name"
 
-import type { TabBucket, RenderSection } from "@/features/chat/composer/model-selector/catalog/model-groups"
+import type {
+  TabBucket,
+  RenderSection,
+} from "@/features/chat/composer/model-selector/catalog/use-model-groups"
 
 import { scoreModelSearch } from "@/features/chat/composer/model-selector/search/score-model-search"
 

@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import path from "node:path"
 import { RequestError } from "@agentclientprotocol/sdk"
 import { createTwoFilesPatch } from "diff"
@@ -11,8 +12,8 @@ import {
   resolveApproval,
   setThreadAutoApproved,
   waitForApproval,
-} from "@/server/agent/interactions/approvals"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+} from "@/server/agent/interactions/run-interactions"
+import type { ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 import type { RunEvent } from "@/shared/contracts/runs/events"
 
 const MAX_READ_BYTES = 5 * 1024 * 1024
@@ -20,8 +21,12 @@ const DEFAULT_TERMINAL_OUTPUT_LIMIT = 256_000
 const EDIT_TOOL_KINDS = new Set(["edit", "write", "delete", "move"])
 
 /** Confine `targetPath` to `workspacePath` via `realpathSync` on target or nearest existing ancestor. */
-export function resolveSafeWorkspacePath(workspacePath: string, targetPath: string): string {
-  const realRoot = fs.realpathSync(path.resolve(workspacePath))
+export function resolveSafeWorkspacePath(
+  workspacePath: string,
+  targetPath: string,
+  cachedRealRoot?: string
+): string {
+  const realRoot = cachedRealRoot ?? fs.realpathSync(path.resolve(workspacePath))
   const candidate = path.isAbsolute(targetPath)
     ? path.resolve(targetPath)
     : path.resolve(realRoot, targetPath)
@@ -79,6 +84,7 @@ export interface AcpCallbackTurnContext {
 
 export class AcpClientCallbackManager {
   readonly workspacePath: string
+  private cachedRealRoot: string | null = null
   private terminals = new Map<string, ManagedTerminal>()
   private activeTurn: AcpCallbackTurnContext | null = null
   private pendingApprovalCallIds = new Set<string>()
@@ -87,6 +93,11 @@ export class AcpClientCallbackManager {
 
   constructor(workspacePath: string) {
     this.workspacePath = workspacePath
+  }
+
+  private getRealRoot(): string {
+    if (!this.cachedRealRoot) this.cachedRealRoot = fs.realpathSync(path.resolve(this.workspacePath))
+    return this.cachedRealRoot
   }
 
   setActiveTurn(ctx: AcpCallbackTurnContext | null): void {
@@ -119,10 +130,10 @@ export class AcpClientCallbackManager {
     line?: number | null
     limit?: number | null
   }): Promise<{ content: string }> {
-    const safePath = resolveSafeWorkspacePath(this.workspacePath, params.path)
+    const safePath = resolveSafeWorkspacePath(this.workspacePath, params.path, this.getRealRoot())
     let stat: fs.Stats
     try {
-      stat = fs.statSync(safePath)
+      stat = await fsp.stat(safePath)
     } catch {
       throw RequestError.resourceNotFound(params.path)
     }
@@ -133,7 +144,7 @@ export class AcpClientCallbackManager {
         `File exceeds 5 MB read limit (${stat.size} bytes): ${params.path}`
       )
     }
-    const raw = fs.readFileSync(safePath, "utf-8")
+    const raw = await fsp.readFile(safePath, "utf-8")
     if (params.line == null && params.limit == null) return { content: raw }
     const lines = raw.split(/\r?\n/)
     const startIdx = Math.max(0, (params.line ?? 1) - 1)
@@ -142,21 +153,17 @@ export class AcpClientCallbackManager {
   }
 
   async writeTextFile(params: { path: string; content: string }): Promise<{ diff?: string }> {
-    const safePath = resolveSafeWorkspacePath(this.workspacePath, params.path)
+    const safePath = resolveSafeWorkspacePath(this.workspacePath, params.path, this.getRealRoot())
     const relPath = path.relative(this.workspacePath, safePath).replace(/\\/g, "/")
-    const prevContent = fs.existsSync(safePath) ? fs.readFileSync(safePath, "utf-8") : ""
-    fs.mkdirSync(path.dirname(safePath), { recursive: true })
+    const prevContent = await fsp.readFile(safePath, "utf-8").catch(() => "")
+    await fsp.mkdir(path.dirname(safePath), { recursive: true })
     const tmpPath = `${safePath}.${uuidv4().slice(0, 8)}.inflo.tmp`
     try {
-      fs.writeFileSync(tmpPath, params.content, "utf-8")
-      fs.renameSync(tmpPath, safePath)
+      await fsp.writeFile(tmpPath, params.content, "utf-8")
+      await fsp.rename(tmpPath, safePath)
     } catch {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath)
-      } catch {
-        /* ignore */
-      }
-      fs.writeFileSync(safePath, params.content, "utf-8")
+      await fsp.unlink(tmpPath).catch(() => {})
+      await fsp.writeFile(safePath, params.content, "utf-8")
     }
     return {
       diff: createTwoFilesPatch(`a/${relPath}`, `b/${relPath}`, prevContent, params.content, "", "", {

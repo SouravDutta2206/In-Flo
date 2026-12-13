@@ -129,6 +129,7 @@ export function ComposerPromptEditor(props: {
 }) {
   const latest = useRef(props)
   latest.current = props
+  const lastEmittedValueRef = useRef<string | null>(null)
   const { ref, value, disabled, className, placeholder } = props
   const [initialContent] = useState(() => promptDocument(value))
   const editor = useEditor({
@@ -163,7 +164,9 @@ export function ComposerPromptEditor(props: {
     },
     onUpdate({ editor }) {
       const { doc, selection } = editor.state
-      latest.current.onChange(promptText(doc.content), promptText(doc.content, selection.from).length)
+      const nextText = promptText(doc.content)
+      lastEmittedValueRef.current = nextText
+      latest.current.onChange(nextText, promptText(doc.content, selection.from).length)
     },
     onSelectionUpdate({ editor }) {
       const { doc, selection } = editor.state
@@ -176,7 +179,12 @@ export function ComposerPromptEditor(props: {
   }, [disabled, editor])
 
   useLayoutEffect(() => {
-    if (editor && promptText(editor.state.doc.content) !== value) {
+    if (!editor) return
+    if (lastEmittedValueRef.current === value) {
+      lastEmittedValueRef.current = null
+      return
+    }
+    if (promptText(editor.state.doc.content) !== value) {
       editor
         .chain()
         .setMeta("addToHistory", false)

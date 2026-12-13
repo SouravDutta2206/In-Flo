@@ -166,16 +166,17 @@ export async function fetchWebPage(
   const $content = mainSel ? $(mainSel).first() : $("body").first().length ? $("body").first() : $.root()
   $content.find(NOISE_TAGS).remove()
   $content.find("*").each((_, el) => {
-    const $el = $(el),
-      cls = $el.attr("class") || "",
-      id = $el.attr("id") || ""
+    const attribs = (el as unknown as { attribs?: Record<string, string> }).attribs
+    if (!attribs) return
+    const cls = attribs.class || "",
+      id = attribs.id || ""
     if (
       (cls || id) &&
       (NOISE_ATTR_RE.test(cls) || NOISE_ATTR_RE.test(id)) &&
       !CONTENT_KEEP_RE.test(cls) &&
       !CONTENT_KEEP_RE.test(id)
     )
-      $el.remove()
+      $(el).remove()
   })
   $content.find("ul, ol").each((_, el) => {
     const items = $(el).children("li")
@@ -186,18 +187,25 @@ export async function fetchWebPage(
     if (items.length && links / items.length > 0.7) $(el).remove()
   })
   const baseUrl = res.url || url
+  const parentTextLen = new WeakMap<DomNode, number>()
   $content.find("a").each((_, el) => {
     const $a = $(el),
       p = (el as unknown as DomNode).parent,
       pTag = p?.type === "tag" ? (p.name || "").toLowerCase() : ""
-    if (pTag === "li" || pTag === "div" || pTag === "span") {
-      const txt = $a.text().trim(),
-        pTxt = $(p as never)
-          .text()
-          .trim()
-      if (txt && txt.length < 80 && pTxt && txt.length / pTxt.length > 0.9) {
-        $a.remove()
-        return
+    if (p && (pTag === "li" || pTag === "div" || pTag === "span")) {
+      const txt = $a.text().trim()
+      if (txt && txt.length < 80) {
+        let pLen = parentTextLen.get(p)
+        if (pLen === undefined) {
+          pLen = $(p as never)
+            .text()
+            .trim().length
+          parentTextLen.set(p, pLen)
+        }
+        if (pLen > 0 && txt.length / pLen > 0.9) {
+          $a.remove()
+          return
+        }
       }
     }
     const href = ($a.attr("href") || "").trim()

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
 
 const STORAGE_KEY = "pinnedModels"
 
@@ -12,7 +12,6 @@ export function usePinnedModels() {
   const [pinnedModels, setPinnedModels] = useState<string[]>([])
   const [mounted, setMounted] = useState(false)
 
-  // Load pinned models from localStorage on mount
   useEffect(() => {
     setMounted(true)
     const stored = localStorage.getItem(STORAGE_KEY)
@@ -32,39 +31,24 @@ export function usePinnedModels() {
     }
   }, [])
 
-  // Persist pinned models to localStorage when they change
   useEffect(() => {
     if (mounted) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(pinnedModels))
     }
   }, [pinnedModels, mounted])
 
-  /** Toggle pin status of a model. */
+  const pinnedSet = useMemo(() => new Set(pinnedModels), [pinnedModels])
+
   const togglePin = useCallback((provider: string, modelId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
     const key = `${provider}:${modelId}`
-
-    setPinnedModels((prev) => {
-      if (prev.includes(key)) {
-        return prev.filter((k) => k !== key)
-      } else {
-        return [...prev, key]
-      }
-    })
+    setPinnedModels((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
   }, [])
 
-  /** Check if a model is pinned. */
   const isPinned = useCallback(
-    (provider: string, modelId: string) => pinnedModels.includes(`${provider}:${modelId}`),
-    [pinnedModels]
+    (provider: string, modelId: string) => pinnedSet.has(`${provider}:${modelId}`),
+    [pinnedSet]
   )
 
-  return {
-    pinnedModels,
-    mounted,
-    togglePin,
-    isPinned,
-  }
+  return { pinnedModels, mounted, togglePin, isPinned }
 }
-
-export type PinnedModelsHook = ReturnType<typeof usePinnedModels>

@@ -98,12 +98,35 @@ function canonicalizeToolsArray(tools: unknown[]): unknown[] {
   return canonical
 }
 
-const hashValue = (value: unknown): string =>
-  crypto
+const canonicalValueCache = new WeakMap<object, unknown>()
+const hashCacheStripped = new WeakMap<object, string>()
+const hashCacheRaw = new WeakMap<object, string>()
+
+function canonicalizeCached<T>(value: T): T {
+  if (!value || typeof value !== "object") return value
+  const cached = canonicalValueCache.get(value)
+  if (cached !== undefined) return cached as T
+  const canonical = canonicalizeJson(value)
+  canonicalValueCache.set(value, canonical)
+  return canonical
+}
+
+function hashValue(value: unknown, stripMarkers: boolean): string {
+  if (value && typeof value === "object") {
+    const cache = stripMarkers ? hashCacheStripped : hashCacheRaw
+    const cached = cache.get(value)
+    if (cached !== undefined) return cached
+    const payload = JSON.stringify(stripMarkers ? stripCacheMarkers(value) : value)
+    const digest = crypto.createHash("sha256").update(payload).digest("hex").slice(0, 16)
+    cache.set(value, digest)
+    return digest
+  }
+  return crypto
     .createHash("sha256")
-    .update(JSON.stringify(stripCacheMarkers(value)))
+    .update(JSON.stringify(value) ?? "undefined")
     .digest("hex")
     .slice(0, 16)
+}
 
 function clampPromptCacheKey(sessionId?: string): string | undefined {
   const trimmed = sessionId?.trim()
@@ -144,7 +167,7 @@ export function hardenProviderPayload(
   if (Array.isArray(next.tools)) next.tools = canonicalizeToolsArray(next.tools)
 
   if (model.api === "anthropic-messages") {
-    if (next.system !== undefined) next.system = canonicalizeJson(next.system)
+    if (next.system !== undefined) next.system = canonicalizeCached(next.system)
     if (retention !== "none") {
       const cacheControl =
         retention === "long" && compat?.supportsLongCacheRetention !== false
@@ -164,7 +187,7 @@ export function hardenProviderPayload(
   } else if (model.api === "google-generative-ai" && next.config && typeof next.config === "object") {
     const cfg = { ...(next.config as Record<string, unknown>) }
     if (Array.isArray(cfg.tools)) cfg.tools = canonicalizeToolsArray(cfg.tools)
-    if (cfg.systemInstruction !== undefined) cfg.systemInstruction = canonicalizeJson(cfg.systemInstruction)
+    if (cfg.systemInstruction !== undefined) cfg.systemInstruction = canonicalizeCached(cfg.systemInstruction)
     next.config = cfg
   }
 
@@ -237,11 +260,15 @@ export class PrefixStabilityTracker {
   check(sessionId: string | undefined, model: Model<Api>, params: unknown): PrefixDriftEvent | null {
     if (!sessionId || !params || typeof params !== "object" || Array.isArray(params)) return null
     const parts = extractPrefixParts(params as Record<string, unknown>, model.api)
+    const stripMarkers =
+      model.api === "anthropic-messages" ||
+      model.api === "bedrock-converse-stream" ||
+      model.provider === "openrouter"
     const nextSnap: SessionPrefixSnapshot = {
       modelKey: `${model.provider}:${model.id}:${model.api}`,
-      toolsHash: hashValue(parts.tools),
-      systemHash: hashValue(parts.system),
-      messageHashes: parts.messages.map(hashValue),
+      toolsHash: hashValue(parts.tools, stripMarkers),
+      systemHash: hashValue(parts.system, stripMarkers),
+      messageHashes: parts.messages.map((m) => hashValue(m, stripMarkers)),
     }
 
     const prev = this.sessions.get(sessionId)

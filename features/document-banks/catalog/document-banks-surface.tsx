@@ -13,7 +13,7 @@ import {
   X,
   Database,
 } from "lucide-react"
-import { saveBank, deleteBank } from "./bank-api"
+import { saveBank, deleteBank } from "./use-bank-list"
 import { useBankList } from "./use-bank-list"
 import { toast } from "sonner"
 import { useChat } from "@/features/chat/use-chat"

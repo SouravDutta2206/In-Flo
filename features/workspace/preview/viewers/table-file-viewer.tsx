@@ -1,11 +1,12 @@
 "use client"
 
-import { memo, useMemo, useState } from "react"
+import { memo, useDeferredValue, useMemo, useState } from "react"
 import { ArrowDown, ArrowUp, Search, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 const INITIAL_ROW_CAP = 300
 const LOAD_MORE_STEP = 500
+const TABLE_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
 
 function parseDelimited(text: string, delimiter: string): string[][] {
   const rows: string[][] = []
@@ -64,6 +65,7 @@ export const TableFileViewer = memo(function TableFileViewer({
   truncated = false,
 }: TableFileViewerProps) {
   const [filter, setFilter] = useState("")
+  const deferredFilter = useDeferredValue(filter)
   const [sort, setSort] = useState<{ col: number; dir: "asc" | "desc" } | null>(null)
   const [rowCap, setRowCap] = useState(INITIAL_ROW_CAP)
 
@@ -74,9 +76,10 @@ export const TableFileViewer = memo(function TableFileViewer({
     () => Math.max(header.length, ...dataRows.slice(0, 50).map((r) => r.length), 0),
     [header, dataRows]
   )
+  const colIndices = useMemo(() => Array.from({ length: colCount }, (_, i) => i), [colCount])
 
   const filteredRows = useMemo(() => {
-    const q = filter.trim().toLowerCase()
+    const q = deferredFilter.trim().toLowerCase()
     const base = dataRows.map((cells, i) => ({ rowNum: i + 1, cells }))
     const matching = q ? base.filter((r) => r.cells.some((c) => c.toLowerCase().includes(q))) : base
 
@@ -91,9 +94,9 @@ export const TableFileViewer = memo(function TableFileViewer({
       if (av !== "" && bv !== "" && Number.isFinite(an) && Number.isFinite(bn)) {
         return (an - bn) * mult
       }
-      return av.localeCompare(bv, undefined, { numeric: true, sensitivity: "base" }) * mult
+      return TABLE_COLLATOR.compare(av, bv) * mult
     })
-  }, [dataRows, filter, sort])
+  }, [dataRows, deferredFilter, sort])
 
   const toggleSort = (colIdx: number) => {
     setSort((prev) => {
@@ -196,7 +199,7 @@ export const TableFileViewer = memo(function TableFileViewer({
                 <td className="sticky left-0 z-1 border-b border-r border-border/60 bg-background px-2 py-1.5 text-right font-mono text-2xs text-muted-foreground/70 tabular-nums select-none">
                   {item.rowNum}
                 </td>
-                {Array.from({ length: colCount }, (_, colIdx) => {
+                {colIndices.map((colIdx) => {
                   const val = item.cells[colIdx] ?? ""
                   return (
                     <td

@@ -25,7 +25,6 @@ export default function WorkspaceShell() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [filePickerOpen, setFilePickerOpen] = useState(false)
-  const [input, setInput] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quoteRequest, setQuoteRequest] = useState<AssistantQuote | null>(null)
   const composerRef = useRef<ChatComposerHandle>(null)
@@ -45,13 +44,14 @@ export default function WorkspaceShell() {
   const openFile = useRightPanelStore((s) => s.openFile)
   const closeActiveSurface = useRightPanelStore((s) => s.closeActiveSurface)
 
-  const toggleSidebar = () => {
+  const toggleSidebar = useCallback(() => {
     if (typeof window !== "undefined" && window.innerWidth < 768) {
       setMobileSidebarOpen((v) => !v)
     } else {
       setSidebarOpen((v) => !v)
     }
-  }
+  }, [])
+  const closeMobileSidebar = useCallback(() => setMobileSidebarOpen(false), [])
 
   // Keyboard shortcuts for Command Palette & Right Panel surfaces
   useEffect(() => {
@@ -114,10 +114,7 @@ export default function WorkspaceShell() {
     const onInsertMention = (e: Event) => {
       const mention = (e as CustomEvent<{ mention?: string }>).detail?.mention
       if (!mention) return
-      setInput((prev) => {
-        const prefix = prev.length > 0 && !/\s$/.test(prev) ? `${prev} ` : prev
-        return `${prefix}${mention} `
-      })
+      composerRef.current?.appendMention(mention)
     }
     const onOpenPicker = () => {
       if (activeSpace === "code") setFilePickerOpen(true)
@@ -130,9 +127,16 @@ export default function WorkspaceShell() {
     }
   }, [activeSpace])
 
-  const handleSentenceClick = (sentence: string) => {
-    setInput(sentence)
-  }
+  const handleSentenceClick = useCallback((sentence: string) => {
+    composerRef.current?.setInput(sentence)
+  }, [])
+  const handleBankIndicatorClick = useCallback(() => {
+    openSurface(threadKey, { id: "document-banks", kind: "document-banks" })
+  }, [openSurface, threadKey])
+  const handleOpenWorkspaceFile = useCallback(
+    (relativePath: string) => openFile(threadKey, relativePath, { source: "workspace" }),
+    [openFile, threadKey]
+  )
 
   const insertCitation = useCallback((citation: ComposerCitation) => {
     const selection = document.getSelection()
@@ -223,7 +227,7 @@ export default function WorkspaceShell() {
             : "md:translate-x-0 md:w-0 md:overflow-hidden md:border-r-0"
         )}
       >
-        <WorkspaceSidebar onClose={() => setMobileSidebarOpen(false)} />
+        <WorkspaceSidebar onClose={closeMobileSidebar} />
       </div>
 
       {/* Main Chat Canvas */}
@@ -259,13 +263,9 @@ export default function WorkspaceShell() {
           <div className="chat-content-lane">
             <ChatComposer
               ref={composerRef}
-              input={input}
-              setInput={setInput}
               isSubmitting={isSubmitting}
               setIsSubmitting={setIsSubmitting}
-              onBankIndicatorClick={() =>
-                openSurface(threadKey, { id: "document-banks", kind: "document-banks" })
-              }
+              onBankIndicatorClick={handleBankIndicatorClick}
             />
           </div>
         </div>
@@ -275,16 +275,20 @@ export default function WorkspaceShell() {
       <RightPanel />
 
       {/* Ctrl+K Command Palette & FTS5 Thread Search */}
-      <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
+      {commandPaletteOpen && (
+        <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
+      )}
 
       {/* Ctrl+P Quick Open File Picker (T3 Code ProjectFilePicker) */}
-      <ProjectFilePicker
-        open={filePickerOpen}
-        onOpenChange={setFilePickerOpen}
-        workspaceRoot={workspaceRoot}
-        projectName={projectName}
-        onOpenFile={(relativePath) => openFile(threadKey, relativePath, { source: "workspace" })}
-      />
+      {filePickerOpen && (
+        <ProjectFilePicker
+          open={filePickerOpen}
+          onOpenChange={setFilePickerOpen}
+          workspaceRoot={workspaceRoot}
+          projectName={projectName}
+          onOpenFile={handleOpenWorkspaceFile}
+        />
+      )}
 
       {/* Ctrl+, Floating Blurred Settings Modal */}
       <SettingsModal />

@@ -10,7 +10,7 @@ import {
   type ComposerControlSize,
 } from "@/features/chat/composer/actions/composer-control"
 import { cn } from "@/lib/utils"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+import type { ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 
 export interface PermissionModeOption {
   mode: ApprovalPolicy

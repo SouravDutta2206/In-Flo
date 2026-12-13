@@ -1,9 +1,15 @@
+import type { ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import { getExternalAgent, updateExternalAgent, updateProviderSettings } from "@/server/db"
 import { withDisposableAcpConnection, withTimeout } from "@/server/agent/acp/connection/acp-connection"
-import { raceWithChildError } from "@/server/agent/acp/processes/process-utils"
+import {
+  createLineScanner,
+  killChildProcessTree,
+  raceWithChildError,
+  spawnCrossPlatform,
+} from "@/server/agent/acp/processes/process-utils"
 import { AgentAuthError, type AgentAuthFlowContext } from "@/server/agent/auth/flow/auth-flow"
-import { resolveExecutablePath } from "@/server/agent/auth/credentials/env-hygiene"
+import { resolveExecutablePath, runtimeTmpdir } from "@/server/agent/auth/credentials/env-hygiene"
 import { setAgentSecretEnvValue } from "@/server/agent/auth/credentials/secret-store"
 import { resolveSharedProviderApiKey } from "@/server/agent/auth/credentials/shared-api-keys"
 import type { AgentAuthStatus } from "@/shared/contracts/agents/authentication"
@@ -161,5 +167,65 @@ export function buildHybridApiKeyHandlers(cfg: HybridApiKeyConfig) {
       })
       return `Disconnected ${cfg.agentDisplayName} from shared ${cfg.providerDisplayName} API key.`
     },
+  }
+}
+
+export interface RunAuthCliProcessOptions {
+  command: string
+  args: string[]
+  env: NodeJS.ProcessEnv
+  signal: AbortSignal
+  cwd?: string
+  notFoundMessage?: string
+  cancelledMessage?: string
+  killTimeoutMs?: number
+  onSpawn?: (child: ChildProcess) => void
+  onLine?: (line: string, child: ChildProcess) => void
+  onChunk?: (chunk: string, child: ChildProcess) => void
+}
+
+export async function runAuthCliProcess(
+  opts: RunAuthCliProcessOptions
+): Promise<{ exitCode: number | null }> {
+  const resolved = resolveExecutablePath(opts.command, opts.env)
+  if (!resolved) {
+    throw new AgentAuthError(opts.notFoundMessage ?? `Command "${opts.command}" was not found on PATH.`)
+  }
+
+  const child = spawnCrossPlatform(resolved, opts.args, {
+    cwd: opts.cwd ?? runtimeTmpdir(),
+    env: opts.env,
+    stdio: ["pipe", "pipe", "pipe"],
+  })
+  opts.onSpawn?.(child)
+
+  const onAbort = () => {
+    void killChildProcessTree(child, 1000)
+  }
+  opts.signal.addEventListener("abort", onAbort, { once: true })
+
+  const scanners = opts.onLine
+    ? [createLineScanner((l) => opts.onLine!(l, child)), createLineScanner((l) => opts.onLine!(l, child))]
+    : null
+  const streams = [child.stdout, child.stderr]
+  streams.forEach((stream, i) => {
+    if (scanners) {
+      stream?.on("data", (d: Buffer) => scanners[i].push(d.toString("utf-8")))
+      stream?.on("end", () => scanners[i].flush())
+    }
+    if (opts.onChunk) stream?.on("data", (d: Buffer) => opts.onChunk!(d.toString("utf-8"), child))
+  })
+
+  try {
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject)
+      child.once("close", resolve)
+    })
+    scanners?.forEach((s) => s.flush())
+    if (opts.signal.aborted) throw new AgentAuthError(opts.cancelledMessage ?? "Sign-in cancelled.")
+    return { exitCode }
+  } finally {
+    opts.signal.removeEventListener("abort", onAbort)
+    await killChildProcessTree(child, opts.killTimeoutMs ?? 1500)
   }
 }

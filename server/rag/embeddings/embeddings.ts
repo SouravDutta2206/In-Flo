@@ -205,7 +205,19 @@ export function deserializeEmbedding(blob: Uint8Array): Float32Array {
 
 export function dotProduct(a: Float32Array, b: Float32Array): number {
   const len = Math.min(a.length, b.length)
-  let dot = 0
-  for (let i = 0; i < len; i++) dot += a[i] * b[i]
+  const end = len - (len & 3)
+  let s0 = 0,
+    s1 = 0,
+    s2 = 0,
+    s3 = 0
+  let i = 0
+  for (; i < end; i += 4) {
+    s0 += a[i] * b[i]
+    s1 += a[i + 1] * b[i + 1]
+    s2 += a[i + 2] * b[i + 2]
+    s3 += a[i + 3] * b[i + 3]
+  }
+  let dot = s0 + s1 + s2 + s3
+  for (; i < len; i++) dot += a[i] * b[i]
   return dot
 }

@@ -2,7 +2,7 @@ import Image from "next/image"
 import { Bot } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { resolveProviderLogoPath } from "@/components/branding/model-logos"
-import { getProviderDisplayName } from "@/shared/providers/display-name"
+import { getProviderDisplayName } from "@/shared/providers/provider-families"
 export function ProviderLogo({
   provider,
   size = 16,

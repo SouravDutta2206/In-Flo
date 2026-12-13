@@ -1,9 +1,13 @@
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { useMemo } from "react"
 import type { AcpConfigOption } from "@/shared/contracts/agents/configuration"
+import type { QueuedTurn } from "@/shared/contracts/runs/queue"
 import type { AgentStartupPhase } from "@/shared/contracts/runs/status"
 import { BUILTIN_AGENT_ID } from "@/features/chat/chat-defaults"
 import { isActiveRunStatus } from "@/features/chat/streaming/run-status"
+
+const EMPTY_CONFIG_OPTIONS: AcpConfigOption[] = []
+const EMPTY_QUEUED: QueuedTurn[] = []
 
 type ActiveRunOptions = Pick<
   ChatState,
@@ -50,9 +54,9 @@ export function useActiveRun({
   )
 
   const activeAgentConfigOptions = useMemo<AcpConfigOption[]>(() => {
-    if (selectedAgentId === BUILTIN_AGENT_ID) return []
+    if (selectedAgentId === BUILTIN_AGENT_ID) return EMPTY_CONFIG_OPTIONS
     if (liveConfigOptions.length > 0) return liveConfigOptions
-    return selectedExternalAgent?.advertisedConfigOptions || []
+    return selectedExternalAgent?.advertisedConfigOptions || EMPTY_CONFIG_OPTIONS
   }, [liveConfigOptions, selectedAgentId, selectedExternalAgent])
 
   const currentThreadRun = currentThread ? (threadRuns[currentThread.id] ?? null) : null
@@ -70,13 +74,14 @@ export function useActiveRun({
   activeRunIdRef.current = activeRunId
   activeRunThreadIdRef.current = activeRunThreadId
 
+  const currentThreadId = currentThread?.id ?? null
   const activeStartupStatus = useMemo<{
     phase: AgentStartupPhase
     agentId: string
     agentName: string
   } | null>(() => {
-    if (!currentThread || !isGenerating) return null
-    if (liveStartupStatus && liveStartupStatus.threadId === currentThread.id) {
+    if (!currentThreadId || !isGenerating) return null
+    if (liveStartupStatus && liveStartupStatus.threadId === currentThreadId) {
       return {
         phase: liveStartupStatus.phase,
         agentId: liveStartupStatus.agentId,
@@ -91,7 +96,14 @@ export function useActiveRun({
       }
     }
     return null
-  }, [currentThread, isGenerating, liveStartupStatus, currentThreadRun])
+  }, [
+    currentThreadId,
+    isGenerating,
+    liveStartupStatus,
+    currentThreadRun?.startupPhase,
+    currentThreadRun?.startupAgentName,
+    currentThreadRun?.agentId,
+  ])
 
   const activeRunningAgentId = currentThreadRun?.agentId || selectedAgentId
   const canSteer = Boolean(
@@ -105,7 +117,7 @@ export function useActiveRun({
   )
   const willQueue = Boolean(isGenerating && !canSteer && !currentThread?.ephemeral)
 
-  const queuedMessages = useMemo(() => currentThread?.queuedMessages ?? [], [currentThread?.queuedMessages])
+  const queuedMessages = currentThread?.queuedMessages ?? EMPTY_QUEUED
   const queueHeld = Boolean(currentThreadRun?.queueHeld ?? currentThread?.queueHeld)
 
   const isWaitingForUser = useMemo(() => {

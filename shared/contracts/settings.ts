@@ -1,6 +1,5 @@
 import type { ThinkingLevel } from "@/shared/contracts/models"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
-import type { CacheRetention } from "@/shared/contracts/agents/configuration"
+import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/configuration"
 
 export type ToolGroup = "web" | "documents" | "coding"
 

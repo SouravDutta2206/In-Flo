@@ -12,6 +12,14 @@ interface ProviderCredentialsOptions {
   setModelDrafts: React.Dispatch<React.SetStateAction<Record<string, string>>>
 }
 
+function patchProvider(providerUpdate: Record<string, unknown>) {
+  return fetch("/api/settings", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ providerUpdate }),
+  })
+}
+
 export function useProviderCredentials({
   refreshExternalAgents,
   keyDrafts,
@@ -30,13 +38,7 @@ export function useProviderCredentials({
     }
     setSavingId(providerId)
     try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          providerUpdate: { provider: providerId, apiKey: draft },
-        }),
-      })
+      const res = await patchProvider({ provider: providerId, apiKey: draft })
       if (!res.ok) throw new Error("Failed to save key")
       setKeyDrafts((prev) => ({ ...prev, [providerId]: "" }))
       await Promise.all([refreshSettings(), refreshExternalAgents(false)])
@@ -51,13 +53,7 @@ export function useProviderCredentials({
   const handleClearKey = async (providerId: string) => {
     setSavingId(providerId)
     try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          providerUpdate: { provider: providerId, clearKey: true },
-        }),
-      })
+      const res = await patchProvider({ provider: providerId, clearKey: true })
       if (!res.ok) throw new Error("Failed to clear key")
       await Promise.all([refreshSettings(), refreshExternalAgents(false)])
       toast.success(`Cleared ${providerId} API key`)
@@ -76,14 +72,7 @@ export function useProviderCredentials({
       toast.error("Model already added")
       return
     }
-    const nextModels = [...current, modelName]
-    const res = await fetch("/api/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        providerUpdate: { provider: providerId, models: nextModels },
-      }),
-    })
+    const res = await patchProvider({ provider: providerId, models: [...current, modelName] })
     if (res.ok) {
       setModelDrafts((prev) => ({ ...prev, [providerId]: "" }))
       await refreshSettings()
@@ -92,19 +81,15 @@ export function useProviderCredentials({
   }
 
   const handleRemoveCustomModel = async (providerId: string, modelName: string) => {
-    const current = getProviderInfo(providerId).models
-    const nextModels = current.filter((m) => m !== modelName)
-    const res = await fetch("/api/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        providerUpdate: { provider: providerId, models: nextModels },
-      }),
+    const res = await patchProvider({
+      provider: providerId,
+      models: getProviderInfo(providerId).models.filter((m) => m !== modelName),
     })
     if (res.ok) {
       await refreshSettings()
       toast.success(`Removed ${modelName}`)
     }
   }
+
   return { handleSaveKey, handleAddCustomModel, handleRemoveCustomModel, handleClearKey }
 }

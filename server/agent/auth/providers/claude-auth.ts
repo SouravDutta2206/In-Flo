@@ -15,8 +15,8 @@ import {
   makeAuthStatus,
   makeCliNotInstalledStatus,
   makeUnauthenticatedStatus,
+  runAuthCliProcess,
 } from "@/server/agent/auth/flow/auth-helpers"
-import { runAuthCliProcess } from "@/server/agent/auth/flow/cli-auth-runner"
 import {
   buildAgentProcessEnv,
   resolveExecutablePath,

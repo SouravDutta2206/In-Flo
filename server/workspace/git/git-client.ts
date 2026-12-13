@@ -3,7 +3,7 @@ import fsp from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 import { mapConcurrent } from "@/server/infrastructure/async-lock"
-import { resolveWorkspacePath } from "@/server/workspace/access/workspace-guard"
+import { hasNullByte, readFilePrefix, resolveWorkspacePath } from "@/server/workspace/access/workspace-guard"
 import type { ProjectGitInfo } from "@/shared/contracts/projects"
 
 export type { ProjectGitInfo }
@@ -69,19 +69,13 @@ async function quickCountFileLines(absPath: string): Promise<{ lines: number; bi
     const stat = await fsp.stat(absPath)
     if (!stat.isFile() || stat.size === 0) return { lines: 0, binary: false }
     if (stat.size > MAX_UNTRACKED_STAT_BYTES) {
-      const fh = await fsp.open(absPath, "r")
-      try {
-        const sample = Buffer.alloc(4096)
-        const { bytesRead } = await fh.read(sample, 0, 4096, 0)
-        return sample.subarray(0, bytesRead).includes(0)
-          ? { lines: 0, binary: true }
-          : { lines: Math.max(1, Math.round(stat.size / 42)), binary: false }
-      } finally {
-        await fh.close()
-      }
+      const sample = await readFilePrefix(absPath, 4096)
+      return hasNullByte(sample, 4096)
+        ? { lines: 0, binary: true }
+        : { lines: Math.max(1, Math.round(stat.size / 42)), binary: false }
     }
     const buf = await fsp.readFile(absPath)
-    if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) return { lines: 0, binary: true }
+    if (hasNullByte(buf, 4096)) return { lines: 0, binary: true }
     let lines = 0
     for (let pos = 0; (pos = buf.indexOf(10, pos)) !== -1; pos++) lines++
     return { lines: lines + (buf.length > 0 && buf[buf.length - 1] !== 10 ? 1 : 0), binary: false }
@@ -315,30 +309,52 @@ export async function getProjectGitInfo(rootPath: string): Promise<ProjectGitInf
     : { branch: null, dirty: false, added: 0, removed: 0 }
 }
 
+export async function getWorkspaceGitStatusLite(rootPath: string): Promise<{
+  isGitRepo: boolean
+  branch: string | null
+  upstream: string | null
+  dirty: boolean
+  stagedCount: number
+}> {
+  if (!rootPath) return { isGitRepo: false, branch: null, upstream: null, dirty: false, stagedCount: 0 }
+  const res = await runGitCommand(rootPath, ["status", "--porcelain=v2", "-z", "--branch", "-unormal"], 5000)
+  if (!res.ok) return { isGitRepo: false, branch: null, upstream: null, dirty: false, stagedCount: 0 }
+  const parsed = parseGitStatusV2(res.stdout)
+  return {
+    isGitRepo: true,
+    branch: parsed.branch,
+    upstream: parsed.upstream,
+    dirty: parsed.changes.size > 0,
+    stagedCount: parsed.stagedCount,
+  }
+}
+
 export async function listWorkspaceBranches(rootPath: string): Promise<WorkspaceBranchInfo> {
-  const [localRes, remoteRes] = await Promise.all([
-    runGitCommand(
-      rootPath,
-      ["for-each-ref", "--sort=-committerdate", "--format=%(HEAD)\t%(refname:short)", "refs/heads"],
-      4000
-    ),
-    runGitCommand(
-      rootPath,
-      ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes"],
-      4000
-    ),
-  ])
+  const res = await runGitCommand(
+    rootPath,
+    [
+      "for-each-ref",
+      "--sort=-committerdate",
+      "--format=%(HEAD)\t%(refname)\t%(refname:short)",
+      "refs/heads",
+      "refs/remotes",
+    ],
+    4000
+  )
   let current: string | null = null
   const local: string[] = []
-  for (const line of (localRes.ok ? localRes.stdout : "").split(/\r?\n/)) {
-    const [head, name] = line.split("\t")
-    if (!name) continue
-    if (head === "*") current = name
-    local.push(name)
+  const remote: string[] = []
+  if (!res.ok) return { current, local, remote }
+  for (const line of res.stdout.split(/\r?\n/)) {
+    if (!line) continue
+    const [head, fullRef, shortName] = line.split("\t")
+    if (!shortName) continue
+    if (fullRef.startsWith("refs/heads/")) {
+      if (head === "*") current = shortName
+      local.push(shortName)
+    } else if (fullRef.startsWith("refs/remotes/") && !shortName.endsWith("/HEAD")) {
+      remote.push(shortName)
+    }
   }
-  const remote = (remoteRes.ok ? remoteRes.stdout : "")
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((n) => n && !n.endsWith("/HEAD"))
   return { current, local, remote }
 }

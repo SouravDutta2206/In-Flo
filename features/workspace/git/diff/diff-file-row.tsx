@@ -1,8 +1,8 @@
 import { memo, useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { ChevronDown, ChevronRight, ExternalLink, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { type DiffFileSummary } from "@/features/workspace/git/diff/diff-summary"
 import {
+  type DiffFileSummary,
   type CachedFileDiff,
   parsePatchLines,
   buildSplitRows,
@@ -131,13 +131,10 @@ export const DiffFileRow = memo(function DiffFileRow({
     void fetchFilePatch(false)
   }, [isCollapsed, inView, file.binary, cacheKey, patchCache, cached, fetchFilePatch])
 
-  const splitRows = useMemo(() => {
-    if (layout !== "split" || !cached) return null
-    if (!cached.splitRows) {
-      cached.splitRows = buildSplitRows(cached.lines)
-    }
-    return cached.splitRows
-  }, [layout, cached])
+  const splitRows = useMemo(
+    () => (layout === "split" && cached ? (cached.splitRows ?? buildSplitRows(cached.lines)) : null),
+    [layout, cached]
+  )
 
   const totalLines = layout === "split" ? (splitRows?.length ?? 0) : (cached?.lines.length ?? 0)
   const hasMoreLines = totalLines > visibleLineCap

@@ -2,6 +2,7 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { KeyedMutex } from "@/server/infrastructure/async-lock"
 
 export const IGNORED_DIRS = new Set([
   "node_modules",
@@ -25,6 +26,7 @@ export interface ResolvedWorkspaceTarget {
   relativePath: string
   isDirectory: boolean
   resolvedBySearch: boolean
+  stat?: fs.Stats
 }
 
 export function resolveDefaultWorkspaceRoot(raw?: string | null): string {
@@ -82,10 +84,74 @@ export function resolveHostDirectoryPath(rawPath: string): string {
 
 export function ensureValidWorkspace(workspaceRoot: string): string {
   const abs = resolveHostDirectoryPath(workspaceRoot)
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+  try {
+    if (!fs.statSync(abs).isDirectory()) throw new Error(`Workspace directory does not exist: ${abs}`)
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Workspace directory does not exist:")) throw err
     throw new Error(`Workspace directory does not exist: ${abs}`)
   }
   return abs
+}
+
+export async function ensureValidWorkspaceAsync(workspaceRoot: string): Promise<string> {
+  const abs = resolveHostDirectoryPath(workspaceRoot)
+  try {
+    if (!(await fsp.stat(abs)).isDirectory()) throw new Error(`Workspace directory does not exist: ${abs}`)
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Workspace directory does not exist:")) throw err
+    throw new Error(`Workspace directory does not exist: ${abs}`)
+  }
+  return abs
+}
+
+export function hasNullByte(buf: Uint8Array, maxScan = 8000): boolean {
+  return buf.subarray(0, Math.min(buf.length, maxScan)).includes(0)
+}
+
+export async function readFilePrefix(absPath: string, maxBytes: number): Promise<Buffer> {
+  const fh = await fsp.open(absPath, "r")
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes)
+    const { bytesRead } = await fh.read(buf, 0, maxBytes, 0)
+    return buf.subarray(0, bytesRead)
+  } finally {
+    await fh.close()
+  }
+}
+
+export async function filterPathsWithinWorkspace(
+  workspaceRoot: string,
+  relPaths: string[]
+): Promise<string[]> {
+  if (relPaths.length === 0) return []
+  const normalizedRoot = path.resolve(workspaceRoot)
+  let realRoot: string | null = null
+  try {
+    realRoot = await fsp.realpath(normalizedRoot)
+  } catch {
+    realRoot = null
+  }
+  const dirRealCache = new Map<string, string | null>()
+  const kept: string[] = []
+  for (const rel of relPaths) {
+    const resolved = path.isAbsolute(rel) ? path.resolve(rel) : path.resolve(normalizedRoot, rel)
+    if (!isWithinRoot(normalizedRoot, resolved)) continue
+    if (!realRoot) {
+      kept.push(rel)
+      continue
+    }
+    const parentDir = path.dirname(resolved)
+    let parentReal = dirRealCache.get(parentDir)
+    if (parentReal === undefined) {
+      parentReal = await fsp.realpath(parentDir).catch(() => null)
+      dirRealCache.set(parentDir, parentReal)
+    }
+    if (parentReal && !isWithinRoot(realRoot, parentReal)) continue
+    const targetReal = await fsp.realpath(resolved).catch(() => parentReal)
+    if (targetReal && !isWithinRoot(realRoot, targetReal)) continue
+    kept.push(rel)
+  }
+  return kept
 }
 
 export async function ensureOrCreateHostDirectory(rawPath: string, createIfMissing = false): Promise<string> {
@@ -123,7 +189,7 @@ async function tryExisting(
     const abs = resolveWorkspacePath(root, candidate)
     const stat = await fsp.stat(abs)
     if (!stat.isFile() && !stat.isDirectory()) return null
-    return { absPath: abs, relativePath: toRelativePath(root, abs), isDirectory: stat.isDirectory() }
+    return { absPath: abs, relativePath: toRelativePath(root, abs), isDirectory: stat.isDirectory(), stat }
   } catch {
     return null
   }
@@ -219,4 +285,72 @@ export async function resolveWorkspaceTargetAsync(
         resolvedBySearch: true,
       }
     : null
+}
+
+export type WorkspaceFileWriteResult =
+  | { status: "saved"; relativePath: string; size: number; mtimeMs: number }
+  | { status: "not_found" }
+  | { status: "conflict"; currentMtimeMs: number; size: number }
+
+const workspaceFileWriteMutex = new KeyedMutex()
+
+export async function writeWorkspaceFileWithConflictCheck(opts: {
+  rawRoot: string
+  relPath: string
+  content: string
+  expectedMtimeMs?: number | null
+  force?: boolean
+}): Promise<WorkspaceFileWriteResult> {
+  const root = await ensureValidWorkspaceAsync(opts.rawRoot)
+  const targetAbs = resolveWorkspacePath(root, opts.relPath)
+  let canonicalAbs: string
+  try {
+    canonicalAbs = await fsp.realpath(targetAbs)
+  } catch {
+    return { status: "not_found" }
+  }
+  const lockKey = process.platform === "win32" ? canonicalAbs.toLowerCase() : canonicalAbs
+
+  return workspaceFileWriteMutex.run(lockKey, async () => {
+    let currentStat: fs.Stats
+    try {
+      currentStat = await fsp.stat(canonicalAbs)
+      if (!currentStat.isFile()) return { status: "not_found" }
+    } catch {
+      return { status: "not_found" }
+    }
+
+    if (
+      !opts.force &&
+      typeof opts.expectedMtimeMs === "number" &&
+      Number.isFinite(opts.expectedMtimeMs) &&
+      Math.abs(currentStat.mtimeMs - opts.expectedMtimeMs) > 0.001
+    ) {
+      return { status: "conflict", currentMtimeMs: currentStat.mtimeMs, size: currentStat.size }
+    }
+
+    const tmpPath = `${canonicalAbs}.inflo-tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    try {
+      await fsp.writeFile(tmpPath, opts.content, { encoding: "utf-8", mode: currentStat.mode })
+      await fsp.rename(tmpPath, canonicalAbs)
+    } catch {
+      await fsp.unlink(tmpPath).catch(() => {})
+      await fsp.writeFile(canonicalAbs, opts.content, "utf-8")
+    }
+
+    let stat = await fsp.stat(canonicalAbs)
+    // Guarantee mtime strictly advances so same-millisecond concurrent saves are detected as conflicts
+    if (stat.mtimeMs <= currentStat.mtimeMs) {
+      const bumpedSec = (Math.floor(currentStat.mtimeMs) + 2) / 1000
+      await fsp.utimes(canonicalAbs, bumpedSec, bumpedSec).catch(() => {})
+      stat = await fsp.stat(canonicalAbs)
+    }
+
+    return {
+      status: "saved",
+      relativePath: toRelativePath(root, targetAbs),
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+    }
+  })
 }

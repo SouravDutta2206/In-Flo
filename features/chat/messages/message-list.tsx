@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { ArrowDown } from "lucide-react"
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
 import type { CheckpointSummary } from "@/shared/contracts/runs/status"
@@ -22,7 +22,10 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { UserMessageRow } from "@/features/chat/messages/rows/user-message-row"
 import { AssistantMessageRow } from "@/features/chat/messages/rows/assistant-message-row"
 
+import type { WorkSectionPart } from "@/features/chat/messages/activity/work-summary"
+
 const EMPTY_MESSAGES: AgentMessage[] = []
+const EMPTY_PARTS: WorkSectionPart[] = []
 
 interface MessageListProps {
   threadId: string
@@ -31,11 +34,18 @@ interface MessageListProps {
   quoteRequest: AssistantQuote | null
 }
 
-export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: MessageListProps) {
+export const MessageList = memo(function MessageList({
+  threadId,
+  isLoading,
+  viewportRef,
+  quoteRequest,
+}: MessageListProps) {
   const messages = useLiveMessages(threadId) ?? EMPTY_MESSAGES
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const {
-    currentThread,
+    currentThreadId,
+    currentThreadSpace,
+    currentThreadCheckpoints,
     activeRunThreadId,
     editAndResendMessage,
     deleteMessagePair,
@@ -44,7 +54,9 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
     submitAnswers,
     isGenerating,
   } = useChat((state) => ({
-    currentThread: state.currentThread,
+    currentThreadId: state.currentThread?.id,
+    currentThreadSpace: state.currentThread?.space,
+    currentThreadCheckpoints: state.currentThread?.checkpoints,
     activeRunThreadId: state.activeRunThreadId,
     editAndResendMessage: state.editAndResendMessage,
     deleteMessagePair: state.deleteMessagePair,
@@ -54,7 +66,7 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
     isGenerating: state.isGenerating,
   }))
   const isCurrentThreadGenerating =
-    isGenerating && (!activeRunThreadId || activeRunThreadId === currentThread?.id)
+    isGenerating && (!activeRunThreadId || activeRunThreadId === currentThreadId)
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
@@ -66,11 +78,15 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
 
   const checkpointsByRunId = useMemo(() => {
     const map = new Map<string, CheckpointSummary>()
-    for (const cp of currentThread?.checkpoints || []) {
+    for (const cp of currentThreadCheckpoints || []) {
       if (cp.status === "ready") map.set(cp.runId, cp)
     }
     return map
-  }, [currentThread?.checkpoints])
+  }, [currentThreadCheckpoints])
+  const checkpointsByRunIdRef = useRef(checkpointsByRunId)
+  checkpointsByRunIdRef.current = checkpointsByRunId
+  const checkpointsRef = useRef(currentThreadCheckpoints)
+  checkpointsRef.current = currentThreadCheckpoints
   const userHasScrolledUp = useRef(false)
   const lastScrollTop = useRef(0)
 
@@ -121,11 +137,11 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!userHasScrolledUp.current) {
-      requestAnimationFrame(() => {
-        scrollToBottomInstant()
-      })
-    }
+    if (userHasScrolledUp.current) return
+    const raf = requestAnimationFrame(() => {
+      scrollToBottomInstant()
+    })
+    return () => cancelAnimationFrame(raf)
   }, [messages, isLoading, scrollToBottomInstant])
 
   const pauseAutoScroll = useCallback(() => {
@@ -150,21 +166,18 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
     },
     [editAndResendMessage]
   )
-  const handleRequestRevert = useCallback(
-    (runId: string) => {
-      const cp = checkpointsByRunId.get(runId)
-      if (!cp) return
-      const laterFiles = Array.from(
-        new Set(
-          (currentThread?.checkpoints || [])
-            .filter((c) => c.status === "ready" && c.runOrdinal > cp.runOrdinal)
-            .flatMap((c) => c.filesChanged)
-        )
+  const handleRequestRevert = useCallback((runId: string) => {
+    const cp = checkpointsByRunIdRef.current.get(runId)
+    if (!cp) return
+    const laterFiles = Array.from(
+      new Set(
+        (checkpointsRef.current || [])
+          .filter((c) => c.status === "ready" && c.runOrdinal > cp.runOrdinal)
+          .flatMap((c) => c.filesChanged)
       )
-      setRevertTarget({ runOrdinal: cp.runOrdinal, affectedFiles: laterFiles })
-    },
-    [checkpointsByRunId, currentThread?.checkpoints]
-  )
+    )
+    setRevertTarget({ runOrdinal: cp.runOrdinal, affectedFiles: laterFiles })
+  }, [])
 
   return (
     <TooltipProvider delayDuration={350}>
@@ -200,7 +213,7 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
 
             const cp = message.runId ? checkpointsByRunId.get(message.runId) : undefined
             const canRevertHere = Boolean(
-              currentThread?.space === "code" &&
+              currentThreadSpace === "code" &&
               !isCurrentThreadGenerating &&
               cp &&
               cp.status === "ready" &&
@@ -230,14 +243,14 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
             messages.length > 0 &&
             messages[messages.length - 1]?.role === "user")) && (
           <div className="w-full min-w-0 pb-4">
-            <WorkingSection parts={[]} isStreaming={true} />
+            <WorkingSection parts={EMPTY_PARTS} isStreaming={true} />
           </div>
         )}
 
         <div ref={messagesEndRef} />
       </div>
 
-      {currentThread && <AssistantSelectionAction viewportRef={viewportRef} threadId={currentThread.id} />}
+      {currentThreadId && <AssistantSelectionAction viewportRef={viewportRef} threadId={currentThreadId} />}
 
       {/* T3 Code floating scroll-to-bottom button */}
       {showScrollToBottom && (
@@ -307,4 +320,4 @@ export function MessageList({ threadId, isLoading, viewportRef, quoteRequest }: 
       </Dialog>
     </TooltipProvider>
   )
-}
+})

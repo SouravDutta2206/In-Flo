@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { initializeDatabase } from "@/server/db/schema/initialize"
-import { DATA_DIR, DB_PATH } from "@/server/db/core/database-paths"
+import { DATA_DIR, DB_PATH } from "@/server/db/core/primitives"
 
 const globalForDb = globalThis as unknown as { __infloDb?: DatabaseSync }
 
@@ -16,7 +16,8 @@ export function getDb(): DatabaseSync {
       PRAGMA synchronous = NORMAL;
       PRAGMA busy_timeout = 5000;
       PRAGMA temp_store = MEMORY;
-      PRAGMA cache_size = -16000;
+      PRAGMA cache_size = -32000;
+      PRAGMA mmap_size = 67108864;
     `)
     initializeDatabase(db)
     return (globalForDb.__infloDb = db)

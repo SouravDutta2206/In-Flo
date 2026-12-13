@@ -3,7 +3,7 @@ import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { AgentAuthError } from "@/server/agent/auth/flow/auth-flow"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
 import { isThreadQueueHeld, listQueuedMessages } from "@/server/db"
-import { isSupportedDocumentFilename } from "@/server/rag/documents"
+import { isSupportedDocumentFilename } from "@/shared/documents/supported-formats"
 import type { ThinkingLevel } from "@/shared/contracts/models"
 
 export const VALID_THINKING_LEVELS: ReadonlySet<ThinkingLevel> = new Set<ThinkingLevel>([
@@ -21,6 +21,13 @@ export const isValidThinkingLevel = (value: unknown): value is ThinkingLevel =>
 
 export const jsonError = (err: unknown, fallback: string, status = 500): NextResponse =>
   NextResponse.json({ error: err instanceof Error ? err.message : fallback }, { status })
+
+export async function readJsonObject(req: NextRequest): Promise<Record<string, unknown>> {
+  const parsed = await req.json().catch(() => null)
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : {}
+}
 
 export type ParsedDocumentUpload =
   | { ok: true; file: File; filename: string; buffer: Buffer; formData: FormData }

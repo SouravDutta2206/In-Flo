@@ -1,6 +1,10 @@
-import type { AgentCapabilities, AgentKind, CacheRetention } from "@/shared/contracts/agents/configuration"
+import type {
+  AgentCapabilities,
+  AgentKind,
+  CacheRetention,
+  ApprovalPolicy,
+} from "@/shared/contracts/agents/configuration"
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
 import type { RunEvent } from "@/shared/contracts/runs/events"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { ThinkingLevel } from "@/shared/contracts/models"
@@ -106,7 +110,7 @@ export interface AgentBackend {
   closeSession?(threadId: string): Promise<void>
 }
 
-export { BUILTIN_AGENT_ID } from "@/shared/agents/identifiers"
+export { BUILTIN_AGENT_ID } from "@/shared/contracts/agents/configuration"
 
 export type BackendResolver = (agentId: string) => AgentBackend | null
 

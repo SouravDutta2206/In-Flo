@@ -34,8 +34,17 @@ import {
   SidebarThreadRow,
   type ContextMenuEntry,
 } from "@/features/threads/listing/thread-row"
-import { threadActivityMs, threadMessageSentMs } from "@/features/navigation/thread-order"
 import { type ProjectFolderGroup, ProjectFolderHeader } from "@/features/navigation/project-folder-header"
+
+function threadActivityMs(thread: Thread): number {
+  const parsed = Date.parse(thread.lastMessageAt || thread.updatedAt || thread.createdAt)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function threadMessageSentMs(thread: Thread): number {
+  const parsed = Date.parse(thread.lastMessageAt || thread.createdAt)
+  return Number.isFinite(parsed) ? parsed : 0
+}
 
 interface WorkspaceSidebarProps {
   onClose: () => void
@@ -151,27 +160,30 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
   }, [])
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
+  const projectsByRootPath = useMemo(
+    () => new Map(projects.map((p) => [p.rootPath.toLowerCase(), p])),
+    [projects]
+  )
 
   const resolveProjectForThread = useCallback(
     (t: Thread): Project | null => {
-      if (t.projectId && projectsById.has(t.projectId)) {
-        return projectsById.get(t.projectId)!
+      if (t.projectId) {
+        const byId = projectsById.get(t.projectId)
+        if (byId) return byId
       }
       if (t.workspacePath) {
-        const lower = t.workspacePath.toLowerCase()
-        const match = projects.find((p) => p.rootPath.toLowerCase() === lower)
-        if (match) return match
+        return projectsByRootPath.get(t.workspacePath.toLowerCase()) ?? null
       }
       return null
     },
-    [projects, projectsById]
+    [projectsById, projectsByRootPath]
   )
 
   // Partition current-space threads into Active vs Settled, filtered by Search
   const { activeThreads, settledThreads } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    const active: Thread[] = []
-    const settled: Thread[] = []
+    const active: Array<{ thread: Thread; ms: number }> = []
+    const settled: Array<{ thread: Thread; ms: number }> = []
 
     for (const t of threads) {
       if (t.space !== activeSpace) continue
@@ -182,18 +194,22 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
         const matchesProject = (proj?.name || "").toLowerCase().includes(q)
         if (!matchesTitle && !matchesBranch && !matchesProject) continue
       }
-      if (t.archived) settled.push(t)
-      else active.push(t)
+      const entry = { thread: t, ms: threadActivityMs(t) }
+      if (t.archived) settled.push(entry)
+      else active.push(entry)
     }
 
     active.sort((a, b) => {
-      if (a.pinned !== b.pinned) return Number(b.pinned) - Number(a.pinned)
-      return threadActivityMs(b) - threadActivityMs(a)
+      if (a.thread.pinned !== b.thread.pinned) return Number(b.thread.pinned) - Number(a.thread.pinned)
+      return b.ms - a.ms
     })
 
-    settled.sort((a, b) => threadActivityMs(b) - threadActivityMs(a))
+    settled.sort((a, b) => b.ms - a.ms)
 
-    return { activeThreads: active, settledThreads: settled }
+    return {
+      activeThreads: active.map((x) => x.thread),
+      settledThreads: settled.map((x) => x.thread),
+    }
   }, [threads, activeSpace, searchQuery, resolveProjectForThread])
 
   // Group active Code threads by project, ordered by most recent message sent time,
@@ -307,10 +323,13 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
     if (isMobile) onClose()
   }
 
-  const handleSelectThread = async (id: string) => {
-    await selectThread(id)
-    if (isMobile) onClose()
-  }
+  const handleSelectThread = useCallback(
+    async (id: string) => {
+      await selectThread(id)
+      if (isMobile) onClose()
+    },
+    [selectThread, isMobile, onClose]
+  )
 
   const openThreadContextMenu = useCallback(
     (e: React.MouseEvent, thread: Thread) => {
@@ -418,6 +437,35 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
     [projects.length, deleteProjectById]
   )
 
+  const handleRowSelect = useCallback(
+    (threadId: string) => {
+      void handleSelectThread(threadId)
+    },
+    [handleSelectThread]
+  )
+  const handleRowStartRename = useCallback((threadId: string) => setRenamingThreadId(threadId), [])
+  const handleRowCommitRename = useCallback(
+    (threadId: string, title: string) => {
+      setRenamingThreadId(null)
+      void renameThreadById(threadId, title)
+    },
+    [renameThreadById]
+  )
+  const handleRowCancelRename = useCallback(() => setRenamingThreadId(null), [])
+  const handleRowSettle = useCallback(
+    (threadId: string) => {
+      void settleThreadById(threadId)
+    },
+    [settleThreadById]
+  )
+  const handleRowUnsettle = useCallback(
+    (threadId: string) => {
+      void unsettleThreadById(threadId)
+    },
+    [unsettleThreadById]
+  )
+  const closeContextMenu = useCallback(() => setContextMenu(null), [])
+
   const renderThreadRow = (thread: Thread, opts?: { settled?: boolean }) => {
     const isSettled = Boolean(opts?.settled)
     const proj = activeSpace === "code" ? resolveProjectForThread(thread) : null
@@ -446,16 +494,13 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
         isWaiting={rowWaiting}
         queuedCount={rowQueued}
         isRenaming={renamingThreadId === thread.id}
-        onSelect={() => void handleSelectThread(thread.id)}
-        onStartRename={() => setRenamingThreadId(thread.id)}
-        onCommitRename={(title) => {
-          setRenamingThreadId(null)
-          void renameThreadById(thread.id, title)
-        }}
-        onCancelRename={() => setRenamingThreadId(null)}
-        onSettle={() => void settleThreadById(thread.id)}
-        onUnsettle={() => void unsettleThreadById(thread.id)}
-        onContextMenu={(e) => openThreadContextMenu(e, thread)}
+        onSelect={handleRowSelect}
+        onStartRename={handleRowStartRename}
+        onCommitRename={handleRowCommitRename}
+        onCancelRename={handleRowCancelRename}
+        onSettle={handleRowSettle}
+        onUnsettle={handleRowUnsettle}
+        onContextMenu={openThreadContextMenu}
       />
     )
   }
@@ -732,7 +777,7 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
       <SidebarContextMenu
         position={contextMenu?.position ?? null}
         items={contextMenu?.items ?? []}
-        onClose={() => setContextMenu(null)}
+        onClose={closeContextMenu}
       />
     </aside>
   )

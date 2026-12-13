@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { Brain, Check, Image as ImageIcon, Mic, Star, Type, Video } from "lucide-react"
-import { getProviderDisplayName } from "@/shared/providers/display-name"
+import { getProviderDisplayName } from "@/shared/providers/provider-families"
 import { ProviderLogo } from "@/components/branding/provider-logo"
 import { cn } from "@/lib/utils"
 import type { Model } from "@/shared/contracts/models"

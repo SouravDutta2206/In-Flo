@@ -3,9 +3,10 @@ import type {
   AcpConfigOption,
   CacheRetention,
   ExternalAgentConfig,
+  ApprovalDecision,
+  ApprovalPolicy,
 } from "@/shared/contracts/agents/configuration"
 import type { AgentStartupPhase, ThreadRunStatusSummary } from "@/shared/contracts/runs/status"
-import type { ApprovalDecision, ApprovalPolicy } from "@/shared/contracts/agents/permissions"
 import type { AppSettingsClient, ToolGroup } from "@/shared/contracts/settings"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { Project, WorkspaceSpace } from "@/shared/contracts/projects"
@@ -103,7 +104,7 @@ export interface ChatContextType {
     ollamaBaseUrl?: string
     ollamaNumCtx?: number
   }) => Promise<boolean>
-  sendMessage: (content: string, files?: UploadedFileContext[], opts?: SendOptions) => Promise<void>
+  sendMessage: (content: string, files?: UploadedFileContext[], opts?: SendOptions) => Promise<boolean>
   removeQueuedSteer: (steerId: string) => Promise<string | null>
   removeQueuedMessage: (queuedId: string) => Promise<void>
   editQueuedMessage: (queuedId: string, content: string) => Promise<void>

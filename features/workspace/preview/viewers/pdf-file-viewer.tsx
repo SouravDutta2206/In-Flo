@@ -1,6 +1,6 @@
 "use client"
 
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual"
 import { ExternalLink, Quote } from "lucide-react"
 import { toast } from "sonner"
@@ -34,7 +34,7 @@ function highlightPassage(container: HTMLElement, text: string) {
   })
 }
 
-function PdfPage({
+const PdfPage = memo(function PdfPage({
   pdf,
   page,
   width,
@@ -99,7 +99,7 @@ function PdfPage({
       <div ref={layer} className="pdf-text-layer" data-page={page} />
     </>
   )
-}
+})
 
 export function PdfFileViewer({
   url,

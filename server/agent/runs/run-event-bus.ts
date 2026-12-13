@@ -138,13 +138,14 @@ export class RunEventBus {
     }
     for (const run of this.liveRunsByThread.values()) {
       if (!run.settled) {
+        const existing = map.get(run.threadId)
         map.set(
           run.threadId,
           buildStatusSummary(
             run.threadId,
             run,
-            countQueuedMessages(run.threadId),
-            isThreadQueueHeld(run.threadId)
+            existing ? existing.queuedCount : 0,
+            existing ? existing.queueHeld : isThreadQueueHeld(run.threadId)
           )
         )
       }
@@ -163,13 +164,13 @@ export class RunEventBus {
     }
   }
 
-  broadcastThreadStatus(threadId: string): void {
+  broadcastThreadStatus(threadId: string, knownQueue?: { queuedCount: number; queueHeld: boolean }): void {
     if (this.globalStatusSubscribers.size === 0) return
     const summary = buildStatusSummary(
       threadId,
       this.getActiveRunForThread(threadId),
-      countQueuedMessages(threadId),
-      isThreadQueueHeld(threadId)
+      knownQueue ? knownQueue.queuedCount : countQueuedMessages(threadId),
+      knownQueue ? knownQueue.queueHeld : isThreadQueueHeld(threadId)
     )
     summary.goal = this.goals.get(threadId)
     for (const sub of this.globalStatusSubscribers) {
@@ -192,12 +193,17 @@ export class RunEventBus {
 
   notifyQueueChanged(threadId: string): void {
     const run = this.getActiveRunForThread(threadId)
-    if (run)
+    if (run) {
+      const queued = listQueuedMessages(threadId)
+      const queueHeld = isThreadQueueHeld(threadId)
       this.pushEvent(run, {
         type: "queue_updated",
-        queued: listQueuedMessages(threadId),
-        queueHeld: isThreadQueueHeld(threadId),
+        queued,
+        queueHeld,
       })
+      this.broadcastThreadStatus(threadId, { queuedCount: queued.length, queueHeld })
+      return
+    }
     this.broadcastThreadStatus(threadId)
   }
 
@@ -227,44 +233,62 @@ export class RunEventBus {
     }
   }
 
+  private readonly lastToolReplayByRun = new WeakMap<LiveRun, Map<string, BufferedRunEvent>>()
+
   pushEvent(liveRun: LiveRun, event: RunEvent): void {
     const seq = liveRun.nextSeq++
     const liveEntry: BufferedRunEvent = { seq, event }
     let replayEntry = liveEntry
+    const events = liveRun.events
     // Live clients receive only the new bytes. Replay keeps one replacement
     // per tool, including when multiple terminals interleave their updates.
-    if (event.type === "tool_update" || event.type === "tool_end") {
-      const index = liveRun.events.findLastIndex(
-        ({ event: prior }) =>
-          (prior.type === "tool_update" || prior.type === "tool_start" || prior.type === "tool_end") &&
-          prior.callId === event.callId
-      )
-      const prior = liveRun.events[index]?.event
-      if (event.type === "tool_update" && event.append) {
-        const base = prior?.type === "tool_update" || prior?.type === "tool_end" ? prior.output : ""
-        replayEntry = {
-          seq,
-          event: { type: "tool_update", callId: event.callId, output: base + event.output },
+    if (event.type === "tool_start" || event.type === "tool_update" || event.type === "tool_end") {
+      let toolMap = this.lastToolReplayByRun.get(liveRun)
+      if (!toolMap) {
+        toolMap = new Map()
+        this.lastToolReplayByRun.set(liveRun, toolMap)
+      }
+      if (event.type === "tool_update" || event.type === "tool_end") {
+        const priorEntry = toolMap.get(event.callId)
+        const prior = priorEntry?.event
+        if (event.type === "tool_update" && event.append) {
+          const base = prior?.type === "tool_update" || prior?.type === "tool_end" ? prior.output : ""
+          replayEntry = {
+            seq,
+            event: { type: "tool_update", callId: event.callId, output: base + event.output },
+          }
+        }
+        if (prior?.type === "tool_update" && priorEntry) {
+          const idx =
+            events[events.length - 1] === priorEntry ? events.length - 1 : events.lastIndexOf(priorEntry)
+          if (idx >= 0) events.splice(idx, 1)
         }
       }
-      if (prior?.type === "tool_update") liveRun.events.splice(index, 1)
-    }
-    const last = liveRun.events[liveRun.events.length - 1]
-
-    if (
-      last &&
-      last.seq + 1 === seq &&
-      (last.deltaOffsets?.length ?? 0) < 255 &&
-      ((last.event.type === "text_delta" && event.type === "text_delta") ||
-        (last.event.type === "thinking_delta" && event.type === "thinking_delta"))
-    ) {
-      ;(last.deltaOffsets ??= []).push(last.event.delta.length)
-      last.seq = seq
-      last.event = { type: event.type, delta: last.event.delta + event.delta } as RunEvent
+      const stored: BufferedRunEvent = { seq: replayEntry.seq, event: replayEntry.event }
+      events.push(stored)
+      toolMap.set(event.callId, stored)
+      if (events.length > MAX_BUFFERED_EVENTS + 256) {
+        events.splice(0, events.length - MAX_BUFFERED_EVENTS)
+      }
     } else {
-      liveRun.events.push({ ...replayEntry })
-      if (liveRun.events.length > MAX_BUFFERED_EVENTS) {
-        liveRun.events.splice(0, liveRun.events.length - MAX_BUFFERED_EVENTS)
+      const last = events[events.length - 1]
+      if (
+        last &&
+        last.seq + 1 === seq &&
+        (last.deltaOffsets?.length ?? 0) < 255 &&
+        ((last.event.type === "text_delta" && event.type === "text_delta") ||
+          (last.event.type === "thinking_delta" && event.type === "thinking_delta"))
+      ) {
+        ;(last.deltaOffsets ??= []).push(last.event.delta.length)
+        last.seq = seq
+        last.event.delta += event.delta
+      } else {
+        const bufferedEvent =
+          event.type === "text_delta" || event.type === "thinking_delta" ? { ...event } : event
+        events.push({ seq, event: bufferedEvent })
+        if (events.length > MAX_BUFFERED_EVENTS + 256) {
+          events.splice(0, events.length - MAX_BUFFERED_EVENTS)
+        }
       }
     }
 

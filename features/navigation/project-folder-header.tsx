@@ -1,4 +1,4 @@
-import React from "react"
+import React, { memo } from "react"
 import { ChevronDown, Folder, FolderOpen, Plus } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { Project } from "@/shared/contracts/projects"
@@ -18,7 +18,7 @@ export interface ProjectFolderHeaderProps {
   onContextMenu: (e: React.MouseEvent) => void
 }
 
-export function ProjectFolderHeader({
+export const ProjectFolderHeader = memo(function ProjectFolderHeader({
   project,
   collapsed,
   threadCount,
@@ -84,4 +84,4 @@ export function ProjectFolderHeader({
       </span>
     </div>
   )
-}
+})

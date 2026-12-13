@@ -1,14 +1,19 @@
-export { type SqlParam, type ColSpec, stmt, dynamicUpdate } from "@/server/db/core/statements"
-export { DATA_DIR, DB_PATH, getDataDir, getDefaultWorkspaceFallback } from "@/server/db/core/database-paths"
 export {
+  type SqlParam,
+  type ColSpec,
+  stmt,
+  dynamicUpdate,
+  DATA_DIR,
+  getDataDir,
+  getDefaultWorkspaceFallback,
   nowIso,
   toInt,
   toJson,
   toOptJson,
   safeJsonParse,
   normalizeProviderId,
-} from "@/server/db/core/serialization"
-export { runInTransaction } from "@/server/db/core/transactions"
+  runInTransaction,
+} from "@/server/db/core/primitives"
 export { getDb } from "@/server/db/core/connection"
 export {
   KNOWN_PROVIDERS,
@@ -33,6 +38,7 @@ export {
 export {
   type ThreadMetadataUpdates,
   listThreads,
+  getThreadById,
   getThreadRecentMessages,
   getThreadWithMessages,
   createThread,
@@ -73,8 +79,8 @@ export {
   getRun,
   listRunsForThread,
   updateRun,
+  computeThreadUsageTelemetry,
 } from "@/server/db/runs/runs"
-export { computeThreadUsageTelemetry, getThreadUsageTelemetry } from "@/server/db/runs/usage"
 export {
   type ContextHandoffRecord,
   createContextHandoff,

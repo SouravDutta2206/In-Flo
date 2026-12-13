@@ -134,3 +134,29 @@ export function formatAcpModelDisplayName(
   }
   return trimmed || modelId
 }
+
+const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  ollama: "Ollama",
+  gemini: "Google Gemini",
+  groq: "Groq",
+  nvidia: "NVIDIA NIM",
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  huggingface: "HuggingFace",
+  "acp:antigravity": "Antigravity",
+  "acp:codex": "Codex",
+  "acp:claude": "Claude Code",
+  "acp:opencode": "OpenCode",
+}
+
+export function getProviderDisplayName(
+  provider: string,
+  customLabels?: Readonly<Record<string, string>>
+): string {
+  if (customLabels && customLabels[provider]) return customLabels[provider]
+  const lower = provider.toLowerCase()
+  if (Object.hasOwn(PROVIDER_DISPLAY_NAMES, lower)) return PROVIDER_DISPLAY_NAMES[lower]
+  const bare = lower.startsWith("acp:") ? provider.slice(4) : provider
+  return bare.charAt(0).toUpperCase() + bare.slice(1)
+}

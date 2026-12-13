@@ -4,7 +4,7 @@ import * as React from "react"
 import { Check, CheckCheck, ShieldAlert, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ComposerBanner } from "@/features/chat/composer/actions/composer-surface"
-import type { ApprovalDecision } from "@/shared/contracts/agents/permissions"
+import type { ApprovalDecision } from "@/shared/contracts/agents/configuration"
 
 interface ComposerPendingApprovalBannerProps {
   approvalId: string

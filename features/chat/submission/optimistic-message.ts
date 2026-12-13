@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
 import type { Thread } from "@/shared/contracts/threads"
-import type { DispatchResponse } from "@/shared/contracts/runs/dispatch"
+import type { DispatchResponse } from "@/shared/contracts/runs/queue"
 import { threadTitleFromPrompt } from "@/shared/chat/composer-citation"
 
 export function optimisticMessages(

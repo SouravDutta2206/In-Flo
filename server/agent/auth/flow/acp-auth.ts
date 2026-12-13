@@ -13,9 +13,9 @@ import {
   getAgentOrThrow,
   makeAuthStatus,
   makeUnauthenticatedStatus,
+  runAuthCliProcess,
   tryDisposableAcpLogout,
 } from "@/server/agent/auth/flow/auth-helpers"
-import { runAuthCliProcess } from "@/server/agent/auth/flow/cli-auth-runner"
 import {
   buildAgentProcessEnv,
   stripAnsiAndTail,

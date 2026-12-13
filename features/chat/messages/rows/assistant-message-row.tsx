@@ -1,12 +1,14 @@
 import { memo, useMemo } from "react"
 import { ArrowRightLeft, Brain, Check, Clock, Copy, Cpu, Gauge, RotateCcw, Trash2 } from "lucide-react"
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
-import type { ApprovalDecision } from "@/shared/contracts/agents/permissions"
+import type { ApprovalDecision } from "@/shared/contracts/agents/configuration"
 import { assistantMessageAnchor } from "@/shared/chat/composer-citation"
 import { MessageContent } from "@/features/chat/messages/rendering/message-content"
 import { SourcesFooter } from "@/features/chat/messages/citations/sources-footer"
 import { WorkingSection } from "@/features/chat/messages/activity/working-section"
-import { groupAssistantParts } from "@/features/chat/messages/activity/work-summary"
+import { groupAssistantParts, type WorkSectionPart } from "@/features/chat/messages/activity/work-summary"
+
+const EMPTY_PARTS: WorkSectionPart[] = []
 import { PlanCard } from "@/features/chat/messages/activity/plan-card"
 import { AskUserCard } from "@/features/chat/interactions/ask-user-card"
 import { ResearchProgressCard } from "@/features/chat/messages/activity/research-progress-card"
@@ -152,7 +154,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
             hideSourcesFooter
           />
         ) : isStreaming ? (
-          <WorkingSection parts={[]} isStreaming={true} startedAt={message.createdAt} />
+          <WorkingSection parts={EMPTY_PARTS} isStreaming={true} startedAt={message.createdAt} />
         ) : null}
 
         {/* Unified SourcesFooter with bank:// & web citations */}

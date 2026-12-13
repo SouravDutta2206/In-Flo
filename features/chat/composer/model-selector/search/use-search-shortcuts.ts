@@ -1,7 +1,7 @@
 import React, { useCallback } from "react"
 import type { Model } from "@/shared/contracts/models"
 import { type ModelPickerTabId } from "@/features/chat/composer/model-selector/presentation/model-picker-sidebar"
-import { modelItemKey } from "@/features/chat/composer/model-selector/catalog/model-key"
+import { modelItemKey } from "@/features/chat/composer/model-selector/catalog/use-model-groups"
 
 interface SearchShortcutsOptions {
   tabIds: string[]

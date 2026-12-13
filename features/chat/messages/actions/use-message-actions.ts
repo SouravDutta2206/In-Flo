@@ -9,7 +9,7 @@ interface MessageActionsOptions extends Pick<
   ChatState,
   "navigationRef" | "currentThreadRef" | "setCurrentThread"
 > {
-  sendMessage: (content: string, files?: UploadedFileContext[], opts?: SendOptions) => Promise<void>
+  sendMessage: (content: string, files?: UploadedFileContext[], opts?: SendOptions) => Promise<boolean | void>
 }
 
 export function useMessageActions({

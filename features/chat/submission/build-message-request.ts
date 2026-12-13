@@ -1,8 +1,7 @@
 import type { ChatState } from "@/features/chat/use-chat-state"
 import type { Thread } from "@/shared/contracts/threads"
-import type { ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
+import { type ExternalAgentConfig, BUILTIN_AGENT_ID } from "@/shared/contracts/agents/configuration"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
-import { BUILTIN_AGENT_ID } from "@/shared/agents/identifiers"
 
 interface RequestOptions extends Pick<
   ChatState,

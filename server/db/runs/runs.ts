@@ -1,8 +1,8 @@
 import { v4 as uuidv4 } from "uuid"
-import type { RunStatus, RunSummary } from "@/shared/contracts/runs/status"
-import { dynamicUpdate, stmt } from "@/server/db/core/statements"
+import type { RunStatus, RunSummary, ThreadUsageTelemetry } from "@/shared/contracts/runs/status"
+import { dynamicUpdate, nowIso, stmt } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { nowIso } from "@/server/db/core/serialization"
+import { getAgentSession } from "@/server/db/agents/sessions"
 
 // ── Runs & Usage Telemetry ───────────────────────────────────────────────────
 
@@ -174,4 +174,32 @@ export function updateRun(
     { returning: "*" }
   )
   return row ? mapRun(row) : null
+}
+
+export function computeThreadUsageTelemetry(
+  threadId: string,
+  activeAgentId: string,
+  runs: ReadonlyArray<RunSummary>
+): ThreadUsageTelemetry {
+  let inputTokens = 0,
+    outputTokens = 0,
+    cacheReadTokens = 0,
+    cacheWriteTokens = 0
+  for (const r of runs) {
+    inputTokens += r.inputTokens
+    outputTokens += r.outputTokens
+    cacheReadTokens += r.cacheReadTokens
+    cacheWriteTokens += r.cacheWriteTokens
+  }
+  const denom = inputTokens + cacheReadTokens + cacheWriteTokens
+  const session = getAgentSession(threadId, activeAgentId || "builtin")
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheHitRatio: denom > 0 ? cacheReadTokens / denom : null,
+    usedTokens: session?.contextUsage?.usedTokens,
+    maxTokens: session?.contextUsage?.maxTokens,
+  }
 }

@@ -412,9 +412,12 @@ export const piStreamFn: StreamFn = async (
           })
         : null
 
-  const rawSetting = getSettingValue("cache_retention", "short")
   const requestedRetention =
-    options?.cacheRetention ?? (rawSetting === "long" || rawSetting === "none" ? rawSetting : "short")
+    options?.cacheRetention ??
+    (() => {
+      const rawSetting = getSettingValue("cache_retention", "short")
+      return rawSetting === "long" || rawSetting === "none" ? rawSetting : "short"
+    })()
   const compatObj = (model as { compat?: { supportsLongCacheRetention?: boolean } }).compat
   const effectiveCacheRetention =
     requestedRetention === "long" && compatObj?.supportsLongCacheRetention === false

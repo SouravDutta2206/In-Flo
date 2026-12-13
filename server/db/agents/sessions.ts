@@ -1,8 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import type { AcpConfigOption, AgentCapabilities, AgentKind } from "@/shared/contracts/agents/configuration"
-import { dynamicUpdate, stmt } from "@/server/db/core/statements"
+import { dynamicUpdate, nowIso, safeJsonParse, stmt, toJson, toOptJson } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { nowIso, safeJsonParse, toJson, toOptJson } from "@/server/db/core/serialization"
 
 // ── Agent Sessions ───────────────────────────────────────────────────────────
 

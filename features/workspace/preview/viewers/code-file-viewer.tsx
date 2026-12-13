@@ -1,6 +1,16 @@
 "use client"
 
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react"
 import { CaseSensitive, ChevronDown, ChevronUp, Search, X } from "lucide-react"
 import { toast } from "sonner"
 import { highlightCodeToLines } from "@/components/files/prism-highlighter"
@@ -139,11 +149,12 @@ export const CodeFileViewer = memo(function CodeFileViewer({
     return () => document.removeEventListener("pointerdown", onPointerDown, true)
   }, [editable])
 
+  const deferredDraft = useDeferredValue(draft)
   const rawLines = useMemo(() => draft.split("\n"), [draft])
   const highlightedLines = useMemo(() => {
-    const lang = draft.length > HIGHLIGHT_SYNC_MAX_CHARS ? "text" : language
-    return highlightCodeToLines(draft, lang)
-  }, [draft, language])
+    const lang = deferredDraft.length > HIGHLIGHT_SYNC_MAX_CHARS ? "text" : language
+    return highlightCodeToLines(deferredDraft, lang)
+  }, [deferredDraft, language])
 
   // Compute matching 1-based line numbers for Find bar
   const matchedLines = useMemo(() => {
@@ -215,7 +226,7 @@ export const CodeFileViewer = memo(function CodeFileViewer({
     for (let i = 0; i < pos && i < val.length; i++) {
       if (val.charCodeAt(i) === 10) line++
     }
-    setActiveLine(line)
+    setActiveLine((prev) => (prev === line ? prev : line))
   }, [])
 
   const handleContainerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

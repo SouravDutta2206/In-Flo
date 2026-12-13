@@ -13,8 +13,7 @@ import { Switch } from "@/components/ui/switch"
 import { useChat } from "@/features/chat/use-chat"
 import { ProvidersTab } from "@/features/settings/providers/providers-tab"
 import { useSettingsModalStore, type SettingsTabId } from "@/features/settings/settings-modal-store"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
-import type { CacheRetention } from "@/shared/contracts/agents/configuration"
+import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/configuration"
 import { cn } from "@/lib/utils"
 
 const NAV_ITEMS: Array<{
@@ -112,10 +111,10 @@ function SettingsSurface({
     setDefaultWorkspace(settings.defaultWorkspace || "")
   }, [settings.ollamaBaseUrl, settings.defaultWorkspace])
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     if (onClose) onClose()
     else router.push("/")
-  }
+  }, [onClose, router])
 
   // Close on Escape
   useEffect(() => {
@@ -129,7 +128,7 @@ function SettingsSurface({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  })
+  }, [handleClose])
 
   const configuredProvidersCount = settings.providers.filter((p) => p.hasKey).length
   const enabledAgentsCount = externalAgents.filter((a) => a.enabled).length

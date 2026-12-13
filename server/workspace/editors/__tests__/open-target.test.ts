@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { EditorError, openTarget } from "../open-target"
-import { buildEditorArgs } from "../editor-launcher"
+import { buildEditorArgs, EditorError, openTarget } from "../open-target"
 import { EDITOR_SPEC_BY_ID } from "../editor-registry"
 
 test("invalid open requests surface typed errors before platform launch", async () => {

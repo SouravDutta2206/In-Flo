@@ -1,4 +1,8 @@
-import type { ApprovalDecision } from "@/shared/contracts/agents/permissions"
+import type {
+  ApprovalDecision,
+  AcpConfigOption,
+  AgentSlashCommand,
+} from "@/shared/contracts/agents/configuration"
 import type {
   SourceItem,
   PlanStep,
@@ -6,7 +10,6 @@ import type {
   AgentMessage,
 } from "@/shared/contracts/chat/messages"
 
-import type { AcpConfigOption, AgentSlashCommand } from "@/shared/contracts/agents/configuration"
 import type { AgentStartupPhase, CheckpointSummary } from "@/shared/contracts/runs/status"
 import type { QueuedTurn } from "@/shared/contracts/runs/queue"
 

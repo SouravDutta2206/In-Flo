@@ -3,7 +3,9 @@ import { NextRequest, NextResponse } from "next/server"
 import { getWorkspaceChanges, runGitCommand } from "@/server/workspace/git/git-client"
 import { jsonError } from "@/server/http/route-helpers"
 import {
-  ensureValidWorkspace,
+  ensureValidWorkspaceAsync,
+  hasNullByte,
+  readFilePrefix,
   resolveDefaultWorkspaceRoot,
   resolveWorkspacePath,
 } from "@/server/workspace/access/workspace-guard"
@@ -30,18 +32,8 @@ async function synthesizeUntrackedPatch(root: string, relPath: string, maxBytes:
     const stat = await fsp.stat(abs)
     if (!stat.isFile()) return { patch: "", truncated: false, binary: false }
 
-    const readSize = Math.min(stat.size, maxBytes)
-    const fh = await fsp.open(abs, "r")
-    const buf = Buffer.allocUnsafe(readSize)
-    let bytesRead = 0
-    try {
-      bytesRead = (await fh.read(buf, 0, readSize, 0)).bytesRead
-    } finally {
-      await fh.close()
-    }
-
-    const slice = buf.subarray(0, bytesRead)
-    if (slice.subarray(0, Math.min(slice.length, 4096)).includes(0)) {
+    const slice = await readFilePrefix(abs, Math.min(stat.size, maxBytes))
+    if (hasNullByte(slice, 4096)) {
       return { patch: "", truncated: false, binary: true }
     }
 
@@ -103,7 +95,7 @@ export async function GET(req: NextRequest) {
   const ignoreWhitespace = sp.get("ignoreWhitespace") !== "0"
 
   try {
-    const root = ensureValidWorkspace(rawRoot)
+    const root = await ensureValidWorkspaceAsync(rawRoot)
     if (singleFile) return await handleSingleFilePatch(root, singleFile, singleStatus, full, ignoreWhitespace)
 
     const changes = await getWorkspaceChanges(root, { ignoreWhitespace, timeout: GIT_DIFF_TIMEOUT_MS })

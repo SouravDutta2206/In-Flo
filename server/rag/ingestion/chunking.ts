@@ -29,11 +29,11 @@ export function splitText(text: string, chunkSize = CHUNK_SIZE, chunkOverlap = C
   while (start < cleaned.length) {
     let end = Math.min(start + chunkSize, cleaned.length)
     if (end < cleaned.length) {
-      const slice = cleaned.slice(start, end)
+      const minAbs = start + minBreak
       for (const sep of SPLIT_SEPARATORS) {
-        const idx = slice.lastIndexOf(sep)
-        if (idx > minBreak) {
-          end = start + idx + (sep === ". " ? 1 : sep.length)
+        const idx = cleaned.lastIndexOf(sep, end - sep.length)
+        if (idx > minAbs) {
+          end = idx + (sep === ". " ? 1 : sep.length)
           break
         }
       }

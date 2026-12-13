@@ -81,21 +81,29 @@ function writeIndex(
     fileId
   )
   stmt(db, "DELETE FROM document_chunks WHERE file_id=?").run(fileId)
-  const insert = stmt(
-    db,
-    `INSERT INTO document_chunks (id,file_id,bank_id,thread_id,filename,page,chunk_index,content,embedding)
-    SELECT ?,id,bank_id,thread_id,name,?,?,?,? FROM document_files WHERE id=?`
-  )
-  for (const c of chunks) {
-    const vector = vectors[c.chunkIndex]
-    insert.run(
-      uuidv4(),
-      c.page,
-      c.chunkIndex,
-      c.content,
-      vector ? serializeEmbedding(vector) : new Uint8Array(),
-      fileId
+  const meta = stmt(db, "SELECT bank_id, thread_id, name FROM document_files WHERE id=?").get(fileId) as
+    { bank_id: string | null; thread_id: string | null; name: string } | undefined
+  if (meta) {
+    const insert = stmt(
+      db,
+      `INSERT INTO document_chunks (id,file_id,bank_id,thread_id,filename,page,chunk_index,content,embedding)
+      VALUES (?,?,?,?,?,?,?,?,?)`
     )
+    const emptyBlob = new Uint8Array()
+    for (const c of chunks) {
+      const vector = vectors[c.chunkIndex]
+      insert.run(
+        uuidv4(),
+        fileId,
+        meta.bank_id,
+        meta.thread_id,
+        meta.name,
+        c.page,
+        c.chunkIndex,
+        c.content,
+        vector ? serializeEmbedding(vector) : emptyBlob
+      )
+    }
   }
   invalidateVectorCache({ fileId })
 }

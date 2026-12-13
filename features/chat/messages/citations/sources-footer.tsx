@@ -1,10 +1,11 @@
 "use client"
 
-import { ComposerCitationActions } from "@/features/chat/messages/citations/assistant-quote-navigation"
-import { useContext, useState } from "react"
+import { memo, useContext, useMemo, useState } from "react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ChevronDown, ExternalLink, FileText, Library } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { ComposerCitationActions } from "@/features/chat/messages/citations/assistant-quote-navigation"
 import type { SourceItem } from "@/shared/contracts/chat/messages"
 
 interface SourcesFooterProps {
@@ -20,71 +21,65 @@ function parseDocumentSource(url: string) {
   return { bankName: bank?.[1], filename: path.slice(bank?.[0].length ?? 0), page: page?.[1] }
 }
 
-/**
- * Extracts the domain from a URL string.
- */
 export function getDomain(urlString: string): string {
   try {
     const hostname = new URL(urlString).hostname.replace("www.", "")
     const parts = hostname.split(".")
-    // For domains like "example.com" or "docs.google.com", get the second-level domain
-    if (parts.length >= 2) {
-      return parts[parts.length - 2]
-    }
-    return parts[0] || hostname
+    return parts.length >= 2 ? parts[parts.length - 2] : parts[0] || hostname
   } catch {
     return urlString
   }
 }
 
-/**
- * Generates the Google favicon URL for a given domain.
- */
 export function getFaviconUrl(url: string): string {
   try {
-    const hostname = new URL(url).hostname
-    return `https://www.google.com/s2/favicons?domain=${hostname}&sz=32`
+    return `https://www.google.com/s2/favicons?domain=${new URL(url).hostname}&sz=32`
   } catch {
     return ""
   }
 }
 
-/**
- * SourcesFooter displays a collapsible list of sources as Perplexity-style cards.
- */
-export function SourcesFooter({ sources, content }: SourcesFooterProps) {
+export const SourcesFooter = memo(function SourcesFooter({ sources, content }: SourcesFooterProps) {
   const [isOpen, setIsOpen] = useState(false)
+  const sourceCount = useMemo(() => Object.keys(sources).length, [sources])
 
-  const prose = content.replace(/```[\s\S]*?```|`[^`\n]+`/g, "")
-  const cited = new Set(Array.from(prose.matchAll(/\[(\d+)\](?!\()/g), (m) => m[1]))
-  const missing = [...cited].filter((id) => !sources[id])
-  const sourceEntries = Object.entries(sources).sort(
-    ([a], [b]) => Number(cited.has(b)) - Number(cited.has(a))
-  )
-  if (sourceEntries.length === 0) return null
+  const expandedData = useMemo(() => {
+    if (!isOpen || sourceCount === 0) return null
+    const prose = content.replace(/```[\s\S]*?```|`[^`\n]+`/g, "")
+    const cited = new Set(Array.from(prose.matchAll(/\[(\d+)\](?!\()/g), (m) => m[1]))
+    const missing = [...cited].filter((id) => !sources[id])
+    const entries = Object.entries(sources).sort(([a], [b]) => Number(cited.has(b)) - Number(cited.has(a)))
+    return { cited, missing, entries }
+  }, [isOpen, sourceCount, content, sources])
+
+  if (sourceCount === 0) return null
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen} className="mt-4">
       <CollapsibleTrigger className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors group">
-        <span className="font-medium">Sources ({sourceEntries.length})</span>
+        <span className="font-medium">Sources ({sourceCount})</span>
         <ChevronDown className={cn("h-4 w-4 transition-transform duration-200", isOpen && "rotate-180")} />
       </CollapsibleTrigger>
 
       <CollapsibleContent className="mt-3">
-        {missing.length > 0 && (
-          <p className="mb-2 text-xs text-muted-foreground">
-            No source for {missing.map((id) => `[${id}]`).join(", ")}
-          </p>
+        {expandedData && (
+          <>
+            {expandedData.missing.length > 0 && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                No source for {expandedData.missing.map((id) => `[${id}]`).join(", ")}
+              </p>
+            )}
+            <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent">
+              {expandedData.entries.map(([id, source]) => (
+                <SourceCard key={id} id={id} source={source} cited={expandedData.cited.has(id)} />
+              ))}
+            </div>
+          </>
         )}
-        <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent">
-          {sourceEntries.map(([id, source]) => (
-            <SourceCard key={id} id={id} source={source} cited={cited.has(id)} />
-          ))}
-        </div>
       </CollapsibleContent>
     </Collapsible>
   )
-}
+})
 
 interface SourceCardProps {
   id: string
@@ -100,7 +95,7 @@ export function useOpenSource(source: SourceItem) {
   if (/^https?:\/\//i.test(source.url)) return () => window.open(source.url, "_blank", "noopener,noreferrer")
 }
 
-export function SourceCard({ id, source, cited = true }: SourceCardProps) {
+export const SourceCard = memo(function SourceCard({ id, source, cited = true }: SourceCardProps) {
   const file = parseDocumentSource(source.url)
   const domain = file?.filename ?? getDomain(source.url)
   const handleClick = useOpenSource(source)
@@ -128,7 +123,6 @@ export function SourceCard({ id, source, cited = true }: SourceCardProps) {
         </div>
       )}
 
-      {/* Top row: [n] icon domain/filename | external link */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0 overflow-hidden flex-1">
           <span className="text-sm text-muted-foreground font-medium flex-shrink-0">[{id}]</span>
@@ -151,17 +145,37 @@ export function SourceCard({ id, source, cited = true }: SourceCardProps) {
         )}
       </div>
 
-      {/* Page number for file/bank sources */}
       {file?.page && (
         <div className="flex items-center gap-1 mt-1 ml-6">
           <span className="text-xs font-medium text-purple-400">Page {file.page}</span>
         </div>
       )}
 
-      {/* Snippet */}
       {snippet && (
         <p className="text-xs text-muted-foreground/70 line-clamp-2 leading-tight mt-1">{snippet}</p>
       )}
     </button>
   )
-}
+})
+
+export const CitationLink = memo(function CitationLink({ id, source }: { id: string; source: SourceItem }) {
+  const open = useOpenSource(source)
+  return (
+    <Tooltip delayDuration={200}>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          disabled={!open}
+          data-citation-link=""
+          className="inline-flex items-center rounded px-1 py-0 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-primary cursor-pointer transition-colors"
+          onClick={open}
+        >
+          [{id}]
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="p-0 border border-border/50 rounded-xl">
+        <SourceCard id={id} source={source} />
+      </TooltipContent>
+    </Tooltip>
+  )
+})

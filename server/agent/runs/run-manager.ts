@@ -15,7 +15,7 @@ import {
   getExternalAgent,
   getNextRunOrdinal,
   getOrCreateAgentSession,
-  getThreadWithMessages,
+  getThreadById,
   isThreadQueueHeld,
   listAgentSessionsForThread,
   markQueuedMessageDispatched,
@@ -38,7 +38,7 @@ import {
 } from "@/server/agent/backend"
 import { RunEventBus, type BufferedRunEvent, type LiveRun } from "@/server/agent/runs/run-event-bus"
 import { cancelRun as cancelRuntimeRun, unregisterRun } from "@/server/agent/runs/run-state"
-import { steerRun } from "@/server/agent/interactions/steering"
+import { steerRun } from "@/server/agent/interactions/run-interactions"
 import { resolveBuiltinSlashCommand } from "@/server/agent/builtin/slash-commands"
 import { getAcpSessionPool } from "@/server/agent/acp/sessions/session-pool"
 import { expandComposerCitations } from "@/shared/chat/composer-citation"
@@ -61,7 +61,7 @@ import {
   type RunManagerAuthHooks,
 } from "@/server/agent/runs/run-contracts"
 
-export type { BufferedRunEvent, LiveRun }
+export type { LiveRun }
 
 type CompactCommandHook = (opts: {
   threadId: string
@@ -151,6 +151,13 @@ class RunManager {
       targetProvider: params.provider,
       targetModel: params.modelId,
       configOverrides: params.configOverrides,
+      submissionOptions: {
+        approvalPolicy: params.approvalPolicy,
+        thinkingLevel: params.thinkingLevel,
+        cacheRetention: params.cacheRetention,
+        enabledToolGroups: params.enabledToolGroups,
+        selectedDocumentBanks: params.selectedDocumentBanks,
+      },
     })
     this.notifyQueueChanged(params.threadId)
     return { status: "queued", queuedTurn, queuedCount: countQueuedMessages(params.threadId) }
@@ -217,15 +224,41 @@ class RunManager {
         ? parseGoalSlashCommand(trimmedContent)
         : null
 
+    const validateExternalTarget = () => {
+      if (targetAgentId === BUILTIN_AGENT_ID) return
+      if (this.authHooks?.isAgentChangingCredentials(targetAgentId)) {
+        throw new Error(
+          "This agent is currently updating its sign-in credentials. Please wait a moment and try again."
+        )
+      }
+      if (params.space === "code" && (!params.workspacePath || !fs.existsSync(params.workspacePath))) {
+        throw new Error(
+          `Workspace folder does not exist: ${params.workspacePath || "(none)"}. Please select a valid project folder.`
+        )
+      }
+      if (!extAgent || !extAgent.enabled) {
+        throw new Error(
+          `${extAgent?.name || targetAgentId} is disabled. Enable it in Settings → Providers or select another model.`
+        )
+      }
+      if (!resolveBackendForAgent(targetAgentId)) {
+        throw new Error(`Agent backend "${targetAgentId}" is not available.`)
+      }
+    }
+
     let existingActive = !ephemeral ? this.getActiveRunForThread(threadId) : null
-    if (existingActive && goalCommand && goalCommand.action !== "show") {
+    if (existingActive && goalCommand && goalCommand.action !== "show" && !params.forceQueue) {
       const currentGoal = this.eventBus.getGoal(threadId)
+      const canHandleGoal =
+        supportsGoal || Boolean(existingActive.supportsGoal && existingActive.agentId === targetAgentId)
       const shouldInterruptForGoal =
-        goalCommand.action === "set" ||
-        goalCommand.action === "resume" ||
-        ((goalCommand.action === "pause" || goalCommand.action === "clear") &&
-          (currentGoal?.status === "active" || existingActive.agentId === targetAgentId))
+        canHandleGoal &&
+        (goalCommand.action === "set" ||
+          goalCommand.action === "resume" ||
+          ((goalCommand.action === "pause" || goalCommand.action === "clear") &&
+            (currentGoal?.status === "active" || existingActive.agentId === targetAgentId)))
       if (shouldInterruptForGoal) {
+        validateExternalTarget()
         await this.cancelAndAwait(existingActive)
         existingActive = this.getActiveRunForThread(threadId)
       }
@@ -309,24 +342,7 @@ class RunManager {
       }
     }
 
-    if (targetAgentId !== BUILTIN_AGENT_ID) {
-      if (this.authHooks?.isAgentChangingCredentials(targetAgentId)) {
-        throw new Error(
-          "This agent is currently updating its sign-in credentials. Please wait a moment and try again."
-        )
-      }
-      if (params.space === "code" && (!params.workspacePath || !fs.existsSync(params.workspacePath))) {
-        throw new Error(
-          `Workspace folder does not exist: ${params.workspacePath || "(none)"}. Please select a valid project folder.`
-        )
-      }
-    }
-
-    if (targetAgentId !== BUILTIN_AGENT_ID && (!extAgent || !extAgent.enabled)) {
-      throw new Error(
-        `${extAgent?.name || targetAgentId} is disabled. Enable it in Settings → Providers or select another model.`
-      )
-    }
+    validateExternalTarget()
 
     const backend = resolveBackendForAgent(targetAgentId)
     if (!backend) throw new Error(`Agent backend "${targetAgentId}" is not available.`)
@@ -643,34 +659,43 @@ class RunManager {
       liveRun.status = finalStatus
 
       if (!ephemeral) {
-        updateRun(liveRun.runId, {
-          status: finalStatus,
-          assistantMessageId: result.assistantMessage?.id ?? assistantMessageId,
-          inputTokens: result.usage?.inputTokens ?? 0,
-          outputTokens: result.usage?.outputTokens ?? 0,
-          cacheReadTokens: result.usage?.cacheReadTokens ?? 0,
-          cacheWriteTokens: result.usage?.cacheWriteTokens ?? 0,
-          errorMessage: result.errorMessage ?? null,
-          completedAt: new Date().toISOString(),
-        })
-        const session = getAgentSession(threadId, agentId)
-        if (session) {
-          const advanceSync = finalStatus === "completed" && !preparedHandoff?.deferred
-          updateAgentSession(session.id, {
-            nativeSessionId:
-              result.nativeSessionId !== undefined ? result.nativeSessionId : session.nativeSessionId,
-            status: finalStatus === "failed" && result.promptDropped ? "broken" : "idle",
-            lastSyncedMessageId: advanceSync
-              ? (result.assistantMessage?.id ?? assistantMessageId)
-              : session.lastSyncedMessageId,
-            lastSyncedRunOrdinal: advanceSync ? runOrdinal : session.lastSyncedRunOrdinal,
-            contextUsage: result.contextUsage ?? session.contextUsage,
+        const finalResult = result
+        runInTransaction(getDb(), () => {
+          updateRun(liveRun.runId, {
+            status: finalStatus,
+            assistantMessageId: finalResult.assistantMessage?.id ?? assistantMessageId,
+            inputTokens: finalResult.usage?.inputTokens ?? 0,
+            outputTokens: finalResult.usage?.outputTokens ?? 0,
+            cacheReadTokens: finalResult.usage?.cacheReadTokens ?? 0,
+            cacheWriteTokens: finalResult.usage?.cacheWriteTokens ?? 0,
+            errorMessage: finalResult.errorMessage ?? null,
+            completedAt: new Date().toISOString(),
           })
-        }
-        if (finalStatus !== "completed") setThreadQueueHeld(threadId, true)
-        if (finalStatus === "cancelled" && result.refusedBeforePrompt && !result.assistantMessage) {
-          deleteMessageById(assistantMessageId)
-        }
+          const session = getAgentSession(threadId, agentId)
+          if (session) {
+            const advanceSync = finalStatus === "completed" && !preparedHandoff?.deferred
+            updateAgentSession(session.id, {
+              nativeSessionId:
+                finalResult.nativeSessionId !== undefined
+                  ? finalResult.nativeSessionId
+                  : session.nativeSessionId,
+              status: finalStatus === "failed" && finalResult.promptDropped ? "broken" : "idle",
+              lastSyncedMessageId: advanceSync
+                ? (finalResult.assistantMessage?.id ?? assistantMessageId)
+                : session.lastSyncedMessageId,
+              lastSyncedRunOrdinal: advanceSync ? runOrdinal : session.lastSyncedRunOrdinal,
+              contextUsage: finalResult.contextUsage ?? session.contextUsage,
+            })
+          }
+          if (finalStatus !== "completed") setThreadQueueHeld(threadId, true)
+          if (
+            finalStatus === "cancelled" &&
+            finalResult.refusedBeforePrompt &&
+            !finalResult.assistantMessage
+          ) {
+            deleteMessageById(assistantMessageId)
+          }
+        })
       }
 
       // Post-turn Git checkpoint BEFORE draining queued messages
@@ -742,12 +767,16 @@ class RunManager {
         const next = popNextQueuedMessage(threadId)
         if (!next) break
         try {
-          const thread = getThreadWithMessages(threadId)
+          const thread = getThreadById(threadId)
           if (!thread) return dispatched
           const settings = getClientSettings()
+          const savedOpts = next.submissionOptions
           const selectedDocumentBanks =
             thread.space === "chat"
-              ? thread.selectedBankIds.flatMap((id) => {
+              ? (savedOpts?.selectedDocumentBanks !== undefined
+                  ? savedOpts.selectedDocumentBanks.map((b) => b.id)
+                  : thread.selectedBankIds
+                ).flatMap((id) => {
                   const bank = getDocumentBank(id)
                   return bank ? [{ id: bank.id, name: bank.name }] : []
                 })
@@ -765,10 +794,10 @@ class RunManager {
               provider: next.targetProvider || thread.provider || settings.activeProvider || "",
               modelId: next.targetModel || thread.model || settings.activeModel || "",
               space: thread.space,
-              thinkingLevel: settings.thinkingLevel,
-              cacheRetention: settings.cacheRetention,
-              enabledToolGroups: settings.enabledToolGroups,
-              approvalPolicy: settings.approvalPolicy,
+              thinkingLevel: savedOpts?.thinkingLevel ?? settings.thinkingLevel,
+              cacheRetention: savedOpts?.cacheRetention ?? settings.cacheRetention,
+              enabledToolGroups: savedOpts?.enabledToolGroups ?? settings.enabledToolGroups,
+              approvalPolicy: savedOpts?.approvalPolicy ?? settings.approvalPolicy,
               workspacePath: thread.workspacePath,
               selectedDocumentBanks,
               attachedFiles: next.files,
@@ -803,6 +832,14 @@ class RunManager {
     return this.drainNextQueued(threadId)
   }
 
+  async cancelRunByRequest(runId: string, threadId?: string): Promise<boolean> {
+    if (runId !== "starting") return this.cancelRun(runId)
+    const tid = threadId?.trim() || ""
+    if (!tid) return false
+    const active = this.getActiveRunForThread(tid)
+    return active ? this.cancelRun(active.runId) : false
+  }
+
   async cancelRun(runId: string): Promise<boolean> {
     const liveRun = this.eventBus.getLiveRunById(runId)
     if (!liveRun) return cancelRuntimeRun(runId)
@@ -819,7 +856,6 @@ class RunManager {
     cancelRuntimeRun(runId)
     await liveRun.backend.cancelTurn(runId).catch(() => {})
     this.notifyQueueChanged(liveRun.threadId)
-    this.broadcastThreadStatus(liveRun.threadId)
     return true
   }
 

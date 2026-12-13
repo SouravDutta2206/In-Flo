@@ -13,6 +13,7 @@ export type FileConfirmedListener = (contents: string, meta?: { size?: number; m
 
 interface SaveResult {
   ok: boolean
+  conflict?: boolean
   error?: string
   size?: number
   mtimeMs?: number
@@ -20,10 +21,10 @@ interface SaveResult {
 
 interface CoordinatorOptions {
   readonly debounceMs: number
-  readonly persist: (contents: string, keepalive?: boolean) => Promise<SaveResult>
+  readonly persist: (contents: string, keepalive?: boolean, force?: boolean) => Promise<SaveResult>
   readonly onPendingChange: (pending: boolean) => void
   readonly onConfirmed: (contents: string, meta?: { size?: number; mtimeMs?: number }) => void
-  readonly onFailed: (error: string) => void
+  readonly onFailed: (error: string, conflict?: boolean, revision?: number) => void
   readonly onSettled: () => void
 }
 
@@ -57,11 +58,17 @@ class FileSaveCoordinator {
     return this.latestRevision === this.confirmedRevision ? null : this.latestContents
   }
 
-  flush(keepalive = false): void {
+  flush(keepalive = false, force = false): void {
     this.clearTimer()
     this.flushing = true
     this.retryFailedWrite = this.saving
-    void this.persistLatest(keepalive)
+    void this.persistLatest(keepalive, force)
+  }
+
+  forceFlushIfRevision(expectedRevision: number): boolean {
+    if (this.latestRevision !== expectedRevision || this.confirmedRevision >= expectedRevision) return false
+    this.flush(false, true)
+    return true
   }
 
   private schedule(delay: number): void {
@@ -79,7 +86,7 @@ class FileSaveCoordinator {
     }
   }
 
-  private async persistLatest(keepalive: boolean): Promise<void> {
+  private async persistLatest(keepalive: boolean, force = false): Promise<void> {
     if (this.saving) return
     if (this.latestRevision === this.confirmedRevision) {
       this.settle()
@@ -89,22 +96,27 @@ class FileSaveCoordinator {
     this.saving = true
     const contents = this.latestContents
     const revision = this.latestRevision
-    const result = await this.options.persist(contents, keepalive)
+    const result = await this.options.persist(contents, keepalive, force)
 
     if (result.ok) {
       this.confirmedRevision = revision
       this.options.onConfirmed(contents, { size: result.size, mtimeMs: result.mtimeMs })
     } else {
-      this.options.onFailed(result.error || "Failed to save file")
+      this.options.onFailed(result.error || "Failed to save file", result.conflict, revision)
     }
 
     this.saving = false
     const wroteLatest = revision === this.latestRevision
-    const retry = this.retryFailedWrite && !result.ok && wroteLatest
+    const retry = this.retryFailedWrite && !result.ok && !result.conflict && wroteLatest
     if (wroteLatest) this.retryFailedWrite = false
 
     if (wroteLatest && !retry) {
       if (result.ok) this.options.onPendingChange(false)
+      this.settle()
+      return
+    }
+
+    if (result.conflict) {
       this.settle()
       return
     }
@@ -128,29 +140,52 @@ interface FileSaveSession {
   leases: number
   flushingOnRelease: boolean
   errorShown: boolean
+  baseMtimeMs: number | null
 }
 
 const DEBOUNCE_MS = 500
 const sessions = new Map<string, FileSaveSession>()
 const unconfirmedDrafts = new Map<string, string>()
+const baseMtimes = new Map<string, number>()
+const conflictToastIds = new Map<string, string | number>()
 const saveKey = (target: FileSaveTarget) => `${target.workspaceRoot}\u0000${target.relativePath}`
+
+function dismissConflictToast(key: string): void {
+  const id = conflictToastIds.get(key)
+  if (id !== undefined) {
+    toast.dismiss(id)
+    conflictToastIds.delete(key)
+  }
+}
 
 async function persistWorkspaceFile(
   target: FileSaveTarget,
   content: string,
-  keepalive = false
+  expectedMtimeMs: number | null,
+  keepalive = false,
+  force = false
 ): Promise<SaveResult> {
   try {
     const res = await fetch("/api/workspace/file", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ root: target.workspaceRoot, path: target.relativePath, content }),
+      body: JSON.stringify({
+        root: target.workspaceRoot,
+        path: target.relativePath,
+        content,
+        expectedMtimeMs: !force && expectedMtimeMs !== null ? expectedMtimeMs : undefined,
+        force: force || undefined,
+      }),
       keepalive,
     })
     const data = await res.json().catch(() => ({}))
     return res.ok
       ? { ok: true, size: data.size, mtimeMs: data.mtimeMs }
-      : { ok: false, error: data.error || `HTTP ${res.status}` }
+      : {
+          ok: false,
+          conflict: res.status === 409 || data.conflict === true,
+          error: data.error || `HTTP ${res.status}`,
+        }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Network error" }
   }
@@ -167,29 +202,56 @@ function getOrCreateSession(key: string, target: FileSaveTarget): FileSaveSessio
 
   const coordinator = new FileSaveCoordinator({
     debounceMs: DEBOUNCE_MS,
-    persist: (contents, keepalive) => persistWorkspaceFile(target, contents, keepalive),
+    persist: (contents, keepalive, force) =>
+      persistWorkspaceFile(target, contents, session.baseMtimeMs, keepalive, force),
     onPendingChange: (pending) => {
       for (const fn of pendingListeners) fn(pending)
       for (const fn of releasePendingListeners) fn(pending)
     },
     onConfirmed: (contents, meta) => {
       session.errorShown = false
+      dismissConflictToast(key)
+      if (typeof meta?.mtimeMs === "number") {
+        session.baseMtimeMs = meta.mtimeMs
+        baseMtimes.set(key, meta.mtimeMs)
+      }
       if (unconfirmedDrafts.get(key) === contents) unconfirmedDrafts.delete(key)
       for (const fn of confirmedListeners) fn(contents, meta)
       void useWorkspaceGitStore.getState().fetchSummary(target.workspaceRoot, true)
     },
-    onFailed: (error) => {
-      if (session.errorShown) return
+    onFailed: (error, conflict, failedRevision) => {
+      if (session.errorShown && !conflict) return
       session.errorShown = true
-      toast.error(`Could not save ${target.relativePath.split("/").pop() || target.relativePath}`, {
-        description: error,
+      const name = target.relativePath.split("/").pop() || target.relativePath
+      if (conflict) dismissConflictToast(key)
+      const toastId = toast.error(conflict ? `${name} changed externally` : `Could not save ${name}`, {
+        description: conflict
+          ? "Your edits are kept locally so external changes were not overwritten."
+          : error,
+        action:
+          conflict && failedRevision !== undefined
+            ? {
+                label: "Overwrite",
+                onClick: () => {
+                  if (sessions.get(key) !== session) return
+                  session.errorShown = false
+                  if (session.coordinator.forceFlushIfRevision(failedRevision)) {
+                    dismissConflictToast(key)
+                  }
+                },
+              }
+            : undefined,
       })
+      if (conflict) conflictToastIds.set(key, toastId)
     },
     onSettled: () => {
       releasePendingListeners.clear()
       if (!session.flushingOnRelease) return
       session.flushingOnRelease = false
-      if (session.leases === 0 && sessions.get(key) === session) sessions.delete(key)
+      if (session.leases === 0 && sessions.get(key) === session) {
+        dismissConflictToast(key)
+        sessions.delete(key)
+      }
     },
   })
 
@@ -206,6 +268,7 @@ function getOrCreateSession(key: string, target: FileSaveTarget): FileSaveSessio
     leases: 0,
     flushingOnRelease: false,
     errorShown: false,
+    baseMtimeMs: baseMtimes.get(key) ?? null,
   }
   sessions.set(key, session)
   return session
@@ -247,6 +310,7 @@ export function acquireFileSaveSession(
 
 export function queueFileSave(target: FileSaveTarget, contents: string): void {
   const key = saveKey(target)
+  dismissConflictToast(key)
   unconfirmedDrafts.set(key, contents)
   const session = sessions.get(key)
   if (session && session.leases > 0) session.coordinator.change(contents)
@@ -255,6 +319,14 @@ export function queueFileSave(target: FileSaveTarget, contents: string): void {
 export function flushFileSave(target: FileSaveTarget): void {
   const session = sessions.get(saveKey(target))
   if (session && session.coordinator.unconfirmedContents !== null) session.coordinator.flush(false)
+}
+
+export function syncFileBaseMtime(target: FileSaveTarget, mtimeMs: number | undefined): void {
+  if (typeof mtimeMs !== "number" || !Number.isFinite(mtimeMs)) return
+  const key = saveKey(target)
+  baseMtimes.set(key, mtimeMs)
+  const session = sessions.get(key)
+  if (session) session.baseMtimeMs = mtimeMs
 }
 
 export function getUnconfirmedFileDraft(target: FileSaveTarget): string | null {

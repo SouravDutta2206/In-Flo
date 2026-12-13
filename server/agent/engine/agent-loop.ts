@@ -90,6 +90,8 @@ async function runLoop(
   let lastCompletedTurn: AgentTurnContext | undefined
   let pendingMessages = (await config.getSteeringMessages?.()) || []
   let continueLoop = true
+  let toolsSynced = false
+  let lastDeclaredTools = currentContext.tools
 
   while (continueLoop) {
     continueLoop = false
@@ -117,11 +119,29 @@ async function runLoop(
       await emit({ type: "turn_start" })
     }
 
-    for (const message of declareToolChanges(currentContext, [...preparedMessages, ...pendingMessages])) {
-      await emit({ type: "message_start", message })
-      await emit({ type: "message_end", message })
-      currentContext.messages.push(message)
-      newMessages.push(message)
+    if (preparedMessages.length > 0 || pendingMessages.length > 0 || !toolsSynced) {
+      const combined =
+        preparedMessages.length === 0
+          ? pendingMessages
+          : pendingMessages.length === 0
+            ? preparedMessages
+            : [...preparedMessages, ...pendingMessages]
+      for (const message of declareToolChanges(currentContext, combined)) {
+        await emit({ type: "message_start", message })
+        await emit({ type: "message_end", message })
+        currentContext.messages.push(message)
+        newMessages.push(message)
+      }
+      toolsSynced = true
+      lastDeclaredTools = currentContext.tools
+    } else if (currentContext.tools !== lastDeclaredTools) {
+      for (const message of declareToolChanges(currentContext, [])) {
+        await emit({ type: "message_start", message })
+        await emit({ type: "message_end", message })
+        currentContext.messages.push(message)
+        newMessages.push(message)
+      }
+      lastDeclaredTools = currentContext.tools
     }
     pendingMessages = []
 
@@ -149,7 +169,7 @@ async function runLoop(
       const executedToolBatch =
         message.stopReason === "length"
           ? await failToolCallsFromTruncatedMessage(toolCalls, emit)
-          : await executeToolCalls(currentContext, message, config, signal, emit)
+          : await executeToolCalls(currentContext, message, toolCalls, config, signal, emit)
 
       toolResults.push(...executedToolBatch.messages)
       hasMoreToolCalls = !executedToolBatch.terminate
@@ -345,14 +365,27 @@ async function failToolCallsFromTruncatedMessage(
   return { messages, terminate: false }
 }
 
+async function runPreparedToolCall(
+  currentContext: AgentContext,
+  assistantMessage: AssistantMessage,
+  toolCall: AgentToolCall,
+  preparation: Exclude<Awaited<ReturnType<typeof prepareToolCall>>, { kind: "immediate" }>,
+  config: AgentLoopConfig,
+  signal: AbortSignal | undefined,
+  emit: AgentEventEmit
+): Promise<AgentToolCallOutcome> {
+  const executed = await executePreparedToolCall(preparation, signal, emitToolExecutionUpdate(toolCall, emit))
+  return finalizeExecutedToolCall(currentContext, assistantMessage, preparation, executed, config, signal)
+}
+
 async function executeToolCalls(
   currentContext: AgentContext,
   assistantMessage: AssistantMessage,
+  toolCalls: AgentToolCall[],
   config: AgentLoopConfig,
   signal: AbortSignal | undefined,
   emit: AgentEventEmit
 ): Promise<{ messages: ToolResultMessage[]; terminate: boolean }> {
-  const toolCalls = assistantMessage.content.filter((c): c is AgentToolCall => c.type === "toolCall")
   const hasSequentialToolCall = toolCalls.some(
     (tc) => currentContext.tools?.find((t) => t.name === tc.name)?.executionMode === "sequential"
   )
@@ -382,29 +415,18 @@ async function executeToolCallsSequential(
     })
 
     const preparation = await prepareToolCall(currentContext, assistantMessage, toolCall, config, signal)
-
-    let finalized: AgentToolCallOutcome
-    if (preparation.kind === "immediate") {
-      finalized = {
-        toolCall,
-        result: preparation.result,
-        isError: preparation.isError,
-      }
-    } else {
-      const executed = await executePreparedToolCall(
-        preparation,
-        signal,
-        emitToolExecutionUpdate(toolCall, emit)
-      )
-      finalized = await finalizeExecutedToolCall(
-        currentContext,
-        assistantMessage,
-        preparation,
-        executed,
-        config,
-        signal
-      )
-    }
+    const finalized: AgentToolCallOutcome =
+      preparation.kind === "immediate"
+        ? { toolCall, result: preparation.result, isError: preparation.isError }
+        : await runPreparedToolCall(
+            currentContext,
+            assistantMessage,
+            toolCall,
+            preparation,
+            config,
+            signal,
+            emit
+          )
 
     await emitToolExecutionEnd(finalized, emit)
     const toolResultMessage = createToolResultMessage(finalized)
@@ -451,28 +473,17 @@ async function executeToolCallsParallel(
     }
 
     entries.push(async () => {
-      if (signal?.aborted) {
-        const finalized: AgentToolCallOutcome = {
-          toolCall,
-          result: createErrorToolResult("Operation aborted"),
-          isError: true,
-        }
-        await emitToolExecutionEnd(finalized, emit)
-        return finalized
-      }
-      const executed = await executePreparedToolCall(
-        preparation,
-        signal,
-        emitToolExecutionUpdate(toolCall, emit)
-      )
-      const finalized = await finalizeExecutedToolCall(
-        currentContext,
-        assistantMessage,
-        preparation,
-        executed,
-        config,
-        signal
-      )
+      const finalized: AgentToolCallOutcome = signal?.aborted
+        ? { toolCall, result: createErrorToolResult("Operation aborted"), isError: true }
+        : await runPreparedToolCall(
+            currentContext,
+            assistantMessage,
+            toolCall,
+            preparation,
+            config,
+            signal,
+            emit
+          )
       await emitToolExecutionEnd(finalized, emit)
       return finalized
     })

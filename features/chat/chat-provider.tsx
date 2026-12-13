@@ -24,7 +24,6 @@ import { usePreferences } from "@/features/settings/preferences/use-preferences"
 import { useThreadSelection } from "@/features/threads/selection/use-thread-selection"
 import { useCreateThread } from "@/features/threads/creation/use-create-thread"
 import { useThreadActions } from "@/features/threads/management/use-thread-actions"
-import { useStopRun } from "@/features/chat/interactions/use-stop-run"
 import { useMessageQueue } from "@/features/chat/queue/use-message-queue"
 import { useThreadRollback } from "@/features/threads/rollback/use-thread-rollback"
 import { useRunInteractions } from "@/features/chat/interactions/use-run-interactions"
@@ -97,13 +96,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     updateThreadWorkspace,
   } = useThreadActions({ ...state, detachCurrentStream, updatePreferences, selectThread, addProject })
 
-  const { stopRun } = useStopRun({ ...state, detachCurrentStream })
-
   const { removeQueuedSteer, removeQueuedMessage, editQueuedMessage, resumeQueue } = useMessageQueue(state)
 
   const { rollbackToTurn } = useThreadRollback({ ...state, loadProjects })
 
-  const { refreshCurrentThreadFromServer, submitApproval, submitAnswers } = useRunInteractions(state)
+  const { refreshCurrentThreadFromServer, submitApproval, submitAnswers, stopRun } = useRunInteractions({
+    ...state,
+    detachCurrentStream,
+  })
 
   const { sendMessage } = useSendMessage({
     ...state,

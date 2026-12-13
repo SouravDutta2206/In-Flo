@@ -16,8 +16,7 @@ import {
 import { useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 import { DiffFileTree } from "@/features/workspace/git/diff/diff-file-tree"
 import { cn } from "@/lib/utils"
-import { type DiffSummaryResponse } from "@/features/workspace/git/diff/diff-summary"
-import { type CachedFileDiff } from "@/features/workspace/git/diff/diff-parser"
+import { type DiffSummaryResponse, type CachedFileDiff } from "@/features/workspace/git/diff/diff-parser"
 import { DiffFileRow } from "@/features/workspace/git/diff/diff-file-row"
 import { DiffStatLabel } from "@/features/workspace/git/diff/diff-labels"
 

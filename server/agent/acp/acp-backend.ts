@@ -10,13 +10,10 @@ import {
 } from "@/server/db"
 import { CitationRegistry } from "@/server/agent/turns/citation-registry"
 import { registerRun, unregisterRun } from "@/server/agent/runs/run-state"
-import { registerRunSteerHandlers } from "@/server/agent/interactions/steering"
+import { registerRunSteerHandlers } from "@/server/agent/interactions/run-interactions"
 import { registerPdfSources } from "@/server/rag/documents"
 import { isAcpAuthRequiredError } from "@/server/agent/acp/connection/acp-connection"
-import {
-  applySessionConfigOption,
-  normalizeConfigOptions,
-} from "@/server/agent/acp/configuration/config-options"
+import { applySessionConfigOption } from "@/server/agent/acp/configuration/config-options"
 import {
   buildInfloAcpMcpServers,
   registerAcpMcpTurnSink,
@@ -37,7 +34,6 @@ import {
 import {
   createAcpSessionUpdateHandler,
   isSettledToolStatus,
-  resolveAcpTerminalToolStatus,
 } from "@/server/agent/acp/connection/update-mapper"
 import { getAgentAuthService } from "@/server/agent/auth/auth-service"
 import {
@@ -50,8 +46,6 @@ import type { AgentBackend, TurnExecutionResult, TurnStartInput } from "@/server
 import type { AgentCapabilities, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
 import type { AgentStartupPhase } from "@/shared/contracts/runs/status"
-
-export { normalizeConfigOptions, resolveAcpTerminalToolStatus }
 
 const CANCEL_ESCALATE_MS = 10_000
 const DEFAULT_ACP_CAPABILITIES: AgentCapabilities = {

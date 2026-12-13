@@ -1,4 +1,4 @@
-import type { ApprovalDecision } from "@/shared/contracts/agents/permissions"
+import type { ApprovalDecision } from "@/shared/contracts/agents/configuration"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
 
 interface PendingApproval {

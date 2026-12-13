@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { BUILTIN_AGENT_ID } from "@/server/agent/backend"
 import { getRunManager } from "@/server/agent/runs/run-manager"
-import { getClientSettings, getThreadWithMessages } from "@/server/db"
+import { getClientSettings, getThreadById } from "@/server/db"
 import { isValidThinkingLevel, jsonError } from "@/server/http/route-helpers"
 import { streamLiveRunSse } from "@/server/http/sse"
-import type { ApprovalPolicy } from "@/shared/contracts/agents/permissions"
+import type { ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { ThinkingLevel } from "@/shared/contracts/models"
 import type { ToolGroup } from "@/shared/contracts/settings"
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
 
   const settings = getClientSettings()
   const ephemeral = threadId === "ephemeral" || Boolean(body.ephemeral)
-  const thread = ephemeral ? null : getThreadWithMessages(threadId)
+  const thread = ephemeral ? null : getThreadById(threadId)
   if (!ephemeral && !thread) {
     return NextResponse.json({ error: "Thread not found" }, { status: 404 })
   }

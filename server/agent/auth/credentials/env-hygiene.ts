@@ -96,12 +96,14 @@ let cachedSystemPathAt = 0
 let inflightSystemPathRefresh: Promise<string[]> | null = null
 let cachedVendorBinDirs: string[] | null = null
 let cachedVendorBinDirsAt = 0
+const execPathCache = new Map<string, { resolved: string | null; at: number }>()
+const EXEC_PATH_TTL_MS = 15_000
 
 const fsStatCheck = (p: string, kind: "dir" | "file"): boolean => {
-  const existsFn: (p: string) => boolean = fs["existsSync"]
   const statFn: (p: string) => fs.Stats = fs["statSync"]
   try {
-    return existsFn(p) && (kind === "dir" ? statFn(p).isDirectory() : statFn(p).isFile())
+    const stat = statFn(p)
+    return kind === "dir" ? stat.isDirectory() : stat.isFile()
   } catch {
     return false
   }
@@ -211,6 +213,7 @@ export async function refreshSystemPathCache(opts?: { force?: boolean }): Promis
     } finally {
       cachedSystemPathAt = Date.now()
       cachedVendorBinDirsAt = 0
+      execPathCache.clear()
       inflightSystemPathRefresh = null
     }
     return cachedSystemPathDirs
@@ -264,20 +267,15 @@ export function getVendorCliBinDirs(): string[] {
   return cachedVendorBinDirs
 }
 
-export function appendVendorPathDirs(env: NodeJS.ProcessEnv): void {
-  const sep = path.delimiter
-  const parts = dedupePathDirs([
-    ...(getEnvKey(env, "PATH") || "").split(sep).filter(Boolean),
-    ...getCachedSystemPathDirs(),
-    ...getVendorCliBinDirs(),
-  ])
-  setEnvKey(env, "PATH", parts.join(sep))
-}
-
 export function resolveExecutablePath(command: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const trimmed = command.trim()
   if (!trimmed) return null
   const isWin = process.platform === "win32"
+  const envPath = getEnvKey(env, "PATH") || ""
+  const cacheKey = `${trimmed}\0${envPath}`
+  const cached = execPathCache.get(cacheKey)
+  if (cached && Date.now() - cached.at < EXEC_PATH_TTL_MS) return cached.resolved
+
   const spawnable = new Set([".exe", ".cmd", ".bat", ".com"])
   const exts = isWin
     ? Array.from(
@@ -305,19 +303,25 @@ export function resolveExecutablePath(command: string, env: NodeJS.ProcessEnv = 
     return null
   }
 
+  const remember = (resolved: string | null): string | null => {
+    if (execPathCache.size > 128) execPathCache.clear()
+    execPathCache.set(cacheKey, { resolved, at: Date.now() })
+    return resolved
+  }
+
   if (path.isAbsolute(trimmed) || trimmed.includes("/") || trimmed.includes("\\"))
-    return checkCandidate(path.resolve(trimmed))
+    return remember(checkCandidate(path.resolve(trimmed)))
 
   const searchDirs = dedupePathDirs([
-    ...(getEnvKey(env, "PATH") || "").split(path.delimiter).filter(Boolean),
+    ...envPath.split(path.delimiter).filter(Boolean),
     ...getCachedSystemPathDirs(),
     ...getVendorCliBinDirs(),
   ])
   for (const dir of searchDirs) {
     const found = checkCandidate(path.join(dir, trimmed))
-    if (found) return found
+    if (found) return remember(found)
   }
-  return null
+  return remember(null)
 }
 
 export function buildAgentProcessEnv(

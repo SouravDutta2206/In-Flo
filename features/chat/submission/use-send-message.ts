@@ -5,7 +5,7 @@ import { v4 as uuidv4 } from "uuid"
 import { toast } from "sonner"
 import { buildMessageRequest } from "./build-message-request"
 import { optimisticMessages, appendOptimistic, reconcileDispatch } from "./optimistic-message"
-import type { DispatchResponse } from "@/shared/contracts/runs/dispatch"
+import type { DispatchResponse } from "@/shared/contracts/runs/queue"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
 import type { CreateNewThread } from "@/features/threads/creation/use-create-thread"
 import { BUILTIN_AGENT_ID } from "@/features/chat/chat-defaults"
@@ -91,16 +91,16 @@ export function useSendMessage({
   approvalPolicy,
 }: SendMessageOptions) {
   const sendMessage = useCallback(
-    async (content: string, files?: UploadedFileContext[], opts?: SendOptions) => {
+    async (content: string, files?: UploadedFileContext[], opts?: SendOptions): Promise<boolean> => {
       const trimmed = content.trim()
-      if (!trimmed) return
+      if (!trimmed) return false
 
       const agentId = selectedAgentIdRef.current
       const isBuiltin = agentId === BUILTIN_AGENT_ID
 
       if (isBuiltin && (!settings.activeModel || !settings.activeProvider)) {
         toast.error("Please select a model first.")
-        return
+        return false
       }
 
       const navigation = navigationRef.current
@@ -150,30 +150,30 @@ export function useSendMessage({
           })
 
           if (steerRes.ok) {
-            if (navigation !== navigationRef.current || activeRunIdRef.current !== activeRunIdNow) return
+            if (navigation !== navigationRef.current || activeRunIdRef.current !== activeRunIdNow) return true
             for (const f of newlyAttachedFiles) {
               if (f.id) sentFileIdsInRunRef.current.add(f.id)
             }
-            return
+            return true
           }
           setQueuedSteers((prev) => prev.filter((q) => q.id !== steerId))
           if (steerRes.status !== 409 && steerRes.status !== 404) {
             toast.error("Failed to steer this run")
-            return
+            return false
           }
         } catch {
           setQueuedSteers((prev) => prev.filter((q) => q.id !== steerId))
           toast.error("Could not confirm delivery of this message")
-          return
+          return false
         }
-        if (navigation !== navigationRef.current) return
+        if (navigation !== navigationRef.current) return false
       }
 
       // Temporary chats have no server queue. Keep the current stream attached
       // even during startup, before React has published the run ID.
       if (curThread?.ephemeral && attachedStreamRef.current?.threadId === curThread.id) {
         toast.error("Wait for the current response to finish or stop it before sending.")
-        return
+        return false
       }
 
       const isCodeSpace = activeSpaceRef.current === "code"
@@ -192,7 +192,7 @@ export function useSendMessage({
       }
       if (!targetThread) {
         toast.error("Failed to create conversation")
-        return
+        return false
       }
 
       const extAgent = !isBuiltin
@@ -202,7 +202,7 @@ export function useSendMessage({
         toast.error(
           "The selected ACP agent is disabled. Enable it in Settings → Providers or choose another model."
         )
-        return
+        return false
       }
       const threadId = targetThread.id
       const submittedThread = targetThread
@@ -264,22 +264,22 @@ export function useSendMessage({
         }).catch(() => null)
         if (!res) {
           toast.error("Could not confirm whether the message was queued")
-          return
+          return false
         }
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}))
           toast.error(errData.error || `Failed to queue message (${res.status})`)
-          return
+          return false
         }
         const ct = res.headers.get("content-type") || ""
         if (ct.includes("application/json")) {
           const data = (await res.json()) as DispatchResponse
           if (navigation === navigationRef.current) await handleDispatch(data)
-          return
+          return true
         }
         if (navigation !== navigationRef.current) {
           raceController.abort()
-          return
+          return true
         }
         // Prior run finished right as we posted — attach directly to the newly started SSE stream
         detachCurrentStream()
@@ -299,7 +299,7 @@ export function useSendMessage({
           initialAssistantId: "",
           controller: raceController,
         })
-        return
+        return true
       }
 
       // 3. Start fresh turn on idle thread (NEVER cancels background runs on OTHER threads!)
@@ -358,10 +358,10 @@ export function useSendMessage({
         const contentType = res.headers.get("content-type") || ""
         if (contentType.includes("application/json")) {
           const data = (await res.json()) as DispatchResponse
-          if (attachedStreamRef.current?.controller !== controller) return
+          if (attachedStreamRef.current?.controller !== controller) return true
           detachCurrentStream()
           await handleDispatch(data, pair)
-          return
+          return true
         }
 
         const headerRunId = res.headers.get("x-inflo-run-id")
@@ -380,9 +380,10 @@ export function useSendMessage({
         if (shouldRefreshSkillsAfterTurn) {
           void discoverAgentCommands?.(agentId, { workspacePath: targetThread.workspacePath, force: true })
         }
+        return true
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
-          // Detached cleanly
+          return true
         } else {
           const msg = err instanceof Error ? err.message : "Failed to run agent"
           toast.error(msg)
@@ -402,6 +403,7 @@ export function useSendMessage({
             }
           })
           if (attachedStreamRef.current?.controller === controller) detachCurrentStream()
+          return !pair
         }
       }
     },

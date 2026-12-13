@@ -1,6 +1,12 @@
 import type { AgentAuthDriverKind, AgentAuthStatus } from "@/shared/contracts/agents/authentication"
 
+export const BUILTIN_AGENT_ID = "builtin"
+
 export type AgentKind = "builtin" | "acp"
+
+export type ApprovalPolicy = "ask" | "auto-edits" | "auto-all"
+
+export type ApprovalDecision = "allow" | "allow-thread" | "deny"
 
 export type CacheRetention = "short" | "long" | "none"
 

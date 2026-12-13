@@ -270,7 +270,6 @@ export function filterFilesystemBrowseEntries(
   const lowerQuery = query.toLowerCase()
   const lowerNormalizedQuery = normalizedQuery === query ? lowerQuery : normalizedQuery.toLowerCase()
   const showHidden = query.startsWith(".")
-  const candidates = entries.filter((e) => showHidden || !e.name.startsWith("."))
   const scoreEntry = (value: string, q: string) =>
     scoreQueryMatch({
       value,
@@ -285,10 +284,11 @@ export function filterFilesystemBrowseEntries(
 
   let visibleEntries: FilesystemBrowseEntry[]
   if (!lowerQuery) {
-    visibleEntries = [...candidates]
+    visibleEntries = entries.filter((e) => showHidden || !e.name.startsWith("."))
   } else {
     const scored: Array<{ entry: FilesystemBrowseEntry; score: number }> = []
-    for (const entry of candidates) {
+    for (const entry of entries) {
+      if (!showHidden && entry.name.startsWith(".")) continue
       let score = scoreEntry(entry.name.toLowerCase(), lowerQuery)
       const normName = normalizeNfcFast(entry.name)
       if (normName !== entry.name || lowerNormalizedQuery !== lowerQuery) {
@@ -324,17 +324,20 @@ function sharedNamePrefix(
   lowerQuery: string,
   spell: (name: string) => string
 ): string | null {
-  const [first, ...rest] = entries
+  const first = entries[0]
   if (!first) return null
-  let prefix = Array.from(spell(first.name))
-  for (const entry of rest) {
-    const chars = Array.from(spell(entry.name))
+  const prefixChars = Array.from(spell(first.name))
+  const prefixLower = prefixChars.map((ch) => ch.toLowerCase())
+  let prefixLen = prefixChars.length
+  for (let i = 1; i < entries.length; i++) {
+    const chars = Array.from(spell(entries[i].name))
+    const maxLen = Math.min(prefixLen, chars.length)
     let len = 0
-    while (len < prefix.length && prefix[len]?.toLowerCase() === chars[len]?.toLowerCase()) len++
-    prefix = prefix.slice(0, len)
-    if (prefix.length === 0) return null
+    while (len < maxLen && prefixLower[len] === chars[len].toLowerCase()) len++
+    prefixLen = len
+    if (prefixLen === 0) return null
   }
-  const name = prefix.join("")
+  const name = prefixChars.slice(0, prefixLen).join("")
   const lower = name.toLowerCase()
   return lower.length > lowerQuery.length &&
     entries.every((e) => spell(e.name).toLowerCase().startsWith(lower))
@@ -348,11 +351,15 @@ export function getFilesystemBrowseTabCompletion(
 ): { readonly name: string; readonly isComplete: boolean } | null {
   const lowerQuery = filterQuery.toLowerCase()
   const lowerNormQuery = normalizeNfcFast(filterQuery).toLowerCase()
-  const prefixEntries = visibleEntries.filter(
-    (e) =>
-      e.name.toLowerCase().startsWith(lowerQuery) ||
-      normalizeNfcFast(e.name).toLowerCase().startsWith(lowerNormQuery)
-  )
+  const queryMatchesNorm = lowerNormQuery === lowerQuery
+  const prefixEntries = visibleEntries.filter((e) => {
+    if (e.name.toLowerCase().startsWith(lowerQuery)) return true
+    if (queryMatchesNorm) {
+      const norm = normalizeNfcFast(e.name)
+      return norm !== e.name && norm.toLowerCase().startsWith(lowerNormQuery)
+    }
+    return normalizeNfcFast(e.name).toLowerCase().startsWith(lowerNormQuery)
+  })
   const [first, ...rest] = prefixEntries
   if (!first) return null
   if (rest.length === 0) return { name: first.name, isComplete: true }

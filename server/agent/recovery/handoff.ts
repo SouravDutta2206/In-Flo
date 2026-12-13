@@ -398,7 +398,9 @@ export function createContextHandoffHooks(): RunManagerHandoffHooks {
       if (priorRuns.length === 0) return noHandoff
       const prevRun = priorRuns[priorRuns.length - 1]
 
-      const session = getAgentSession(threadId, targetAgentId) || targetSession
+      const session = hasUncertainPending
+        ? getAgentSession(threadId, targetAgentId) || targetSession
+        : targetSession
       const hasTargetNativeContext =
         targetAgentId === BUILTIN_AGENT_ID
           ? Boolean(session.builtinTranscriptJson) && session.lastSyncedRunOrdinal > 0

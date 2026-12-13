@@ -192,9 +192,13 @@ async function fetchOllamaModels(): Promise<Model[]> {
   const modelIds = (data?.models || []).map((m) => m.model || m.name || "").filter(Boolean)
   if (modelIds.length === 0) return []
 
+  const configuredNumCtx = resolveEffectiveOllamaNumCtx()
   return mapConcurrent(modelIds, OLLAMA_SHOW_CONCURRENCY, async (modelId) => {
     const meta = await fetchOllamaModelMetadata(baseUrl, modelId, inferReasoningSupport("ollama", modelId))
-    const effectiveCtx = resolveEffectiveOllamaNumCtx(meta.maxContextWindow)
+    const effectiveCtx =
+      meta.maxContextWindow && Number.isFinite(meta.maxContextWindow) && meta.maxContextWindow >= 2048
+        ? Math.min(configuredNumCtx, meta.maxContextWindow)
+        : configuredNumCtx
     return {
       name: modelId,
       model_id: modelId,
@@ -265,7 +269,10 @@ const PROVIDER_SPECS: ProviderFetchSpec[] = [
           })
         )
       }
-      return out.sort((a, b) => geminiVersionScore(b.model_id) - geminiVersionScore(a.model_id))
+      return out
+        .map((m) => ({ m, score: geminiVersionScore(m.model_id) }))
+        .sort((a, b) => b.score - a.score)
+        .map((entry) => entry.m)
     },
   },
   {
@@ -419,20 +426,17 @@ async function fetchProviderModels(
   devCatalog: ModelsDevCatalog
 ): Promise<Model[]> {
   if (spec.requireKey && !apiKey) return []
-  const { fallback, piModels } = buildFallbackCatalog(
-    spec.provider,
-    spec.devProvider,
-    devCatalog,
-    spec.fallbackOpts
-  )
   const req = spec.buildRequest(apiKey)
   const json = await fetchJsonWithTimeout<Record<string, unknown>>(req.url, {
     headers: req.headers,
     timeoutMs: req.timeoutMs,
   })
-  if (!json) return fallback
+  const getFallback = () =>
+    buildFallbackCatalog(spec.provider, spec.devProvider, devCatalog, spec.fallbackOpts)
+  if (!json) return getFallback().fallback
+  const piModels = spec.provider === "nvidia" ? getFallback().piModels : []
   const live = spec.parse(json, devCatalog, piModels)
-  return spec.fallbackOnEmpty && live.length === 0 ? fallback : live
+  return spec.fallbackOnEmpty && live.length === 0 ? getFallback().fallback : live
 }
 
 export async function listAllAvailableModels(opts?: { forceRefresh?: boolean }): Promise<Model[]> {

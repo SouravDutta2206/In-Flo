@@ -1,6 +1,5 @@
-import { stmt } from "@/server/db/core/statements"
+import { normalizeProviderId, nowIso, safeJsonParse, stmt } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
-import { normalizeProviderId, nowIso, safeJsonParse } from "@/server/db/core/serialization"
 
 export const KNOWN_PROVIDERS = [
   "openrouter",

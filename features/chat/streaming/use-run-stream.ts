@@ -9,6 +9,24 @@ import type { AgentMessage } from "@/shared/contracts/chat/messages"
 import type { RunEvent } from "@/shared/contracts/runs/events"
 import type { Thread } from "@/shared/contracts/threads"
 
+const THINKING_END_EVENTS = new Set([
+  "thinking_done",
+  "text_delta",
+  "tool_start",
+  "tool_approval_required",
+  "plan_update",
+  "ask_user",
+])
+const STARTUP_CLEAR_EVENTS = new Set([
+  "thinking_delta",
+  "text_delta",
+  "tool_start",
+  "tool_approval_required",
+  "plan_update",
+  "ask_user",
+])
+const WORKSPACE_MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_command", "save_to_document_bank"])
+
 interface RunStreamOptions extends Pick<
   ChatState,
   | "currentThreadRef"
@@ -235,28 +253,8 @@ export function useRunStream({
             case "html_render":
             case "sources": {
               if (event.type === "thinking_delta") thinkingStart ??= Date.now()
-              if (
-                [
-                  "thinking_done",
-                  "text_delta",
-                  "tool_start",
-                  "tool_approval_required",
-                  "plan_update",
-                  "ask_user",
-                ].includes(event.type)
-              )
-                thinkingStart = null
-              if (
-                !startupCleared &&
-                [
-                  "thinking_delta",
-                  "text_delta",
-                  "tool_start",
-                  "tool_approval_required",
-                  "plan_update",
-                  "ask_user",
-                ].includes(event.type)
-              ) {
+              if (THINKING_END_EVENTS.has(event.type)) thinkingStart = null
+              if (!startupCleared && STARTUP_CLEAR_EVENTS.has(event.type)) {
                 startupCleared = true
                 setLiveStartupStatus((prev) => (prev?.threadId === threadId ? null : prev))
               }
@@ -270,11 +268,10 @@ export function useRunStream({
               if (event.type === "tool_end") {
                 const name = toolNamesByCallId.get(event.callId)
                 toolNamesByCallId.delete(event.callId)
-                if (
-                  !name ||
-                  ["write_file", "edit_file", "run_command", "save_to_document_bank"].includes(name)
-                )
-                  useRightPanelStore.getState().bumpRefreshTick()
+                if (!name || WORKSPACE_MUTATING_TOOLS.has(name)) {
+                  if (name === "save_to_document_bank") useRightPanelStore.getState().bumpBanksRefreshTick()
+                  else useRightPanelStore.getState().bumpRefreshTick()
+                }
               }
               break
             }

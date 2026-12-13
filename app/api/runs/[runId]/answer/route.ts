@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getRunManager } from "@/server/agent/runs/run-manager"
-import { resolveUserAnswers } from "@/server/agent/interactions/questions"
+import { resolveUserAnswers } from "@/server/agent/interactions/run-interactions"
 
 export const runtime = "nodejs"
 

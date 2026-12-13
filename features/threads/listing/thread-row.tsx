@@ -135,8 +135,7 @@ export function formatCompactAge(iso?: string | null): string {
   }
 }
 
-function LastModelLogo({ model, provider }: { model?: string | null; provider?: string | null }) {
-  const logoSrc = resolveModelLogoPath(model, provider)
+function LastModelLogo({ logoSrc }: { logoSrc: string | null }) {
   if (!logoSrc) return null
   return (
     <img
@@ -161,13 +160,13 @@ export interface SidebarThreadRowProps {
   /** Fallback git branch for older threads that don't have lastEditedBranch recorded yet */
   fallbackBranch?: string | null
   isRenaming: boolean
-  onSelect: () => void
-  onStartRename: () => void
-  onCommitRename: (title: string) => void
+  onSelect: (threadId: string) => void
+  onStartRename: (threadId: string) => void
+  onCommitRename: (threadId: string, title: string) => void
   onCancelRename: () => void
-  onSettle: () => void
-  onUnsettle: () => void
-  onContextMenu: (e: React.MouseEvent) => void
+  onSettle: (threadId: string) => void
+  onUnsettle: (threadId: string) => void
+  onContextMenu: (e: React.MouseEvent, thread: Thread) => void
 }
 
 /**
@@ -210,7 +209,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
   const commit = () => {
     const trimmed = draft.trim()
     if (trimmed && trimmed !== thread.title) {
-      onCommitRename(trimmed)
+      onCommitRename(thread.id, trimmed)
     } else {
       onCancelRename()
     }
@@ -228,26 +227,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
       role="button"
       tabIndex={0}
       onClick={() => {
-        if (!isRenaming) onSelect()
+        if (!isRenaming) onSelect(thread.id)
       }}
       onDoubleClick={(e) => {
         if ((e.target as HTMLElement).closest("button, input")) return
-        onStartRename()
+        onStartRename(thread.id)
       }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault()
-          onSelect()
+          onSelect(thread.id)
         } else if (e.key === "F2" && !isRenaming) {
           e.preventDefault()
-          onStartRename()
+          onStartRename(thread.id)
         }
       }}
       onContextMenu={(e) => {
         e.preventDefault()
         e.stopPropagation()
-        onContextMenu(e)
+        onContextMenu(e, thread)
       }}
       className={cn(
         "group/sidebar-row relative flex w-full cursor-pointer flex-col rounded-md px-2 py-1.5 text-left outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -321,7 +320,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
         {/* Inline model logo on single-line Chat rows */}
         {!isRenaming && variant === "chat" && logoSrc && (
           <span className="inline-flex shrink-0 items-center">
-            <LastModelLogo model={thread.model} provider={thread.provider} />
+            <LastModelLogo logoSrc={logoSrc} />
           </span>
         )}
 
@@ -338,7 +337,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
                 aria-label="Un-settle thread"
                 onClick={(e) => {
                   e.stopPropagation()
-                  onUnsettle()
+                  onUnsettle(thread.id)
                 }}
                 className="pointer-events-none absolute inset-y-0 right-0 inline-flex items-center justify-center rounded px-1 text-sidebar-muted-foreground opacity-0 transition-opacity hover:text-sidebar-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
               >
@@ -350,7 +349,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
                 aria-label="Settle thread"
                 onClick={(e) => {
                   e.stopPropagation()
-                  onSettle()
+                  onSettle(thread.id)
                 }}
                 className="pointer-events-none absolute inset-y-0 right-0 inline-flex items-center justify-center rounded px-1 text-sidebar-muted-foreground opacity-0 transition-opacity hover:text-sidebar-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
               >
@@ -373,7 +372,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
             <span className="flex-1" />
           )}
 
-          {logoSrc && <LastModelLogo model={thread.model} provider={thread.provider} />}
+          {logoSrc && <LastModelLogo logoSrc={logoSrc} />}
         </div>
       )}
     </div>

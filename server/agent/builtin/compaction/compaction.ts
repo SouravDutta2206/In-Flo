@@ -4,20 +4,21 @@ import {
   countQueuedMessages,
   getAgentSession,
   getClientSettings,
+  getDb,
+  getThreadById,
   getThreadWithMessages,
+  runInTransaction,
   saveThreadCompaction,
   updateAgentSession,
 } from "@/server/db"
 import { BUILTIN_AGENT_ID } from "@/server/agent/backend"
 import { getRunManager } from "@/server/agent/runs/run-manager"
-import { truncateKeepEnds } from "@/server/agent/turns/output-formatting"
+import { truncateKeepEnds } from "@/server/agent/turns/turn-formatting"
 import { summarizeToolArgs } from "@/server/agent/builtin/tool-assembly"
 import { resetSessionPrefixTracker } from "@/server/llm/caching/cache-hardening"
 import { buildPiModelAsync, piCompleteText } from "@/server/llm/adapters/pi-adapter"
 import { expandComposerCitations } from "@/shared/chat/composer-citation"
 import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
-
-export { truncateKeepEnds }
 
 export const EPOCH_COMPACTION_THRESHOLD = 0.8
 export const IDLE_COMPACTION_THRESHOLD = 0.7
@@ -82,24 +83,31 @@ export function convertHistoryToPiMessages(history: AgentMessage[]): PiMessage[]
   return out
 }
 
+const msgCharsCache = new WeakMap<object, number>()
+
 export function estimateMessageChars(msg: PiAgentMessage): number {
   const m = msg as PiMessage
   if (!m || typeof m !== "object") return 0
-  if (typeof m.content === "string") return m.content.length
-  if (!Array.isArray(m.content)) return 0
-  const fallback = m.role === "user" || m.role === "toolResult" ? 256 : 0
-  return m.content.reduce(
-    (acc, b) =>
-      acc +
-      (b.type === "text"
-        ? b.text.length
-        : b.type === "thinking"
-          ? b.thinking.length
-          : b.type === "toolCall"
-            ? b.name.length + JSON.stringify(b.arguments || {}).length
-            : fallback),
-    0
-  )
+  const cached = msgCharsCache.get(m)
+  if (cached !== undefined) return cached
+  let total = 0
+  if (typeof m.content === "string") {
+    total = m.content.length
+  } else if (Array.isArray(m.content)) {
+    const fallback = m.role === "user" || m.role === "toolResult" ? 256 : 0
+    for (const b of m.content) {
+      total +=
+        b.type === "text"
+          ? b.text.length
+          : b.type === "thinking"
+            ? b.thinking.length
+            : b.type === "toolCall"
+              ? b.name.length + JSON.stringify(b.arguments || {}).length
+              : fallback
+    }
+  }
+  msgCharsCache.set(m, total)
+  return total
 }
 
 export function compactTranscriptForContextWindow(
@@ -113,10 +121,10 @@ export function compactTranscriptForContextWindow(
   if (currentTotal <= charBudget) return messages
 
   const compacted = messages.slice()
-  const toolResultIndices = compacted.reduce<number[]>(
-    (acc, m, i) => ((m as PiMessage).role === "toolResult" ? [...acc, i] : acc),
-    []
-  )
+  const toolResultIndices: number[] = []
+  for (let i = 0; i < compacted.length; i++) {
+    if ((compacted[i] as PiMessage).role === "toolResult") toolResultIndices.push(i)
+  }
   const protectedTools = new Set(toolResultIndices.slice(-2))
 
   const compactToolResults = (limit: number, minChars: number) => {
@@ -162,10 +170,16 @@ export function compactTranscriptForContextWindow(
   return compacted
 }
 
+export interface CompactionContext {
+  summaryText: string
+  compactedThroughOrdinal?: number
+  compactedThroughMessageId?: string
+}
+
 export function loadBuiltinTranscriptMessages(
   transcriptJson: string | null,
   priorMessages: AgentMessage[],
-  latestCompactionSummary: string | null
+  latestCompaction: CompactionContext | string | null
 ): PiMessage[] {
   if (transcriptJson) {
     try {
@@ -176,17 +190,46 @@ export function loadBuiltinTranscriptMessages(
       /* fall back */
     }
   }
-  const rebuilt = convertHistoryToPiMessages(priorMessages)
-  return latestCompactionSummary?.trim()
-    ? [
-        {
-          role: "user",
-          content: `[Compacted Conversation Summary]\n${latestCompactionSummary.trim()}`,
-          timestamp: Date.now(),
-        },
-        ...rebuilt.slice(-KEEP_RECENT_TURNS_ON_COMPACT * 2),
-      ]
-    : rebuilt
+  const compaction: CompactionContext | null =
+    typeof latestCompaction === "string"
+      ? latestCompaction.trim()
+        ? { summaryText: latestCompaction }
+        : null
+      : latestCompaction?.summaryText?.trim()
+        ? latestCompaction
+        : null
+  if (!compaction) return convertHistoryToPiMessages(priorMessages)
+
+  let retainedMessages: AgentMessage[] | null = null
+  if (compaction.compactedThroughMessageId) {
+    const boundaryIdx = priorMessages.findIndex((m) => m.id === compaction.compactedThroughMessageId)
+    if (boundaryIdx >= 0) {
+      const recordedOrdinal = compaction.compactedThroughOrdinal ?? 0
+      const msgOrdinal = priorMessages[boundaryIdx].runOrdinal ?? 0
+      // Legacy compaction rows stored the thread's latest message ID even when only earlier ordinals were summarized.
+      // Only trust compactedThroughMessageId when it matches compactedThroughOrdinal (or no ordinal is recorded).
+      if (recordedOrdinal <= 0 || msgOrdinal <= 0 || msgOrdinal === recordedOrdinal) {
+        retainedMessages = priorMessages.slice(boundaryIdx + 1)
+      }
+    }
+  }
+  if (retainedMessages === null && (compaction.compactedThroughOrdinal ?? 0) > 0) {
+    retainedMessages = priorMessages.filter(
+      (m) => (m.runOrdinal ?? 0) > (compaction.compactedThroughOrdinal ?? 0)
+    )
+  }
+  const tail =
+    retainedMessages !== null
+      ? convertHistoryToPiMessages(retainedMessages)
+      : convertHistoryToPiMessages(priorMessages).slice(-KEEP_RECENT_TURNS_ON_COMPACT * 2)
+  return [
+    {
+      role: "user",
+      content: `${COMPACTED_SUMMARY_PREFIX}${compaction.summaryText.trim()}`,
+      timestamp: Date.now(),
+    },
+    ...tail,
+  ]
 }
 
 export const estimateTranscriptTokens = (messages: PiAgentMessage[]): number =>
@@ -216,12 +259,56 @@ export function renderPiMessageForCompaction(m: PiMessage): string {
     : ""
 }
 
+const COMPACTED_SUMMARY_PREFIX = "[Compacted Conversation Summary]\n"
+const COMPACTION_CHUNK_CHAR_LIMIT = 48_000
+
+function extractExistingCompactionSummary(msg: PiMessage | undefined): string | null {
+  if (!msg || msg.role !== "user") return null
+  const text = joinTextBlocks(msg.content)
+  return text.startsWith(COMPACTED_SUMMARY_PREFIX) ? text.slice(COMPACTED_SUMMARY_PREFIX.length).trim() : null
+}
+
+function partitionMessagesForCompaction(messages: PiMessage[]): string[] {
+  // Group into complete user-turn segments so prompts stay paired with their replies/tools.
+  const turnSegments: string[] = []
+  let currentParts: string[] = []
+  for (const m of messages) {
+    const rendered = renderPiMessageForCompaction(m)
+    if (!rendered) continue
+    if (m.role === "user" && currentParts.length > 0) {
+      turnSegments.push(currentParts.join("\n\n---\n\n"))
+      currentParts = []
+    }
+    currentParts.push(rendered)
+  }
+  if (currentParts.length > 0) {
+    turnSegments.push(currentParts.join("\n\n---\n\n"))
+  }
+
+  const chunks: string[] = []
+  let currentChunk = ""
+  for (const seg of turnSegments) {
+    if (!currentChunk) {
+      currentChunk = seg
+      continue
+    }
+    if (currentChunk.length + 7 + seg.length <= COMPACTION_CHUNK_CHAR_LIMIT) {
+      currentChunk += `\n\n---\n\n${seg}`
+    } else {
+      chunks.push(currentChunk)
+      currentChunk = seg
+    }
+  }
+  if (currentChunk) chunks.push(currentChunk)
+  return chunks
+}
 export async function runEpochCompaction(opts: {
   threadId: string
   provider: string
   modelId: string
   instructions?: string
   existingMessages?: PiMessage[]
+  sourceMessages?: AgentMessage[]
   signal?: AbortSignal
 }): Promise<{ summaryText: string; compactedThroughOrdinal: number; estimatedTokens: number } | null> {
   const session = getAgentSession(opts.threadId, BUILTIN_AGENT_ID)
@@ -229,6 +316,8 @@ export async function runEpochCompaction(opts: {
   if (!session || !thread) return null
 
   const cleared = thread.contextClearedAfterOrdinal || 0
+  const initialMessageIds = (thread.messages || []).map((m) => m.id).join(",")
+  const initialTranscriptJson = session.builtinTranscriptJson
   const allPi =
     opts.existingMessages ??
     loadBuiltinTranscriptMessages(
@@ -236,65 +325,97 @@ export async function runEpochCompaction(opts: {
       (thread.messages || []).filter((m) => !cleared || (m.runOrdinal ?? 0) > cleared),
       null
     )
-  const userIndices = allPi.reduce<number[]>((acc, m, i) => (m.role === "user" ? [...acc, i] : acc), [])
+  const existingSummary = extractExistingCompactionSummary(allPi[0])
+  const realPi = existingSummary !== null ? allPi.slice(1) : allPi
+  const userIndices: number[] = []
+  for (let i = 0; i < realPi.length; i++) {
+    if (realPi[i].role === "user") userIndices.push(i)
+  }
   if (userIndices.length <= KEEP_RECENT_TURNS_ON_COMPACT) return null
   const splitIdx = userIndices[userIndices.length - KEEP_RECENT_TURNS_ON_COMPACT]
-  const older = allPi.slice(0, splitIdx)
+  const older = realPi.slice(0, splitIdx)
   if (!older.length) return null
 
   const { model, apiKey } = await buildPiModelAsync(opts.provider, opts.modelId)
   if (opts.provider !== "ollama" && !apiKey) return null
 
-  const transcriptChunk = older
-    .map(renderPiMessageForCompaction)
-    .filter(Boolean)
-    .join("\n\n---\n\n")
-    .slice(0, 48_000)
-  const summaryText = (
-    await piCompleteText({
-      model,
-      apiKey,
-      signal: opts.signal,
-      thinkingLevel: "off",
-      systemPrompt:
-        "You are compacting an ongoing engineering/research conversation into a concise, high-signal working memory summary. Preserve: (1) original user goals & constraints, (2) files created/modified & key architectural decisions, (3) commands/tests run and their outcomes, (4) unresolved issues or next steps. Use crisp bullet points.",
-      userPrompt:
-        `Summarize the following earlier conversation turns:\n\n${transcriptChunk}` +
-        (opts.instructions?.trim() ? `\n\nFocus instructions:\n${opts.instructions.trim()}` : ""),
-    })
-  ).trim()
-  opts.signal?.throwIfAborted()
-  if (!summaryText) return null
+  const compactionChunks = partitionMessagesForCompaction(older)
+  if (!compactionChunks.length) return null
+  const systemPrompt =
+    "You are compacting an ongoing engineering/research conversation into a concise, high-signal working memory summary. Preserve: (1) original user goals & constraints, (2) files created/modified & key architectural decisions, (3) commands/tests run and their outcomes, (4) unresolved issues or next steps. Use crisp bullet points."
+  const focusSuffix = opts.instructions?.trim() ? `\n\nFocus instructions:\n${opts.instructions.trim()}` : ""
+
+  let summaryText = existingSummary ?? ""
+  for (const chunk of compactionChunks) {
+    opts.signal?.throwIfAborted()
+    const userPrompt = summaryText
+      ? `Update and merge the running summary below with these additional earlier conversation turns (preserve all important facts from both):\n\n[Running Summary]\n${summaryText}\n\n[Additional Earlier Turns]\n${chunk}${focusSuffix}`
+      : `Summarize the following earlier conversation turns:\n\n${chunk}${focusSuffix}`
+    summaryText = (
+      await piCompleteText({
+        model,
+        apiKey,
+        signal: opts.signal,
+        thinkingLevel: "off",
+        systemPrompt,
+        userPrompt,
+      })
+    ).trim()
+    opts.signal?.throwIfAborted()
+    if (!summaryText) return null
+  }
 
   const nextTranscript: PiMessage[] = [
-    { role: "user", content: `[Compacted Conversation Summary]\n${summaryText}`, timestamp: Date.now() },
-    ...allPi.slice(splitIdx),
+    { role: "user", content: `${COMPACTED_SUMMARY_PREFIX}${summaryText}`, timestamp: Date.now() },
+    ...realPi.slice(splitIdx),
   ]
   const estimatedTokens = estimateTranscriptTokens(nextTranscript)
   const runs = thread.runs || []
+  const activeMessages =
+    opts.sourceMessages ?? (thread.messages || []).filter((m) => !cleared || (m.runOrdinal ?? 0) > cleared)
+  const activeUserIndices: number[] = []
+  for (let i = 0; i < activeMessages.length; i++) {
+    if (activeMessages[i].role === "user" && activeMessages[i].content?.trim()) activeUserIndices.push(i)
+  }
+  const lastCompactedMsg =
+    activeUserIndices.length > KEEP_RECENT_TURNS_ON_COMPACT
+      ? activeMessages[activeUserIndices[activeUserIndices.length - KEEP_RECENT_TURNS_ON_COMPACT] - 1]
+      : activeMessages[activeMessages.length - 1]
   const compactedOrdinal =
-    runs.length > KEEP_RECENT_TURNS_ON_COMPACT
+    lastCompactedMsg?.runOrdinal ??
+    (runs.length > KEEP_RECENT_TURNS_ON_COMPACT
       ? runs[runs.length - KEEP_RECENT_TURNS_ON_COMPACT - 1].ordinal
-      : runs[runs.length - 1]?.ordinal || 0
-  const compactedMsgId = thread.messages?.[Math.max(0, (thread.messages.length || 1) - 1)]?.id || ""
+      : runs[runs.length - 1]?.ordinal || 0)
+  const compactedMsgId = lastCompactedMsg?.id || ""
 
-  saveThreadCompaction({
-    threadId: opts.threadId,
-    agentId: BUILTIN_AGENT_ID,
-    compactedThroughMessageId: compactedMsgId,
-    compactedThroughOrdinal: compactedOrdinal,
-    summaryText,
-    estimatedTokens,
+  const committed = runInTransaction(getDb(), () => {
+    const freshThread = getThreadWithMessages(opts.threadId)
+    const freshSession = getAgentSession(opts.threadId, BUILTIN_AGENT_ID)
+    if (!freshThread || !freshSession || freshSession.id !== session.id) return false
+    if ((freshThread.contextClearedAfterOrdinal || 0) !== cleared) return false
+    if ((freshThread.messages || []).map((m) => m.id).join(",") !== initialMessageIds) return false
+    if (freshSession.builtinTranscriptJson !== initialTranscriptJson) return false
+
+    saveThreadCompaction({
+      threadId: opts.threadId,
+      agentId: BUILTIN_AGENT_ID,
+      compactedThroughMessageId: compactedMsgId,
+      compactedThroughOrdinal: compactedOrdinal,
+      summaryText,
+      estimatedTokens,
+    })
+    updateAgentSession(session.id, {
+      builtinTranscriptJson: JSON.stringify(nextTranscript),
+      builtinSystemDate: new Date().toISOString().slice(0, 10),
+      contextUsage: {
+        usedTokens: estimatedTokens,
+        maxTokens: model.contextWindow,
+        cacheHitRatio: freshSession.contextUsage?.cacheHitRatio,
+      },
+    })
+    return true
   })
-  updateAgentSession(session.id, {
-    builtinTranscriptJson: JSON.stringify(nextTranscript),
-    builtinSystemDate: new Date().toISOString().slice(0, 10),
-    contextUsage: {
-      usedTokens: estimatedTokens,
-      maxTokens: model.contextWindow,
-      cacheHitRatio: session.contextUsage?.cacheHitRatio,
-    },
-  })
+  if (!committed) return null
   resetSessionPrefixTracker(opts.threadId)
   return { summaryText, compactedThroughOrdinal: compactedOrdinal, estimatedTokens }
 }
@@ -316,7 +437,7 @@ export function scheduleIdleCompaction(threadId: string): void {
       void (async () => {
         const rm = getRunManager()
         if (rm.hasActiveRun(threadId) || countQueuedMessages(threadId) > 0) return
-        const thread = getThreadWithMessages(threadId)
+        const thread = getThreadById(threadId)
         if (
           !thread ||
           thread.space !== "code" ||

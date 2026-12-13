@@ -3,9 +3,11 @@
 import { SquareMenu } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { useThreadDetailsStore } from "@/features/threads/details/thread-details-store"
+import {
+  useThreadDetailsStore,
+  useThreadDetailsPresentation,
+} from "@/features/threads/details/thread-details-store"
 import { cn } from "@/lib/utils"
-import { useThreadDetailsPresentation } from "@/features/threads/details/use-thread-details-presentation"
 import { ThreadDetailsCardContent } from "@/features/threads/details/thread-details-card"
 
 /**
