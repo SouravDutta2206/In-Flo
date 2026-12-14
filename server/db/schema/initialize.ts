@@ -198,6 +198,7 @@ export function initializeDatabase(db: DatabaseSync): void {
   ensureColumns(db, "document_files", [
     ["content_hash", "TEXT"],
     ["original_pdf", "BLOB"],
+    ["original_document", "BLOB"],
     ["source_text", "TEXT"],
     ["draft_id", "TEXT"],
     ["index_version", "INTEGER NOT NULL DEFAULT 0"],

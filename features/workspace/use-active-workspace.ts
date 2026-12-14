@@ -16,6 +16,7 @@ export function resolveActiveWorkspace(input: {
   activeSpace: "chat" | "code"
   currentThread: Pick<Thread, "projectId" | "workspacePath" | "ephemeral"> | null | undefined
   projects: readonly Project[]
+  projectsLoaded?: boolean
   defaultWorkspace?: string
   includeOutsideCodeSpace?: boolean
 }): ActiveWorkspaceState {
@@ -32,7 +33,12 @@ export function resolveActiveWorkspace(input: {
     (!thread?.workspacePath ? input.projects[0] : null) ||
     null
 
-  const workspaceRoot = thread?.workspacePath || activeProject?.rootPath || input.defaultWorkspace || null
+  const waitingForProjects =
+    input.projectsLoaded === false && !thread?.workspacePath && input.projects.length === 0
+  const workspaceRoot =
+    thread?.workspacePath ||
+    activeProject?.rootPath ||
+    (waitingForProjects ? null : input.defaultWorkspace || null)
   const projectName =
     activeProject?.name ||
     (workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot : "Workspace")
@@ -41,17 +47,25 @@ export function resolveActiveWorkspace(input: {
 }
 
 export function useActiveWorkspace(options?: { includeOutsideCodeSpace?: boolean }): ActiveWorkspaceState {
-  const { activeSpace, hasThread, projectId, workspacePath, ephemeral, projects, defaultWorkspace } = useChat(
-    (state) => ({
-      activeSpace: state.activeSpace,
-      hasThread: state.currentThread != null,
-      projectId: state.currentThread?.projectId ?? null,
-      workspacePath: state.currentThread?.workspacePath ?? null,
-      ephemeral: state.currentThread?.ephemeral,
-      projects: state.projects,
-      defaultWorkspace: state.settings.defaultWorkspace,
-    })
-  )
+  const {
+    activeSpace,
+    hasThread,
+    projectId,
+    workspacePath,
+    ephemeral,
+    projects,
+    projectsLoaded,
+    defaultWorkspace,
+  } = useChat((state) => ({
+    activeSpace: state.activeSpace,
+    hasThread: state.currentThread != null,
+    projectId: state.currentThread?.projectId ?? null,
+    workspacePath: state.currentThread?.workspacePath ?? null,
+    ephemeral: state.currentThread?.ephemeral,
+    projects: state.projects,
+    projectsLoaded: state.projectsLoaded,
+    defaultWorkspace: state.settings.defaultWorkspace,
+  }))
   const includeOutsideCodeSpace = options?.includeOutsideCodeSpace === true
   return useMemo(
     () =>
@@ -59,6 +73,7 @@ export function useActiveWorkspace(options?: { includeOutsideCodeSpace?: boolean
         activeSpace,
         currentThread: hasThread ? { projectId, workspacePath, ephemeral } : null,
         projects,
+        projectsLoaded,
         defaultWorkspace,
         includeOutsideCodeSpace,
       }),
@@ -69,6 +84,7 @@ export function useActiveWorkspace(options?: { includeOutsideCodeSpace?: boolean
       workspacePath,
       ephemeral,
       projects,
+      projectsLoaded,
       defaultWorkspace,
       includeOutsideCodeSpace,
     ]

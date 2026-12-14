@@ -4,6 +4,11 @@ import path from "node:path"
 import { Readable } from "node:stream"
 import { NextRequest, NextResponse } from "next/server"
 import { detectFileLanguage } from "@/shared/documents/file-language"
+import {
+  detectBinaryPreviewMeta,
+  detectTextPreviewKind,
+  getRawMimeType,
+} from "@/shared/files/file-preview-formats"
 import { jsonError } from "@/server/http/route-helpers"
 import {
   hasNullByte,
@@ -16,53 +21,9 @@ import {
 
 export const runtime = "nodejs"
 
-const IMAGE_MIME: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  ico: "image/x-icon",
-  bmp: "image/bmp",
-  avif: "image/avif",
-}
-const VIDEO_MIME: Readonly<Record<string, string>> = {
-  mp4: "video/mp4",
-  webm: "video/webm",
-  mov: "video/quicktime",
-  m4v: "video/x-m4v",
-  ogv: "video/ogg",
-}
-const AUDIO_MIME: Readonly<Record<string, string>> = {
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  ogg: "audio/ogg",
-  m4a: "audio/mp4",
-  flac: "audio/flac",
-  aac: "audio/aac",
-}
-const RAW_MIME: Readonly<Record<string, string>> = {
-  ...IMAGE_MIME,
-  ...VIDEO_MIME,
-  ...AUDIO_MIME,
-  svg: "image/svg+xml",
-  pdf: "application/pdf",
-  html: "text/html; charset=utf-8",
-  htm: "text/html; charset=utf-8",
-}
-
 const PREVIEW_TEXT_BYTES = 1 * 1024 * 1024
 const MAX_FULL_TEXT_BYTES = 8 * 1024 * 1024
 const RANGE_FALLBACK_CHUNK_BYTES = 2 * 1024 * 1024
-
-function detectMediaMeta(
-  ext: string
-): { kind: "image" | "video" | "audio" | "pdf"; mimeType: string } | null {
-  if (IMAGE_MIME[ext]) return { kind: "image", mimeType: IMAGE_MIME[ext]! }
-  if (VIDEO_MIME[ext]) return { kind: "video", mimeType: VIDEO_MIME[ext]! }
-  if (AUDIO_MIME[ext]) return { kind: "audio", mimeType: AUDIO_MIME[ext]! }
-  return ext === "pdf" ? { kind: "pdf", mimeType: "application/pdf" } : null
-}
 
 function parseByteRange(rangeHeader: string, totalSize: number): { start: number; end: number } | null {
   const match = rangeHeader.match(/bytes=(\d*)-(\d*)/)
@@ -145,12 +106,18 @@ export async function GET(req: NextRequest) {
 
     if (raw) {
       const headers: Record<string, string> = {
-        "Content-Type": RAW_MIME[ext] || "application/octet-stream",
+        "Content-Type": getRawMimeType(name, ext),
         "Cache-Control": "no-store",
         "Accept-Ranges": "bytes",
         "X-Content-Type-Options": "nosniff",
       }
-      if (ext === "html" || ext === "htm" || ext === "svg") {
+      if (
+        ext === "html" ||
+        ext === "htm" ||
+        ext === "svg" ||
+        ext === "drawio" ||
+        name.toLowerCase().endsWith(".drawio.xml")
+      ) {
         headers["Content-Security-Policy"] = "sandbox"
       }
       if (download)
@@ -176,10 +143,12 @@ export async function GET(req: NextRequest) {
     }
 
     const base = { name, relativePath, size: stat.size, mtimeMs: stat.mtimeMs, ext, rawUrl, downloadUrl }
-    const media = detectMediaMeta(ext)
-    if (media) return NextResponse.json({ kind: media.kind, ...base, mimeType: media.mimeType })
+    const binaryMeta = detectBinaryPreviewMeta(name, ext)
+    if (binaryMeta) {
+      return NextResponse.json({ kind: binaryMeta.kind, ...base, mimeType: binaryMeta.mimeType })
+    }
 
-    const readLimit = full ? MAX_FULL_TEXT_BYTES : PREVIEW_TEXT_BYTES
+    const readLimit = full || ext === "ipynb" ? MAX_FULL_TEXT_BYTES : PREVIEW_TEXT_BYTES
     const truncated = stat.size > readLimit
     const bytesToRead = Math.min(stat.size, readLimit)
     const buf =
@@ -193,16 +162,7 @@ export async function GET(req: NextRequest) {
       })
     }
 
-    const kind =
-      ext === "md" || ext === "mdx" || ext === "markdown"
-        ? "markdown"
-        : ext === "csv" || ext === "tsv"
-          ? "csv"
-          : ext === "html" || ext === "htm"
-            ? "html"
-            : ext === "svg"
-              ? "svg"
-              : "code"
+    const kind = detectTextPreviewKind(name, ext)
 
     return NextResponse.json({
       kind,

@@ -4,58 +4,19 @@ import { memo, useDeferredValue, useMemo, useState } from "react"
 import { ArrowDown, ArrowUp, Search, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-const INITIAL_ROW_CAP = 300
-const LOAD_MORE_STEP = 500
+import { useRef } from "react"
+import { useVirtualizer } from "@tanstack/react-virtual"
+import { serializeDelimited } from "../runtime/text-parsers"
+import { useParsedFile, ViewerError, ViewerLoading } from "../viewer-chrome"
 const TABLE_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
-
-function parseDelimited(text: string, delimiter: string): string[][] {
-  const rows: string[][] = []
-  let row: string[] = []
-  let cell = ""
-  let inQuotes = false
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          cell += '"'
-          i++
-        } else {
-          inQuotes = false
-        }
-      } else {
-        cell += ch
-      }
-    } else if (ch === '"') {
-      inQuotes = true
-    } else if (ch === delimiter) {
-      row.push(cell)
-      cell = ""
-    } else if (ch === "\r" || ch === "\n") {
-      if (ch === "\r" && text[i + 1] === "\n") i++
-      row.push(cell)
-      if (row.some((c) => c.length > 0)) rows.push(row)
-      row = []
-      cell = ""
-      if (rows.length >= 10_000) break
-    } else {
-      cell += ch
-    }
-  }
-
-  if (cell.length > 0 || row.length > 0) {
-    row.push(cell)
-    if (row.some((c) => c.length > 0)) rows.push(row)
-  }
-  return rows
-}
 
 interface TableFileViewerProps {
   name: string
   content: string
   delimiter: "," | "\t"
   truncated?: boolean
+  editable?: boolean
+  onUpdateContent?: (nextContent: string) => void
 }
 
 export const TableFileViewer = memo(function TableFileViewer({
@@ -63,17 +24,21 @@ export const TableFileViewer = memo(function TableFileViewer({
   content,
   delimiter,
   truncated = false,
+  editable = false,
+  onUpdateContent,
 }: TableFileViewerProps) {
   const [filter, setFilter] = useState("")
   const deferredFilter = useDeferredValue(filter)
   const [sort, setSort] = useState<{ col: number; dir: "asc" | "desc" } | null>(null)
-  const [rowCap, setRowCap] = useState(INITIAL_ROW_CAP)
+  const [editing, setEditing] = useState<{ row: number; col: number; value: string } | null>(null)
+  const scroll = useRef<HTMLDivElement>(null)
 
-  const parsed = useMemo(() => parseDelimited(content, delimiter), [content, delimiter])
+  const { value, error } = useParsedFile(delimiter === "," ? "csv" : "tsv", content)
+  const parsed = useMemo(() => value ?? [], [value])
   const header = useMemo(() => parsed[0] ?? [], [parsed])
   const dataRows = useMemo(() => parsed.slice(1), [parsed])
   const colCount = useMemo(
-    () => Math.max(header.length, ...dataRows.slice(0, 50).map((r) => r.length), 0),
+    () => dataRows.reduce((count, row) => Math.max(count, row.length), header.length),
     [header, dataRows]
   )
   const colIndices = useMemo(() => Array.from({ length: colCount }, (_, i) => i), [colCount])
@@ -106,9 +71,33 @@ export const TableFileViewer = memo(function TableFileViewer({
     })
   }
 
-  const visibleRows = filteredRows.slice(0, rowCap)
-  const hasMore = filteredRows.length > rowCap
+  const canEdit = Boolean(editable && onUpdateContent && !truncated)
 
+  const commitCellEdit = (rowIndex: number, colIndex: number, nextValue: string) => {
+    setEditing(null)
+    if (!canEdit || !onUpdateContent) return
+    const currentRow = parsed[rowIndex]
+    if (!currentRow) return
+    if ((currentRow[colIndex] ?? "") === nextValue) return
+    const nextRows = parsed.map((row, idx) => {
+      if (idx !== rowIndex) return row
+      const copy = [...row]
+      while (copy.length <= colIndex) copy.push("")
+      copy[colIndex] = nextValue
+      return copy
+    })
+    onUpdateContent(serializeDelimited(nextRows, delimiter, content))
+  }
+
+  const virtual = useVirtualizer({
+    count: filteredRows.length,
+    getScrollElement: () => scroll.current,
+    estimateSize: () => 30,
+    overscan: 6,
+  })
+  const visible = virtual.getVirtualItems()
+  if (error) return <ViewerError message={error} />
+  if (!value) return <ViewerLoading />
   if (parsed.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
@@ -128,7 +117,7 @@ export const TableFileViewer = memo(function TableFileViewer({
             value={filter}
             onChange={(e) => {
               setFilter(e.target.value)
-              setRowCap(INITIAL_ROW_CAP)
+              scroll.current?.scrollTo(0, 0)
             }}
             placeholder="Filter rows…"
             className="w-full h-6 pl-6 pr-6 rounded bg-muted/40 border border-border/60 text-xs text-foreground placeholder:text-muted-foreground/70 outline-none focus:ring-1 focus:ring-ring"
@@ -156,7 +145,7 @@ export const TableFileViewer = memo(function TableFileViewer({
       </div>
 
       {/* Scrollable table */}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div ref={scroll} className="min-h-0 flex-1 overflow-auto">
         <table aria-label={name} className="w-full border-separate border-spacing-0 text-xs">
           <thead className="sticky top-0 z-10 bg-muted/90 backdrop-blur-xs">
             <tr>
@@ -191,54 +180,83 @@ export const TableFileViewer = memo(function TableFileViewer({
             </tr>
           </thead>
           <tbody>
-            {visibleRows.map((item, rIdx) => (
-              <tr
-                key={item.rowNum}
-                className={cn("hover:bg-accent/40 transition-colors", rIdx % 2 === 1 && "bg-muted/25")}
-              >
-                <td className="sticky left-0 z-1 border-b border-r border-border/60 bg-background px-2 py-1.5 text-right font-mono text-2xs text-muted-foreground/70 tabular-nums select-none">
-                  {item.rowNum}
-                </td>
-                {colIndices.map((colIdx) => {
-                  const val = item.cells[colIdx] ?? ""
-                  return (
-                    <td
-                      key={colIdx}
-                      title={val.length > 48 ? val : undefined}
-                      className="border-b border-r border-border/40 px-3 py-1.5 text-foreground/90 max-w-80 truncate tabular-nums"
-                    >
-                      {val}
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
+            <tr aria-hidden="true">
+              <td colSpan={colCount + 1} style={{ height: visible[0]?.start ?? 0 }} />
+            </tr>
+            {visible.map(({ index: rIdx }) => {
+              const item = filteredRows[rIdx]
+              return (
+                <tr
+                  key={item.rowNum}
+                  data-index={rIdx}
+                  ref={virtual.measureElement}
+                  className={cn("hover:bg-accent/40 transition-colors", rIdx % 2 === 1 && "bg-muted/25")}
+                >
+                  <td className="sticky left-0 z-1 border-b border-r border-border/60 bg-background px-2 py-1.5 text-right font-mono text-2xs text-muted-foreground/70 tabular-nums select-none">
+                    {item.rowNum}
+                  </td>
+                  {colIndices.map((colIdx) => {
+                    const val = item.cells[colIdx] ?? ""
+                    const isEditingCell = editing?.row === item.rowNum && editing.col === colIdx
+                    return (
+                      <td
+                        key={colIdx}
+                        title={
+                          isEditingCell
+                            ? undefined
+                            : val.length > 48
+                              ? val
+                              : canEdit
+                                ? "Double-click to edit"
+                                : undefined
+                        }
+                        onDoubleClick={
+                          canEdit
+                            ? () => setEditing({ row: item.rowNum, col: colIdx, value: val })
+                            : undefined
+                        }
+                        className={cn(
+                          "border-b border-r border-border/40 px-3 py-1.5 text-foreground/90 max-w-80 truncate tabular-nums",
+                          canEdit && "cursor-text",
+                          isEditingCell && "p-0.5"
+                        )}
+                      >
+                        {isEditingCell ? (
+                          <input
+                            autoFocus
+                            type="text"
+                            aria-label={`Edit row ${item.rowNum} column ${colIdx + 1}`}
+                            value={editing.value}
+                            onChange={(e) => setEditing({ ...editing, value: e.target.value })}
+                            onBlur={() => commitCellEdit(item.rowNum, colIdx, editing.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault()
+                                commitCellEdit(item.rowNum, colIdx, editing.value)
+                              } else if (e.key === "Escape") {
+                                e.preventDefault()
+                                setEditing(null)
+                              }
+                            }}
+                            className="h-6 w-full min-w-20 rounded border border-primary bg-background px-2 text-xs text-foreground outline-none"
+                          />
+                        ) : (
+                          val
+                        )}
+                      </td>
+                    )
+                  })}
+                </tr>
+              )
+            })}
+            <tr aria-hidden="true">
+              <td
+                colSpan={colCount + 1}
+                style={{ height: virtual.getTotalSize() - (visible.at(-1)?.end ?? 0) }}
+              />
+            </tr>
           </tbody>
         </table>
-
-        {hasMore && (
-          <div className="sticky left-0 flex items-center justify-between gap-2 px-3 py-2 border-t border-border/60 bg-background text-2xs">
-            <span className="text-muted-foreground tabular-nums">
-              Showing {visibleRows.length.toLocaleString()} of {filteredRows.length.toLocaleString()} rows
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setRowCap((c) => c + LOAD_MORE_STEP)}
-                className="px-2 py-0.5 rounded border border-border bg-background hover:bg-accent text-foreground transition-colors"
-              >
-                +{Math.min(LOAD_MORE_STEP, filteredRows.length - rowCap).toLocaleString()} rows
-              </button>
-              <button
-                type="button"
-                onClick={() => setRowCap(filteredRows.length)}
-                className="px-2 py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-              >
-                Show all
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   )

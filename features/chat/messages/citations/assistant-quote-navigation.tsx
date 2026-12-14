@@ -17,6 +17,7 @@ import {
 
 export const ComposerCitationActions = createContext<{
   openDocument: (id: string, name: string) => void
+  appendExcerpt?: (text: string) => void
   insert: (citation: ComposerCitation) => boolean
   reveal: (citation: ComposerCitation) => void
 } | null>(null)

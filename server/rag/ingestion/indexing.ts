@@ -1,3 +1,5 @@
+import path from "node:path"
+import { DOCUMENT_PACKAGES } from "@/shared/documents/supported-formats"
 import crypto from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { v4 as uuidv4 } from "uuid"
@@ -67,17 +69,19 @@ function writeIndex(
   const db = getDb()
   const { chunks, tokens, vectors } = index
   const pdf = /\.pdf$/i.test(filename)
+  const packaged = DOCUMENT_PACKAGES.has(path.extname(filename).toLowerCase())
   stmt(
     db,
     `UPDATE document_files SET tokens=?, chunks=?, index_version=?, embedding_model=?,
-    original_pdf=?, source_text=? WHERE id=?`
+    original_pdf=?, original_document=?, source_text=? WHERE id=?`
   ).run(
     tokens,
     chunks.length,
     INDEX_VERSION,
     vectors.length ? MODEL_ID : null,
     pdf ? buffer : null,
-    pdf ? null : buffer.toString("utf8"),
+    packaged ? buffer : null,
+    pdf || packaged ? null : buffer.toString("utf8"),
     fileId
   )
   stmt(db, "DELETE FROM document_chunks WHERE file_id=?").run(fileId)
@@ -181,21 +185,21 @@ async function refreshIndex(id: string) {
   const file = stmt(
     db,
     `SELECT name,index_version,embedding_model,
-      CASE WHEN index_version<>? THEN original_pdf END AS original_pdf,
+      CASE WHEN index_version<>? THEN coalesce(original_pdf,original_document) END AS original,
       CASE WHEN index_version<>? THEN source_text END AS source_text
     FROM document_files WHERE id=?`
   ).get(INDEX_VERSION, INDEX_VERSION, id) as
     | {
         name: string
-        original_pdf: Uint8Array | null
+        original: Uint8Array | null
         source_text: string | null
         index_version: number
         embedding_model: string | null
       }
     | undefined
   if (!file) return
-  if (file.original_pdf || file.source_text != null) {
-    const buffer = file.original_pdf ? Buffer.from(file.original_pdf) : Buffer.from(file.source_text!)
+  if (file.original || file.source_text != null) {
+    const buffer = file.original ? Buffer.from(file.original) : Buffer.from(file.source_text!)
     const index = await prepareIndex(file.name, buffer)
     if (!index.chunks.length && stmt(db, "SELECT 1 FROM document_chunks WHERE file_id=? LIMIT 1").get(id))
       return

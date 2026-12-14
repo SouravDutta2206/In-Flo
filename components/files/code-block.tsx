@@ -1,10 +1,12 @@
 "use client"
 
-import React, { isValidElement, memo, useMemo, useState } from "react"
+import React, { isValidElement, lazy, memo, Suspense, useMemo, useState } from "react"
 import { Check, Copy, WrapText } from "lucide-react"
 import { FileEntryIcon } from "@/components/files/file-entry-icon"
 import { highlightCodeToHtml } from "@/components/files/prism-highlighter"
 import { cn } from "@/lib/utils"
+
+const LazyMermaidDiagram = lazy(() => import("@/components/files/mermaid-diagram"))
 
 // [displayLabel, iconFilenameHint]
 const LANGUAGE_META: Readonly<Record<string, readonly [string, string]>> = {
@@ -58,6 +60,10 @@ const LANGUAGE_META: Readonly<Record<string, readonly [string, string]>> = {
   dart: ["Dart", "main.dart"],
   lua: ["Lua", "init.lua"],
   makefile: ["Makefile", "Makefile"],
+  mermaid: ["Mermaid", "diagram.mmd"],
+  mmd: ["Mermaid", "diagram.mmd"],
+  ini: ["INI", "config.ini"],
+  log: ["Log", "app.log"],
   text: ["Text", "code.txt"],
   txt: ["Text", "code.txt"],
   plain: ["Text", "code.txt"],
@@ -203,6 +209,22 @@ export const MarkdownPre = memo(function MarkdownPre({ children }: MarkdownPrePr
     codeText = extractTextFromReactNode(children.props.children)
   } else {
     codeText = extractTextFromReactNode(children)
+  }
+
+  const normalized = language.trim().toLowerCase()
+  if (normalized === "mermaid" || normalized === "mmd") {
+    const trimmed = codeText.endsWith("\n") ? codeText.slice(0, -1) : codeText
+    return (
+      <Suspense
+        fallback={
+          <div className="my-2 rounded-lg border border-border/75 bg-muted/30 px-4 py-6 text-center text-xs text-muted-foreground">
+            Rendering Mermaid diagram…
+          </div>
+        }
+      >
+        <LazyMermaidDiagram code={trimmed} title={title} compact showSourceToggle />
+      </Suspense>
+    )
   }
 
   return <MarkdownCodeBlock code={codeText} language={language} title={title} />

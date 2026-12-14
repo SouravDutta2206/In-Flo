@@ -27,8 +27,20 @@ export const TEXT_EXTENSIONS = new Set([
   ".yaml",
   ".yml",
   ".toml",
+  ".log",
+  ".ini",
+  ".jsonl",
+  ".ndjson",
+  ".tsv",
+  ".diff",
+  ".patch",
+  ".mermaid",
+  ".mmd",
+  ".drawio",
+  ".ipynb",
 ])
-export const SUPPORTED_DOC_EXTENSIONS = [".pdf", ...TEXT_EXTENSIONS] as const
+export const DOCUMENT_PACKAGES = new Set([".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"])
+export const SUPPORTED_DOC_EXTENSIONS = [".pdf", ...DOCUMENT_PACKAGES, ...TEXT_EXTENSIONS] as const
 export const ACCEPTED_ATTACHMENT_TYPES = SUPPORTED_DOC_EXTENSIONS.join(",")
 
 export function isSupportedDocumentFilename(filename: string): boolean {
@@ -36,7 +48,7 @@ export function isSupportedDocumentFilename(filename: string): boolean {
   const dot = name.lastIndexOf(".")
   if (dot <= 0) return false
   const ext = name.slice(dot).toLowerCase()
-  return ext === ".pdf" || TEXT_EXTENSIONS.has(ext)
+  return ext === ".pdf" || DOCUMENT_PACKAGES.has(ext) || TEXT_EXTENSIONS.has(ext)
 }
 
 export function isSupportedDocFile(file: Pick<File, "name">): boolean {

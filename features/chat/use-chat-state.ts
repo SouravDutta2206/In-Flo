@@ -20,6 +20,7 @@ import { BUILTIN_AGENT_ID, DEFAULT_SETTINGS } from "@/features/chat/chat-default
 export function useChatState() {
   const [activeSpace, setActiveSpaceState] = useState<WorkspaceSpace>("chat")
   const [projects, setProjects] = useState<Project[]>([])
+  const [projectsLoaded, setProjectsLoaded] = useState(false)
   const [threads, setThreads] = useState<Thread[]>([])
   const [{ store: threadStore, timeline, currentThreadRef, setCurrentThread, updateLiveThread }] =
     useState(createThreadStore)
@@ -88,6 +89,8 @@ export function useChatState() {
     setActiveSpaceState,
     projects,
     setProjects,
+    projectsLoaded,
+    setProjectsLoaded,
     threads,
     setThreads,
     currentThread,

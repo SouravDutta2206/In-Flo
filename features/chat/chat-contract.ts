@@ -28,6 +28,7 @@ export interface ChatContextType {
   activeSpace: WorkspaceSpace
   setActiveSpace: (space: WorkspaceSpace) => void
   projects: Project[]
+  projectsLoaded: boolean
   loadProjects: () => Promise<void>
   addProject: (
     rootPath: string,

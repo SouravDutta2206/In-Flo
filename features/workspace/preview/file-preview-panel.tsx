@@ -6,7 +6,6 @@ import {
   Code2,
   Copy,
   Download,
-  ExternalLink,
   Eye,
   FileWarning,
   FolderTree,
@@ -16,7 +15,17 @@ import {
   Table2,
   WrapText,
 } from "lucide-react"
+import { LargeTextViewer } from "./viewers/large-text-viewer"
 import { toast } from "sonner"
+import type { FilePreviewPayload, ToggleablePreviewMode } from "@/shared/contracts/workspace/file-preview"
+import {
+  getDefaultRenderedPreference,
+  getFileFormatDescriptor,
+  getToggleablePreviewMode,
+  isBinaryPreviewKind,
+  isEditablePreviewKind,
+  RENDER_PREF_STORAGE_KEYS,
+} from "@/shared/files/file-preview-formats"
 import { useRightPanelStore, type RightPanelSurface } from "@/features/workspace/panel/right-panel-store"
 import {
   acquireFileSaveSession,
@@ -29,24 +38,25 @@ import { FileBreadcrumbs } from "@/features/workspace/explorer/file-breadcrumbs"
 import { FileBrowserPanel } from "@/features/workspace/explorer/file-browser-panel"
 import { FileEntryIcon } from "@/components/files/file-entry-icon"
 import { FileExplorerPane } from "@/features/workspace/explorer/file-explorer-pane"
-import {
-  OpenInPicker as OpenInFilePicker,
-  openPathInEditor,
-} from "@/features/workspace/external-editors/open-in-picker"
+import { OpenInPicker as OpenInFilePicker } from "@/features/workspace/external-editors/open-in-picker"
+import { renderRegisteredFileViewer } from "@/features/workspace/preview/file-viewer-registry"
+import { ToolbarIconButton } from "@/features/workspace/preview/viewer-chrome"
 import { CodeFileViewer } from "@/features/workspace/preview/viewers/code-file-viewer"
-import { ImageFileViewer } from "@/features/workspace/preview/viewers/image-file-viewer"
-import { TableFileViewer } from "@/features/workspace/preview/viewers/table-file-viewer"
-import { MarkdownFileViewer } from "@/features/workspace/preview/viewers/markdown-file-viewer"
-import { PdfFileViewer } from "@/features/workspace/preview/viewers/pdf-file-viewer"
-import { formatFileSize, retainedBreadcrumbTrail } from "@/features/workspace/explorer/file-path"
+import { retainedBreadcrumbTrail } from "@/features/workspace/explorer/file-path"
 import { cn } from "@/lib/utils"
 
 const EXPLORER_OPEN_KEY = "inflo:file-explorer-open"
 const WORD_WRAP_KEY = "inflo:file-word-wrap"
-const RENDER_MARKDOWN_KEY = "inflo:render-markdown"
-const RENDER_TABLE_KEY = "inflo:render-table"
-const RENDER_HTML_KEY = "inflo:render-html"
-const RENDER_SVG_KEY = "inflo:render-svg"
+
+const ALL_TOGGLEABLE_MODES = Object.keys(RENDER_PREF_STORAGE_KEYS) as ToggleablePreviewMode[]
+
+function createDefaultRenderPrefs(): Record<ToggleablePreviewMode, boolean> {
+  const prefs = {} as Record<ToggleablePreviewMode, boolean>
+  for (const mode of ALL_TOGGLEABLE_MODES) {
+    prefs[mode] = getDefaultRenderedPreference(mode)
+  }
+  return prefs
+}
 
 function readBoolPref(key: string, fallback: boolean): boolean {
   if (typeof window === "undefined") return fallback
@@ -66,26 +76,6 @@ function writeBoolPref(key: string, value: boolean) {
   } catch {
     // ignore
   }
-}
-import { ToolbarIconButton } from "@/features/workspace/preview/toolbar-icon-button"
-
-interface FilePayload {
-  kind: "code" | "markdown" | "csv" | "html" | "svg" | "image" | "video" | "audio" | "pdf" | "binary"
-  name: string
-  relativePath: string
-  documentId?: string
-  size?: number
-  byteLength?: number
-  mtimeMs?: number
-  ext?: string
-  language?: string
-  content?: string
-  truncated?: boolean
-  canLoadFull?: boolean
-  rawUrl?: string
-  downloadUrl?: string
-  reason?: string
-  notice?: string
 }
 
 type FileSurface = Extract<RightPanelSurface, { kind: "file" | "files" }>
@@ -122,9 +112,10 @@ export function FilePreviewPanel({
   const refreshTick = useRightPanelStore((s) => s.refreshTick)
   const setSurfaceDirty = useRightPanelStore((s) => s.setSurfaceDirty)
 
-  const [file, setFile] = useState<FilePayload | null>(null)
+  const [file, setFile] = useState<FilePreviewPayload | null>(null)
   const [isFolder, setIsFolder] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [largeUrl, setLargeUrl] = useState<string>()
   const [loadingFull, setLoadingFull] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -133,11 +124,8 @@ export function FilePreviewPanel({
 
   const [explorerOpen, setExplorerOpen] = useState(true)
   const [wordWrap, setWordWrap] = useState(false)
-  // Match T3 Code defaults: markdown defaults to editable source (false), table/html/svg default to rendered (true)
-  const [renderMarkdownPref, setRenderMarkdownPref] = useState(false)
-  const [renderTablePref, setRenderTablePref] = useState(true)
-  const [renderHtmlPref, setRenderHtmlPref] = useState(true)
-  const [renderSvgPref, setRenderSvgPref] = useState(true)
+  const [renderPrefs, setRenderPrefs] =
+    useState<Record<ToggleablePreviewMode, boolean>>(createDefaultRenderPrefs)
 
   const [dismissedReveal, setDismissedReveal] = useState<{ path: string; id: number } | null>(null)
 
@@ -148,10 +136,13 @@ export function FilePreviewPanel({
   useEffect(() => {
     setExplorerOpen(readBoolPref(EXPLORER_OPEN_KEY, true))
     setWordWrap(readBoolPref(WORD_WRAP_KEY, false))
-    setRenderMarkdownPref(readBoolPref(RENDER_MARKDOWN_KEY, false))
-    setRenderTablePref(readBoolPref(RENDER_TABLE_KEY, true))
-    setRenderHtmlPref(readBoolPref(RENDER_HTML_KEY, true))
-    setRenderSvgPref(readBoolPref(RENDER_SVG_KEY, true))
+    setRenderPrefs(() => {
+      const next = createDefaultRenderPrefs()
+      for (const mode of ALL_TOGGLEABLE_MODES) {
+        next[mode] = readBoolPref(RENDER_PREF_STORAGE_KEYS[mode], getDefaultRenderedPreference(mode))
+      }
+      return next
+    })
   }, [])
 
   // Reset transient find state when switching files
@@ -258,7 +249,7 @@ export function FilePreviewPanel({
           }
         } else {
           setIsFolder(false)
-          const payload = data as FilePayload
+          const payload = data as FilePreviewPayload
           if (!isIndexedFile && payload.relativePath && payload.relativePath !== relativePath) {
             retargetFile.current?.(payload.relativePath)
           }
@@ -324,40 +315,14 @@ export function FilePreviewPanel({
   const revealHandled =
     revealLine === null || (dismissedReveal?.path === relativePath && dismissedReveal.id === revealRequestId)
 
-  const toggleableMode =
-    file?.kind === "markdown"
-      ? ("markdown" as const)
-      : file?.kind === "csv"
-        ? ("table" as const)
-        : file?.kind === "html"
-          ? ("html" as const)
-          : file?.kind === "svg"
-            ? ("svg" as const)
-            : null
-
-  const isRendered =
-    revealHandled &&
-    ((toggleableMode === "markdown" && renderMarkdownPref) ||
-      (toggleableMode === "table" && renderTablePref) ||
-      (toggleableMode === "html" && renderHtmlPref) ||
-      (toggleableMode === "svg" && renderSvgPref))
+  const toggleableMode = file ? getToggleablePreviewMode(file.kind) : null
+  const isRendered = Boolean(toggleableMode && revealHandled && renderPrefs[toggleableMode])
 
   const toggleRendered = () => {
     if (!toggleableMode) return
     const next = !isRendered
-    if (toggleableMode === "markdown") {
-      setRenderMarkdownPref(next)
-      writeBoolPref(RENDER_MARKDOWN_KEY, next)
-    } else if (toggleableMode === "table") {
-      setRenderTablePref(next)
-      writeBoolPref(RENDER_TABLE_KEY, next)
-    } else if (toggleableMode === "html") {
-      setRenderHtmlPref(next)
-      writeBoolPref(RENDER_HTML_KEY, next)
-    } else if (toggleableMode === "svg") {
-      setRenderSvgPref(next)
-      writeBoolPref(RENDER_SVG_KEY, next)
-    }
+    setRenderPrefs((prev) => ({ ...prev, [toggleableMode]: next }))
+    writeBoolPref(RENDER_PREF_STORAGE_KEYS[toggleableMode], next)
     if (next && relativePath) {
       setDismissedReveal({ path: relativePath, id: revealRequestId })
     }
@@ -368,11 +333,8 @@ export function FilePreviewPanel({
     file !== null &&
     file.content !== undefined &&
     !isRendered &&
-    file.kind !== "image" &&
-    file.kind !== "video" &&
-    file.kind !== "audio" &&
-    file.kind !== "pdf" &&
-    file.kind !== "binary"
+    !isBinaryPreviewKind(file.kind) &&
+    file.kind !== "ipynb"
 
   const isEditable =
     !isIndexedFile &&
@@ -381,11 +343,7 @@ export function FilePreviewPanel({
     file !== null &&
     file.content !== undefined &&
     !file.truncated &&
-    (file.kind === "code" ||
-      file.kind === "markdown" ||
-      file.kind === "csv" ||
-      file.kind === "html" ||
-      file.kind === "svg")
+    isEditablePreviewKind(file.kind)
 
   const handleEditChange = useCallback(
     (nextContent: string) => {
@@ -403,18 +361,19 @@ export function FilePreviewPanel({
 
   const handleOpenFilePreview = useCallback(
     (path: string) => {
-      setRenderMarkdownPref(true)
-      writeBoolPref(RENDER_MARKDOWN_KEY, true)
-      setRenderTablePref(true)
-      writeBoolPref(RENDER_TABLE_KEY, true)
-      setRenderHtmlPref(true)
-      writeBoolPref(RENDER_HTML_KEY, true)
-      setRenderSvgPref(true)
-      writeBoolPref(RENDER_SVG_KEY, true)
+      setRenderPrefs(() => {
+        const next = {} as Record<ToggleablePreviewMode, boolean>
+        for (const mode of ALL_TOGGLEABLE_MODES) {
+          next[mode] = true
+          writeBoolPref(RENDER_PREF_STORAGE_KEYS[mode], true)
+        }
+        return next
+      })
       onOpenFile(path)
     },
     [onOpenFile]
   )
+
   const handleRefreshSelectedFile = useCallback(() => {
     setFileRefreshNonce((n) => n + 1)
   }, [])
@@ -430,13 +389,13 @@ export function FilePreviewPanel({
     }
   }
 
-  const handleDownload = () => {
+  const handleDownload = useCallback(() => {
     if (!file?.downloadUrl) return
     const a = document.createElement("a")
     a.href = file.downloadUrl
     a.download = file.name
     a.click()
-  }
+  }, [file?.downloadUrl, file?.name])
 
   const handleToggleExplorer = () => {
     setExplorerOpen((prev) => {
@@ -461,54 +420,53 @@ export function FilePreviewPanel({
 
   if (!isIndexedFile && !workspaceRoot) {
     return (
-      <div className="flex flex-col items-center justify-center h-full px-6 text-center text-xs text-muted-foreground">
+      <div className="flex h-full flex-col items-center justify-center px-6 text-center text-xs text-muted-foreground">
         Select a project folder in Code space to browse files.
       </div>
     )
   }
 
-  const renderedToggleTitle =
-    toggleableMode === "markdown"
-      ? isRendered
-        ? "Show markdown source"
-        : "Show rendered markdown"
-      : toggleableMode === "table"
-        ? isRendered
-          ? "Show raw source"
-          : "Show table"
-        : toggleableMode === "html"
-          ? isRendered
-            ? "Show HTML source"
-            : "Show rendered page"
-          : toggleableMode === "svg"
-            ? isRendered
-              ? "Show SVG source"
-              : "Show rendered SVG"
-            : ""
+  const descriptor = file ? getFileFormatDescriptor(file.kind) : null
+  const renderedToggleTitle = toggleableMode
+    ? isRendered
+      ? (descriptor?.sourceLabel ?? "Show source")
+      : (descriptor?.renderLabel ?? "Show rendered view")
+    : ""
 
   const cacheBustedRawUrl = file?.rawUrl ? `${file.rawUrl}&v=${file.mtimeMs ?? fileRefreshNonce}` : undefined
-  const pdfSource = !file
-    ? null
-    : file.documentId
-      ? { documentId: file.documentId, relativePath: file.relativePath }
-      : workspaceRoot
-        ? { workspaceRoot, relativePath: file.relativePath }
-        : null
+
+  const registeredViewer =
+    file && previewPath
+      ? renderRegisteredFileViewer({
+          file,
+          cacheBustedRawUrl,
+          workspaceRoot,
+          isIndexedFile,
+          isEditable,
+          isRendered,
+          revealPage,
+          revealText,
+          revealRequestId,
+          onOpenFile,
+          onEditChange: handleEditChange,
+          onDownload: handleDownload,
+        })
+      : null
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {/* T3 Code single-row h-10 FilePreviewPanel Subheader */}
+      {/* Single-row h-10 FilePreviewPanel Subheader */}
       {showsHeader && (
         <div className="flex h-10 min-h-10 shrink-0 items-center gap-1.5 border-b border-border/60 bg-background px-3 select-none">
           {/* Left: Interactive Breadcrumbs (or bank file label) */}
           <div
             ref={breadcrumbScrollRef}
-            className="min-w-0 flex-1 overflow-x-auto no-scrollbar flex items-center h-full"
+            className="no-scrollbar flex h-full min-w-0 flex-1 items-center overflow-x-auto"
           >
             {isIndexedFile ? (
-              <div className="flex items-center gap-1.5 text-xs min-w-0">
+              <div className="flex min-w-0 items-center gap-1.5 text-xs">
                 <FileEntryIcon pathValue={relativePath || ""} kind="file" />
-                <span className="font-medium text-foreground truncate" title={relativePath || ""}>
+                <span className="truncate font-medium text-foreground" title={relativePath || ""}>
                   {relativePath}
                 </span>
               </div>
@@ -524,8 +482,8 @@ export function FilePreviewPanel({
             ) : null}
           </div>
 
-          {/* Right: Compact T3 Code action strip (no Edit toggle — files are directly editable with autosave) */}
-          <div className="flex items-center gap-0.5 shrink-0">
+          {/* Right: Compact action strip */}
+          <div className="flex shrink-0 items-center gap-0.5">
             {!isIndexedFile && workspaceRoot && (
               <OpenInFilePicker
                 workspaceRoot={workspaceRoot}
@@ -609,6 +567,32 @@ export function FilePreviewPanel({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* File viewer body (hidden when browsing standalone Files or folder) */}
         <div className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}>
+          {file?.truncated && file.canLoadFull && isRendered && (
+            <div className="flex justify-between border-b px-3 py-2 text-xs">
+              Partial preview
+              <button
+                className="underline"
+                disabled={loadingFull || loading}
+                onClick={() => void loadFile(true)}
+              >
+                {loadingFull ? "Loading…" : "Load full file"}
+              </button>
+            </div>
+          )}
+          {file?.truncated &&
+            !file.canLoadFull &&
+            cacheBustedRawUrl &&
+            file.size !== undefined &&
+            file.size <= 128 * 1024 * 1024 && (
+              <button
+                className="border-b p-2 text-xs underline"
+                onClick={() => setLargeUrl(largeUrl === cacheBustedRawUrl ? undefined : cacheBustedRawUrl)}
+              >
+                {largeUrl === cacheBustedRawUrl
+                  ? "Return to preview"
+                  : "Read full source in pages (read-only)"}
+              </button>
+            )}
           {loading && !file ? (
             <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -621,141 +605,22 @@ export function FilePreviewPanel({
               <FileWarning className="h-6 w-6 text-muted-foreground" />
               <p className="text-destructive">{error}</p>
               {relativePath && (
-                <code className="font-mono text-2xs text-muted-foreground break-all select-all">
+                <code className="break-all font-mono text-2xs text-muted-foreground select-all">
                   {relativePath}
                 </code>
               )}
               <button
                 type="button"
                 onClick={() => void loadFile(false)}
-                className="px-2.5 py-1 rounded-md border border-border bg-background hover:bg-accent text-foreground transition-colors"
+                className="rounded-md border border-border bg-background px-2.5 py-1 text-foreground transition-colors hover:bg-accent"
               >
                 Try again
               </button>
             </div>
-          ) : !file || !previewPath ? null : file.kind === "image" && cacheBustedRawUrl ? (
-            <ImageFileViewer
-              key={cacheBustedRawUrl}
-              src={cacheBustedRawUrl}
-              name={file.name}
-              size={file.size}
-            />
-          ) : file.kind === "svg" && isRendered && cacheBustedRawUrl ? (
-            <ImageFileViewer
-              key={cacheBustedRawUrl}
-              src={cacheBustedRawUrl}
-              name={file.name}
-              size={file.size}
-            />
-          ) : file.kind === "video" && cacheBustedRawUrl ? (
-            <div className="flex min-h-0 flex-1 items-center justify-center p-4 bg-muted/15">
-              <video
-                key={cacheBustedRawUrl}
-                src={cacheBustedRawUrl}
-                controls
-                preload="metadata"
-                className="max-h-full max-w-full rounded-md border border-border shadow-sm"
-              />
-            </div>
-          ) : file.kind === "audio" && cacheBustedRawUrl ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6">
-              <div className="flex items-center gap-2.5 text-sm font-medium text-foreground">
-                <FileEntryIcon pathValue={file.relativePath} kind="file" className="h-5 w-5" />
-                <span>{file.name}</span>
-                {file.size !== undefined && (
-                  <span className="text-xs font-mono text-muted-foreground">
-                    ({formatFileSize(file.size)})
-                  </span>
-                )}
-              </div>
-              <audio
-                key={cacheBustedRawUrl}
-                src={cacheBustedRawUrl}
-                controls
-                preload="metadata"
-                className="w-full max-w-md"
-              />
-            </div>
-          ) : file.kind === "pdf" && cacheBustedRawUrl && pdfSource ? (
-            <PdfFileViewer
-              key={cacheBustedRawUrl}
-              url={cacheBustedRawUrl}
-              name={file.name}
-              source={pdfSource}
-              revealPage={revealPage}
-              revealText={revealText}
-              revealRequestId={revealRequestId}
-            />
-          ) : file.kind === "html" && isRendered ? (
-            <iframe
-              title={file.name}
-              sandbox="allow-scripts"
-              srcDoc={file.content || ""}
-              className="w-full h-full border-0 bg-white"
-            />
-          ) : file.kind === "binary" ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-              <FileEntryIcon pathValue={file.relativePath} kind="file" className="h-8 w-8" />
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-foreground">{file.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  {file.reason || "Binary file cannot be displayed as text."}
-                </p>
-                {file.size !== undefined && (
-                  <p className="text-2xs font-mono text-muted-foreground/80">{formatFileSize(file.size)}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 pt-1">
-                {file.downloadUrl && (
-                  <button
-                    type="button"
-                    onClick={handleDownload}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-background hover:bg-accent text-xs text-foreground transition-colors"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download
-                  </button>
-                )}
-                {workspaceRoot && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void openPathInEditor({
-                        root: workspaceRoot,
-                        path: file.relativePath,
-                        editor: "explorer",
-                        reveal: true,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-background hover:bg-accent text-xs text-foreground transition-colors"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Reveal in Explorer
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : file.kind === "markdown" && isRendered ? (
-            <MarkdownFileViewer
-              relativePath={file.relativePath}
-              content={file.content || ""}
-              readOnly={isIndexedFile || Boolean(file.truncated)}
-              onOpenFile={isIndexedFile ? undefined : onOpenFile}
-              onUpdateContent={
-                isIndexedFile
-                  ? undefined
-                  : async (nextContent) => {
-                      handleEditChange(nextContent)
-                    }
-              }
-            />
-          ) : file.kind === "csv" && isRendered ? (
-            <TableFileViewer
-              name={file.name}
-              content={file.content || ""}
-              delimiter={file.ext === "tsv" ? "\t" : ","}
-              truncated={file.truncated}
-            />
+          ) : !file || !previewPath ? null : file.truncated && largeUrl && largeUrl === cacheBustedRawUrl ? (
+            <LargeTextViewer key={largeUrl} src={largeUrl} />
+          ) : registeredViewer !== null ? (
+            registeredViewer
           ) : (
             <CodeFileViewer
               key={`${workspaceRoot ?? "bank"}:${file.relativePath}`}

@@ -187,6 +187,14 @@ export default function WorkspaceShell() {
   const citationActions = useMemo(
     () => ({
       insert: insertCitation,
+      appendExcerpt: (text: string) => {
+        if (!composerRef.current) {
+          toast.info("The composer is temporarily unavailable.")
+          return
+        }
+        composerRef.current.appendMention(text)
+        document.getSelection()?.removeAllRanges()
+      },
       reveal: revealCitation,
       openDocument: (fileId: string, name: string) =>
         openFile(threadKey, name, { source: "indexed", fileId }),

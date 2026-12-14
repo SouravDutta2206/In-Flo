@@ -1,3 +1,5 @@
+import { detectFilePreviewKind, getToggleablePreviewMode } from "@/shared/files/file-preview-formats"
+
 export interface FileBreadcrumb {
   label: string
   path: string
@@ -82,9 +84,7 @@ export function isSvgPath(pathValue: string): boolean {
 }
 
 export function isPreviewableTogglePath(pathValue: string): boolean {
-  return (
-    isMarkdownPath(pathValue) || isDelimitedPath(pathValue) || isHtmlPath(pathValue) || isSvgPath(pathValue)
-  )
+  return getToggleablePreviewMode(detectFilePreviewKind(pathValue)) !== null
 }
 
 /** Match character indices for highlighting fuzzy search hits (like T3 Code ProjectFilePicker.logic.ts). */

@@ -120,6 +120,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const {
     activeSpace,
     projects,
+    projectsLoaded,
     threads,
     currentThread,
     settings,
@@ -142,6 +143,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     activeSpace,
     setActiveSpace,
     projects,
+    projectsLoaded,
     loadProjects,
     addProject,
     deleteProjectById,

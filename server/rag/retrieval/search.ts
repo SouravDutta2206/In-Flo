@@ -68,7 +68,7 @@ export function scopedFiles(scope: Scope) {
   return stmt(
     getDb(),
     `SELECT id,name,bank_id,chunks,index_version,embedding_model,
-    original_pdf IS NOT NULL OR source_text IS NOT NULL AS has_source FROM document_files
+    original_pdf IS NOT NULL OR original_document IS NOT NULL OR source_text IS NOT NULL AS has_source FROM document_files
     WHERE bank_id IN (SELECT value FROM json_each(?))
        OR (bank_id IS NULL AND id IN (SELECT value FROM json_each(?)))`
   ).all(JSON.stringify(scope.bankIds ?? []), JSON.stringify(scope.fileIds ?? [])) as unknown as FileRow[]

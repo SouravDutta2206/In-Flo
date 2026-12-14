@@ -43,7 +43,10 @@ export async function parseDocumentUpload(req: NextRequest): Promise<ParsedDocum
     return {
       ok: false,
       response: NextResponse.json(
-        { error: "Unsupported file type. Supported: PDF, Markdown, TXT, JSON, CSV, and code files." },
+        {
+          error:
+            "Unsupported file type. Supported: PDF, Office, OpenDocument, notebooks, text, data and code files.",
+        },
         { status: 400 }
       ),
     }

@@ -655,3 +655,68 @@ test("agent turn shares source IDs across automatic retrieval, optional page rea
   assert.equal(saved?.sources?.["1"].selected, true)
   assert.equal(saved?.sources?.["2"].fileId, extra.id)
 })
+
+test("Office attachments retain original bytes, index text and reopen in the same viewer", async (t) => {
+  const { default: JSZip } = await import("jszip")
+  const { indexChatAttachment, deleteChatAttachment } = await import("@/server/rag/documents")
+  const { documentFilePreview } = await import("@/server/http/document-file-preview")
+  const { getDb } = await import("@/server/db")
+  const zip = new JSZip()
+  zip.file(
+    "word/document.xml",
+    '<w:document xmlns:w="urn:word"><w:body><w:p><w:r><w:t>Golden kiwi</w:t></w:r></w:p></w:body></w:document>'
+  )
+  const bytes = await zip.generateAsync({ type: "nodebuffer" })
+  const file = await indexChatAttachment("fruit.docx", bytes)
+  t.after(() => {
+    deleteChatAttachment(file.id)
+  })
+  assert.equal((await documentFilePreview(file.id, new URLSearchParams()).json()).kind, "docx")
+  const raw = documentFilePreview(file.id, new URLSearchParams("raw=1"))
+  assert.deepEqual(Buffer.from(await raw.arrayBuffer()), bytes)
+  assert.ok(
+    getDb()
+      .prepare("SELECT 1 FROM document_chunks WHERE file_id=? AND content LIKE ?")
+      .get(file.id, "%Golden kiwi%")
+  )
+  const indexed = await indexChatAttachment("fruit.csv", Buffer.from("fruit,count\nkiwi,3\n"))
+  t.after(() => {
+    deleteChatAttachment(indexed.id)
+  })
+  assert.equal((await documentFilePreview(indexed.id, new URLSearchParams()).json()).kind, "csv")
+  const indexedJson = await indexChatAttachment("fruit.json", Buffer.from('{"fruit":"kiwi"}'))
+  t.after(() => {
+    deleteChatAttachment(indexedJson.id)
+  })
+  const jsonPreview = await documentFilePreview(indexedJson.id, new URLSearchParams()).json()
+  assert.equal(jsonPreview.kind, "code")
+  assert.equal(jsonPreview.language, "json")
+})
+
+test("document package migration preserves prior text and PDF rows on repeated initialization", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { initializeDatabase } = await import("@/server/db/schema/initialize")
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec(
+      "CREATE TABLE document_files (id TEXT PRIMARY KEY, bank_id TEXT, thread_id TEXT, name TEXT NOT NULL, tokens INTEGER DEFAULT 0, chunks INTEGER DEFAULT 0, content_hash TEXT, original_pdf BLOB, source_text TEXT, uploaded_at TEXT NOT NULL)"
+    )
+    db.prepare(
+      "INSERT INTO document_files(id,name,original_pdf,source_text,uploaded_at) VALUES(?,?,?,?,?)"
+    ).run("pdf", "original.pdf", Buffer.from("prior PDF"), null, "2025")
+    db.prepare(
+      "INSERT INTO document_files(id,name,original_pdf,source_text,uploaded_at) VALUES(?,?,?,?,?)"
+    ).run("text", "original.txt", null, "prior text", "2025")
+    initializeDatabase(db)
+    initializeDatabase(db)
+    const rows = db
+      .prepare("SELECT id,original_pdf,original_document,source_text FROM document_files ORDER BY id")
+      .all()
+    assert.equal(rows.length, 2)
+    assert.equal(Buffer.from(rows[0].original_pdf as Uint8Array).toString(), "prior PDF")
+    assert.equal(rows[1].source_text, "prior text")
+    assert.ok(rows.every((row) => row.original_document === null))
+  } finally {
+    db.close()
+  }
+})

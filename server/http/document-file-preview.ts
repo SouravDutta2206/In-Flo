@@ -1,47 +1,49 @@
-import { NextResponse } from "next/server"
+import { detectBinaryPreviewMeta, detectTextPreviewKind } from "@/shared/files/file-preview-formats"
 import { getDb, stmt } from "@/server/db"
 import { detectFileLanguage } from "@/shared/documents/file-language"
 
 export function documentFilePreview(id: string, params: URLSearchParams) {
   const db = getDb()
   if (params.get("raw") === "1") {
-    const row = stmt(db, "SELECT original_pdf FROM document_files WHERE id = ?").get(id) as
-      { original_pdf: Uint8Array | null } | undefined
-    if (!row) return NextResponse.json({ error: "Document not found" }, { status: 404 })
-    if (!row.original_pdf) {
-      return NextResponse.json({ error: "The original PDF is unavailable" }, { status: 404 })
+    const row = stmt(
+      db,
+      "SELECT name,coalesce(original_pdf,original_document) AS original FROM document_files WHERE id = ?"
+    ).get(id) as { name: string; original: Uint8Array | null } | undefined
+    if (!row) return Response.json({ error: "Document not found" }, { status: 404 })
+    if (!row.original) {
+      return Response.json({ error: "The original document is unavailable" }, { status: 404 })
     }
     const headers: Record<string, string> = {
-      "Content-Type": "application/pdf",
-      "Content-Length": String(row.original_pdf.byteLength),
+      "Content-Type": detectBinaryPreviewMeta(row.name)?.mimeType ?? "application/octet-stream",
+      "Content-Length": String(row.original.byteLength),
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     }
     if (params.get("download") === "1") headers["Content-Disposition"] = "attachment"
     const view = new Uint8Array(
-      row.original_pdf.buffer as ArrayBuffer,
-      row.original_pdf.byteOffset,
-      row.original_pdf.byteLength
+      row.original.buffer as ArrayBuffer,
+      row.original.byteOffset,
+      row.original.byteLength
     )
-    return new NextResponse(view, { headers })
+    return new Response(view, { headers })
   }
 
   const file = stmt(
     db,
-    `SELECT name, length(original_pdf) AS size, chunks,
-       CASE WHEN original_pdf IS NULL THEN source_text END AS source_text
+    `SELECT name, coalesce(length(original_pdf),length(original_document)) AS size, chunks,
+       CASE WHEN original_pdf IS NULL AND original_document IS NULL THEN source_text END AS source_text
      FROM document_files WHERE id = ?`
   ).get(id) as { name: string; size: number | null; chunks: number; source_text: string | null } | undefined
-  if (!file) return NextResponse.json({ error: "Document not found" }, { status: 404 })
+  if (!file) return Response.json({ error: "Document not found" }, { status: 404 })
 
   const base = { name: file.name, relativePath: file.name, documentId: id }
   if (file.size !== null) {
     const rawUrl = `/api/files/${encodeURIComponent(id)}?raw=1`
-    return NextResponse.json({
+    return Response.json({
       ...base,
-      kind: "pdf",
+      kind: detectBinaryPreviewMeta(file.name)?.kind ?? "binary",
       size: file.size,
-      mimeType: "application/pdf",
+      mimeType: detectBinaryPreviewMeta(file.name)?.mimeType,
       rawUrl,
       downloadUrl: `${rawUrl}&download=1`,
     })
@@ -56,11 +58,17 @@ export function documentFilePreview(id: string, params: URLSearchParams) {
     )
       .map((row) => row.content)
       .join("\n\n")
-  const isMarkdown = /\.(?:md|markdown)$/i.test(file.name)
-  return NextResponse.json({
+  const detected = detectTextPreviewKind(file.name)
+  // Legacy chunks are extracted passages, not a complete source file. Never activate uploaded HTML.
+  const kind =
+    detected === "html" || detected === "svg" || (!file.source_text && detected !== "markdown")
+      ? "code"
+      : detected
+  return Response.json({
     ...base,
-    kind: isMarkdown ? "markdown" : "code",
-    language: isMarkdown ? "markdown" : detectFileLanguage(file.name),
+    kind,
+    ext: file.name.split(".").pop()?.toLowerCase(),
+    language: kind === "markdown" ? "markdown" : detectFileLanguage(file.name),
     content,
     chunks: file.chunks,
     ...(/\.pdf$/i.test(file.name)
