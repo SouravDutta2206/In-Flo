@@ -323,6 +323,7 @@ export const FileBrowserPanel = memo(function FileBrowserPanel({
               }
             }}
             aria-label={`Search ${projectName} files`}
+            title="Search by name, path, or extension (e.g. .ts, *.json, ext:pdf)"
             placeholder="Search files"
             className="w-full h-7 pl-6 pr-6 rounded-md bg-transparent hover:bg-muted/50 focus:bg-muted/60 text-xs text-foreground placeholder:text-muted-foreground/70 outline-none focus:ring-1 focus:ring-ring transition-colors"
           />
@@ -426,16 +427,23 @@ export const FileBrowserPanel = memo(function FileBrowserPanel({
                       "w-full flex items-center gap-1.5 px-2 py-1 rounded-md text-xs text-left transition-colors",
                       isSelected
                         ? "bg-accent text-foreground font-medium"
-                        : "text-foreground/85 hover:bg-accent/55 hover:text-foreground"
+                        : "text-foreground/85 hover:bg-accent/55 hover:text-foreground",
+                      entry.ignored && !isSelected && "text-muted-foreground/60 hover:text-muted-foreground"
                     )}
                   >
-                    <FileEntryIcon pathValue={entry.relativePath} kind={entry.type} />
+                    <FileEntryIcon pathValue={entry.relativePath} kind={entry.type} ignored={entry.ignored} />
                     <div className="min-w-0 flex-1 flex items-baseline gap-1.5">
                       <span className="truncate text-muted-foreground">
                         <HighlightedFuzzyText value={entry.name} query={debouncedQuery} />
                       </span>
                       {dirPart && (
-                        <span className="truncate text-3xs text-muted-foreground/60">{dirPart}</span>
+                        <span className="truncate text-3xs text-muted-foreground/60">
+                          {debouncedQuery.includes("/") || debouncedQuery.includes(" ") ? (
+                            <HighlightedFuzzyText value={dirPart} query={debouncedQuery} />
+                          ) : (
+                            dirPart
+                          )}
+                        </span>
                       )}
                     </div>
                     {renderMarker?.(entry.relativePath, entry.type)}

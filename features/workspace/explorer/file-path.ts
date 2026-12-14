@@ -1,4 +1,5 @@
 import { detectFilePreviewKind, getToggleablePreviewMode } from "@/shared/files/file-preview-formats"
+import { computeWorkspaceMatchIndices } from "@/shared/workspace/workspace-file-search"
 
 export interface FileBreadcrumb {
   label: string
@@ -87,22 +88,7 @@ export function isPreviewableTogglePath(pathValue: string): boolean {
   return getToggleablePreviewMode(detectFilePreviewKind(pathValue)) !== null
 }
 
-/** Match character indices for highlighting fuzzy search hits (like T3 Code ProjectFilePicker.logic.ts). */
+/** Match character indices for highlighting fuzzy, extension, and glob search hits. */
 export function computeFuzzyMatchIndices(value: string, query: string): number[] {
-  const q = query.trim().toLowerCase()
-  if (!q) return []
-  const lower = value.toLowerCase()
-  const direct = lower.indexOf(q)
-  if (direct !== -1) {
-    return Array.from({ length: q.length }, (_, i) => direct + i)
-  }
-  const indices: number[] = []
-  let qi = 0
-  for (let i = 0; i < lower.length && qi < q.length; i++) {
-    if (lower[i] === q[qi]) {
-      indices.push(i)
-      qi++
-    }
-  }
-  return qi === q.length ? indices : []
+  return computeWorkspaceMatchIndices(value, query)
 }
