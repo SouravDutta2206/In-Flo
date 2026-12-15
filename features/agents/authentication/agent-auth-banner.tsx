@@ -13,10 +13,10 @@ interface AgentAuthBannerProps {
 
 export function AgentAuthBanner({ agentId, agentName, message, onDismiss }: AgentAuthBannerProps) {
   return (
-    <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
-      <div className="flex min-w-0 items-center gap-2">
-        <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-        <span className="truncate">
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border border-warning/35 px-3 py-2 text-xs text-foreground rounded-[8px] bg-card">
+      <div className="flex min-w-0 flex-1 basis-40 items-start gap-2">
+        <KeyRound className="mt-px h-3.5 w-3.5 shrink-0 text-warning-foreground" />
+        <span className="min-w-0 break-words">
           <strong className="font-medium">{agentName}:</strong> {message}
         </span>
       </div>

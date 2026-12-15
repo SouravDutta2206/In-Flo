@@ -43,7 +43,7 @@ export function EditMessageInput({ initialContent, messageId, onSave, onCancel }
         onKeyDown={handleKeyDown}
         autoFocus="all"
         ariaLabel="Edit message"
-        className="min-h-16 max-h-40 rounded-xl bg-muted p-2 text-sm"
+        className="min-h-16 max-h-40 p-2 text-sm rounded-[7px] border-[#323232] bg-background shadow-none"
       />
       <div className="flex justify-end space-x-2">
         <Button variant="ghost" size="sm" onClick={onCancel}>

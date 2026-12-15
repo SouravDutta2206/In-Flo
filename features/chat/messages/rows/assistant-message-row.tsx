@@ -7,14 +7,15 @@ import { MessageContent } from "@/features/chat/messages/rendering/message-conte
 import { SourcesFooter } from "@/features/chat/messages/citations/sources-footer"
 import { WorkingSection } from "@/features/chat/messages/activity/working-section"
 import { groupAssistantParts, type WorkSectionPart } from "@/features/chat/messages/activity/work-summary"
-
-const EMPTY_PARTS: WorkSectionPart[] = []
 import { PlanCard } from "@/features/chat/messages/activity/plan-card"
 import { AskUserCard } from "@/features/chat/interactions/ask-user-card"
 import { ResearchProgressCard } from "@/features/chat/messages/activity/research-progress-card"
 import { HtmlRenderFrame } from "@/features/chat/messages/rendering/html-render-frame"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { formatDayAwareTimestamp, formatFullTimestampTooltip } from "@/features/chat/messages/rows/timestamps"
+
+const EMPTY_PARTS: WorkSectionPart[] = []
+
 export interface AssistantMessageRowProps {
   message: AgentMessage
   isStreaming: boolean
@@ -56,7 +57,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
 
   return (
     <div
-      className="group/assistant flex w-full min-w-0 scroll-mt-8 flex-col items-start pb-5"
+      className="group/assistant flex w-full min-w-0 scroll-mt-8 flex-col items-start pb-2.5"
       id={assistantMessageAnchor(message.id)}
       data-timeline-row-kind="message"
       data-message-role="assistant"
@@ -89,8 +90,8 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
                     className="my-1.5 flex items-center gap-2 text-[11px] text-muted-foreground"
                   >
                     <div className="h-px flex-1 bg-border/70" />
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-0.5">
-                      <ArrowRightLeft className="h-3 w-3 text-primary" />
+                    <span className="inline-flex min-w-0 items-center gap-1.5 border px-2.5 py-0.5 rounded-md border-border bg-transparent">
+                      <ArrowRightLeft className="h-3 w-3 shrink-0 text-info" />
                       <span>
                         Switched from <strong>{part.fromAgentName}</strong> to{" "}
                         <strong>{part.toAgentName}</strong> · {part.coveredTurns} turn
@@ -164,7 +165,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
 
         {/* Integrated T3 Code assistant footer + In-Flo lower metadata strip (no fork button) */}
         {!isStreaming && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-xs text-muted-foreground tabular-nums">
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 tabular-nums text-[11px] text-[#8d8d8d]">
             {/* Compact T3-style Copy & Delete actions */}
             <div className="flex items-center gap-0.5 -ml-1">
               {message.content && (
@@ -224,9 +225,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
             {/* Timestamp / Date */}
             <Tooltip>
               <TooltipTrigger asChild>
-                <span className="cursor-default text-xs text-muted-foreground">
-                  {formatDayAwareTimestamp(message.createdAt)}
-                </span>
+                <span className="cursor-default">{formatDayAwareTimestamp(message.createdAt)}</span>
               </TooltipTrigger>
               <TooltipContent side="top" className="text-xs">
                 {formatFullTimestampTooltip(message.createdAt)}
@@ -239,9 +238,9 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
                 <span aria-hidden="true" className="text-muted-foreground/45">
                   ·
                 </span>
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex min-w-0 items-center gap-1">
                   <Brain className="h-3 w-3 shrink-0 text-icon-muted" />
-                  <span>
+                  <span className="min-w-0 break-words">
                     {message.model} ({message.provider || "unknown"})
                   </span>
                 </span>

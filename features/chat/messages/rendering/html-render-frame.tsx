@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { ExternalLink } from "lucide-react"
-import { useTheme } from "next-themes"
 import { useChat } from "@/features/chat/use-chat"
 import { buildThemedHtmlSrcDoc } from "@/shared/rendering/html-render-document"
 import { getThreadPanelKey, useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
@@ -18,7 +17,6 @@ const MIN_FRAME_HEIGHT = 80
 const MAX_FRAME_HEIGHT = 2000
 
 export function HtmlRenderFrame({ id, title, html, height = 360 }: HtmlRenderFrameProps) {
-  const { resolvedTheme } = useTheme()
   const { activeSpace, currentThreadId } = useChat((state) => ({
     activeSpace: state.activeSpace,
     currentThreadId: state.currentThread?.id,
@@ -55,20 +53,18 @@ export function HtmlRenderFrame({ id, title, html, height = 360 }: HtmlRenderFra
     return () => window.removeEventListener("message", onMessage)
   }, [id])
 
-  const theme = resolvedTheme === "light" ? "light" : "dark"
   const srcDoc = useMemo(
     () =>
       buildThemedHtmlSrcDoc(html, {
-        theme,
         frameId: id,
         autoHeight: true,
         gutterPx: 8,
       }),
-    [html, theme, id]
+    [html, id]
   )
 
   return (
-    <div className="group relative my-2.5 w-full">
+    <div className="group relative -mx-2 my-1 w-[calc(100%+16px)]">
       <div className="pointer-events-none absolute right-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
         <button
           type="button"
@@ -81,7 +77,7 @@ export function HtmlRenderFrame({ id, title, html, height = 360 }: HtmlRenderFra
             })
           }
           title={`Open "${title}" in Right Panel`}
-          className="pointer-events-auto inline-flex items-center gap-1 h-6 px-2 rounded-md border border-border/80 bg-popover/90 backdrop-blur-sm text-2xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent shadow-sm transition-colors"
+          className="pointer-events-auto inline-flex items-center gap-1 h-6 px-2 rounded-md border border-[#363636] bg-popover text-2xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
         >
           <ExternalLink className="h-3 w-3" />
           <span>Open in Tab</span>

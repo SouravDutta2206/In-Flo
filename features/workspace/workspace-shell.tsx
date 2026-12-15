@@ -10,7 +10,7 @@ import { WelcomeScreen } from "@/features/chat/welcome-screen"
 import { RightPanel } from "@/features/workspace/panel/right-panel"
 import { CommandPalette } from "@/features/navigation/command-palette"
 import { ProjectFilePicker } from "@/features/workspace/browsing/project-file-picker"
-import { FloatingThreadDetailsCard } from "@/features/threads/details/thread-details-panel"
+import { ChatCanvasFrame } from "@/features/threads/details/thread-details-panel"
 import { SettingsModal } from "@/features/settings/settings-page"
 import { useChat } from "@/features/chat/use-chat"
 import { useActiveWorkspace } from "@/features/workspace/use-active-workspace"
@@ -37,6 +37,7 @@ export default function WorkspaceShell() {
     selectThread: state.selectThread,
   }))
   const { workspaceRoot, projectName } = useActiveWorkspace()
+  const isEmptyWelcome = !currentThreadId || !hasMessages
 
   const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
   const toggleSurface = useRightPanelStore((s) => s.toggleSurface)
@@ -216,7 +217,11 @@ export default function WorkspaceShell() {
   }
 
   const layout = (
-    <div className="flex w-screen h-screen overflow-hidden bg-background relative">
+    <div
+      data-workspace-shell=""
+      data-sidebar-open={String(sidebarOpen)}
+      className="flex w-screen h-screen overflow-hidden bg-background relative"
+    >
       {/* Mobile backdrop */}
       {mobileSidebarOpen && (
         <div
@@ -228,10 +233,10 @@ export default function WorkspaceShell() {
       {/* Left WorkspaceSidebar (collapsible on desktop, slide-over on mobile) */}
       <div
         className={cn(
-          "fixed inset-y-0 left-0 z-50 w-64 bg-sidebar border-r border-sidebar-border transform transition-all duration-200 ease-out md:static md:z-30 shrink-0",
+          "fixed inset-y-0 left-0 z-50 w-64 bg-sidebar border-r border-[#1d1d1d] transform transition-all duration-200 ease-out md:static md:z-30 shrink-0",
           mobileSidebarOpen ? "translate-x-0" : "-translate-x-full",
           sidebarOpen
-            ? "md:translate-x-0 md:w-64"
+            ? "md:translate-x-0 md:w-[clamp(226px,18vw,254px)]"
             : "md:translate-x-0 md:w-0 md:overflow-hidden md:border-r-0"
         )}
       >
@@ -239,19 +244,16 @@ export default function WorkspaceShell() {
       </div>
 
       {/* Main Chat Canvas */}
-      <div className="flex-1 flex flex-col min-w-0 relative z-10 bg-background">
+      <div data-chat-column="" className="flex-1 flex flex-col min-w-0 relative z-10 bg-background">
         <ChatHeader toggleSidebar={toggleSidebar} sidebarOpen={sidebarOpen} />
 
-        <div className="flex-1 min-h-0 relative flex flex-col" data-chat-canvas="">
-          {/* Persistent floating Thread Details card in Code space (auto-hides & becomes popover when side tab opens) */}
-          <FloatingThreadDetailsCard />
-
+        <ChatCanvasFrame isEmptyWelcome={isEmptyWelcome}>
           <div
             ref={timelineRef}
             className="messages-timeline-scroll topbar-scroll-fade flex-1 overflow-y-auto"
           >
             <div className="chat-content-lane min-h-full flex flex-col">
-              {!currentThreadId || !hasMessages ? (
+              {isEmptyWelcome ? (
                 <WelcomeScreen onSentenceClick={handleSentenceClick} />
               ) : (
                 <MessageList
@@ -264,7 +266,7 @@ export default function WorkspaceShell() {
               )}
             </div>
           </div>
-        </div>
+        </ChatCanvasFrame>
 
         {/* Docked T3-style Composer lane */}
         <div className="chat-composer-lane pb-3.5 pt-2 shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent">

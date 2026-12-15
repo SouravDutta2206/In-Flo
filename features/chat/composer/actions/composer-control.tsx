@@ -28,6 +28,8 @@ export const ComposerControl = React.forwardRef<HTMLButtonElement, ComposerContr
             ? "h-6 gap-1 px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:h-3.5 [&_svg:not([class*='size-'])]:w-3.5"
             : "h-7 gap-1.5 px-2 text-xs sm:text-[13px] font-medium text-foreground/80 hover:text-foreground [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg:not([class*='size-'])]:h-4 [&_svg:not([class*='size-'])]:w-4",
           "aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:hover:bg-accent/80",
+          "h-[29px] rounded-[5px] text-[#aeaeae] hover:text-foreground active:scale-100",
+          "aria-pressed:bg-[#303030] aria-pressed:text-[#f4f4f4] aria-pressed:hover:bg-[#383838]",
           className
         )}
         {...props}

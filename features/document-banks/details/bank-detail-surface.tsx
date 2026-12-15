@@ -33,7 +33,7 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
   const { searchQuery, setSearchQuery, searchHits, searching, handleTestSearch } = useBankSearch(bankId)
   if (loading && !bank) {
     return (
-      <div className="flex items-center justify-center h-full">
+      <div data-banks="" className="flex h-full items-center justify-center bg-[#131313]">
         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
       </div>
     )
@@ -41,7 +41,10 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
 
   if (!bank) {
     return (
-      <div className="flex items-center justify-center h-full text-xs text-muted-foreground">
+      <div
+        data-banks=""
+        className="flex h-full items-center justify-center text-xs text-muted-foreground bg-[#131313]"
+      >
         Document bank not found.
       </div>
     )
@@ -51,21 +54,22 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
   const totalTokens = bank.files.reduce((sum, f) => sum + (f.tokens || 0), 0)
 
   return (
-    <div className="flex flex-col h-full bg-background overflow-y-auto">
+    <div data-banks="" className="flex h-full flex-col overflow-y-auto bg-[#131313]">
       {/* Bank header bar */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-border/70 bg-muted/20 shrink-0">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-[15px] py-2.5 border-[#292929] bg-transparent">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <Database className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <h3 className="text-xs font-semibold text-foreground truncate">{bank.name}</h3>
+            <h3 className="truncate font-semibold text-foreground text-sm">{bank.name}</h3>
           </div>
-          <div className="text-3xs font-mono text-muted-foreground mt-0.5">
+          <div data-bank-stats="" className="mt-0.5 font-sans text-[11px] text-[#919191]">
             {bank.files.length} files · {totalChunks} chunks · {totalTokens.toLocaleString()} tokens
           </div>
         </div>
 
         <button
           type="button"
+          aria-pressed={isSelected}
           onClick={() => {
             setSelectedDocumentBanks((prev) =>
               prev.some((b) => b.id === bank.id)
@@ -74,10 +78,10 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
             )
           }}
           className={cn(
-            "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium border transition-colors shrink-0",
+            "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring border-[#303030]",
             isSelected
-              ? "bg-primary/15 border-primary/40 text-primary"
-              : "bg-background border-border text-muted-foreground hover:text-foreground"
+              ? "border-primary/40 bg-[#252525] text-foreground"
+              : "border-border text-muted-foreground hover:text-foreground bg-[#1d1d1d]"
           )}
         >
           {isSelected && <Check className="h-3 w-3" />}
@@ -86,7 +90,7 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
       </div>
 
       {/* Drag & drop upload zone */}
-      <div className="p-3 border-b border-border/60 shrink-0">
+      <div className="shrink-0 border-b px-[15px] py-3 border-[#292929]">
         <input
           ref={fileInputRef}
           type="file"
@@ -101,7 +105,11 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
             }
           }}
         />
-        <div
+        <button
+          type="button"
+          data-upload=""
+          disabled={uploading}
+          aria-busy={uploading}
           onDragOver={(e) => {
             e.preventDefault()
             setDragOver(true)
@@ -110,37 +118,38 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
           onDrop={(e) => {
             e.preventDefault()
             setDragOver(false)
-            if (e.dataTransfer.files) void uploadFiles(e.dataTransfer.files)
+            if (!uploading && e.dataTransfer.files) void uploadFiles(e.dataTransfer.files)
           }}
           onClick={() => !uploading && fileInputRef.current?.click()}
           className={cn(
-            "flex flex-col items-center justify-center gap-1.5 py-4 px-3 rounded-lg border border-dashed cursor-pointer transition-colors text-center",
-            dragOver
-              ? "border-primary bg-primary/10"
-              : "border-border hover:border-foreground/30 hover:bg-accent/40"
+            "flex w-full items-center justify-start gap-3 rounded-[7px] p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            dragOver ? "bg-[#343434]" : "bg-[#202020] enabled:hover:bg-[#282828]"
           )}
         >
           {uploading ? (
             <>
-              <Loader2 className="h-4 w-4 animate-spin text-primary" />
-              <span className="text-xs text-muted-foreground">Indexing documents...</span>
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+              <span role="status" className="text-xs text-muted-foreground">
+                Indexing documents...
+              </span>
             </>
           ) : (
             <>
-              <Upload className="h-4 w-4 text-muted-foreground" />
-              <span className="text-xs text-foreground/90">
-                Drop documents or source files here, or click to upload
+              <Upload className="pointer-events-none h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="pointer-events-none flex min-w-0 flex-col gap-0.5">
+                <strong className="text-xs font-semibold text-foreground">Upload files</strong>
+                <small className="text-[11px] text-muted-foreground">
+                  Click to browse or drop documents and source files
+                </small>
               </span>
             </>
           )}
-        </div>
+        </button>
       </div>
 
       {/* Files list */}
-      <div className="p-3 border-b border-border/60 space-y-1.5">
-        <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-          Indexed Files
-        </div>
+      <div className="space-y-1.5 border-b px-[15px] py-3 border-[#292929]">
+        <div className="font-medium text-xs normal-case tracking-normal text-foreground">Indexed Files</div>
         {bank.files.length === 0 ? (
           <div className="py-4 text-center text-xs text-muted-foreground">
             No files indexed in this bank yet.
@@ -150,13 +159,13 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
             {bank.files.map((file) => (
               <div
                 key={file.id}
-                className="group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-border/60 bg-card/40 hover:bg-accent/40 transition-colors"
+                className="flex items-center justify-between gap-2 rounded-md bg-transparent px-2.5 py-1.5 transition-colors hover:bg-[#212121]"
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                   <div className="min-w-0 flex-1">
                     <div className="text-xs text-foreground truncate">{file.name}</div>
-                    <div className="text-3xs font-mono text-muted-foreground">
+                    <div className="font-sans text-[11px] text-[#919191]">
                       {file.chunks} chunks · {file.tokens.toLocaleString()} tok
                     </div>
                   </div>
@@ -171,7 +180,7 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
                         ? `Open document: ${file.name}`
                         : `View indexed text: ${file.name}`
                     }
-                    className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent"
+                    className="rounded-[4px] p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     <Eye className="h-3.5 w-3.5" />
                   </button>
@@ -179,7 +188,7 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
                     type="button"
                     onClick={() => void handleDeleteFile(file.name)}
                     title="Delete file"
-                    className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-accent"
+                    className="rounded-[4px] p-1 text-muted-foreground hover:bg-accent hover:text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -191,12 +200,12 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
       </div>
 
       {/* Built-in Test Search box */}
-      <div className="p-3 space-y-2.5">
-        <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+      <div className="space-y-2.5 px-[15px] py-3">
+        <div className="font-medium text-xs normal-case tracking-normal text-foreground">
           Test Semantic Search
         </div>
         <div className="flex gap-1.5">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               value={searchQuery}
@@ -205,14 +214,14 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
                 if (e.key === "Enter") void handleTestSearch()
               }}
               placeholder="Query this bank to inspect retrieved chunks..."
-              className="w-full h-7 pl-7 pr-2.5 rounded-md bg-muted/50 border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              className="h-[33px] w-full rounded-[6px] border pl-7 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring border-[#303030] bg-[#1d1d1d]"
             />
           </div>
           <Button
             size="sm"
             disabled={!searchQuery.trim() || searching}
             onClick={() => void handleTestSearch()}
-            className="h-7 px-2.5 text-xs rounded-md shrink-0"
+            className="h-[33px] shrink-0 px-2.5 text-xs rounded-[6px] border border-[#303030] bg-[#1d1d1d] text-foreground hover:bg-[#282828]"
           >
             {searching ? <Loader2 className="h-3 w-3 animate-spin" /> : "Search"}
           </Button>
@@ -226,7 +235,7 @@ function BankDetail({ bankId, onPreviewFile }: BankDetailSurfaceProps) {
               searchHits.map((hit, idx) => (
                 <div
                   key={`${hit.filename}-${hit.page}-${idx}`}
-                  className="p-2.5 rounded-md border border-border/70 bg-card/50 space-y-1"
+                  className="space-y-1 rounded-md border p-2.5 border-[#292929] bg-[#191919]"
                 >
                   <div className="flex items-center justify-between gap-2 text-3xs font-mono text-muted-foreground">
                     <span className="truncate text-foreground/90">

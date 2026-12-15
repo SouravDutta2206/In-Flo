@@ -106,20 +106,21 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
   }
 
   return (
-    <div className="flex flex-col h-full bg-background">
+    <div data-banks="" className="flex h-full flex-col bg-[#131313]">
       {/* Search + New Bank bar */}
-      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border/70 shrink-0">
+      <div className="flex shrink-0 items-center gap-1.5 border-b px-[15px] py-2 border-[#292929]">
         <div className="relative flex-1">
           <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter document banks..."
-            className="w-full h-7 pl-7 pr-6 rounded-md bg-muted/50 border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+            className="h-[33px] w-full rounded-[6px] border pl-7 pr-6 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring border-[#303030] bg-[#1d1d1d]"
           />
           {query && (
             <button
               type="button"
+              aria-label="Clear bank filter"
               onClick={() => setQuery("")}
               className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             >
@@ -131,7 +132,7 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
         <Button
           size="sm"
           onClick={() => setCreating((v) => !v)}
-          className="h-7 px-2.5 text-xs rounded-md shrink-0 gap-1"
+          className="h-[33px] shrink-0 gap-1 px-2.5 text-xs rounded-[6px] border border-[#303030] bg-[#1d1d1d] text-foreground hover:bg-[#282828]"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>New</span>
@@ -140,7 +141,7 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
 
       {/* Inline create form */}
       {creating && (
-        <div className="px-3 py-2.5 border-b border-border/70 bg-muted/20 flex items-center gap-1.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-1.5 border-b px-[15px] py-2.5 border-[#292929] bg-transparent">
           <input
             autoFocus
             value={newName}
@@ -153,7 +154,7 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
               }
             }}
             placeholder="Bank name (e.g. Architecture Docs)"
-            className="flex-1 h-7 px-2.5 rounded-md bg-background border border-border text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+            className="h-7 min-w-0 flex-1 rounded-md border px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring border-[#303030] bg-[#1d1d1d]"
           />
           <Button
             size="sm"
@@ -179,7 +180,7 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
 
       {/* Select all / status bar */}
       {banks.length > 0 && (
-        <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/50 bg-sidebar/40 text-2xs text-muted-foreground shrink-0">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b px-[15px] py-1.5 text-2xs text-muted-foreground border-[#292929] bg-transparent">
           <button
             type="button"
             onClick={() => {
@@ -193,10 +194,10 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
           >
             <span
               className={cn(
-                "h-3.5 w-3.5 rounded border inline-flex items-center justify-center transition-colors",
+                "inline-flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border transition-colors",
                 allSelected
                   ? "bg-primary border-primary text-primary-foreground"
-                  : "border-border bg-background"
+                  : "border-[#666666] bg-transparent"
               )}
             >
               {allSelected && <Check className="h-2.5 w-2.5" />}
@@ -204,12 +205,12 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
             <span>{allSelected ? "Deselect all" : "Select all"}</span>
           </button>
 
-          <span className="font-mono">{selectedDocumentBanks.length} active for thread</span>
+          <span className="font-sans">{selectedDocumentBanks.length} active for thread</span>
         </div>
       )}
 
       {/* Banks list */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+      <div className="flex-1 space-y-1 overflow-y-auto px-[15px] py-2">
         {loading && banks.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
@@ -232,35 +233,32 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
             return (
               <div
                 key={bank.id}
+                data-bank-row=""
                 className={cn(
-                  "group flex items-center gap-2 p-2 rounded-lg border transition-colors",
+                  "group flex items-center gap-2 p-2 transition-colors rounded-[6px] border-0",
                   isSelected
-                    ? "border-primary/40 bg-primary/5"
-                    : "border-border/60 bg-card/40 hover:bg-accent/50"
+                    ? "border-primary/40 bg-[#252525]"
+                    : "border-border/60 bg-transparent hover:bg-[#212121]"
                 )}
               >
                 {/* Thread active checkbox */}
                 <button
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => toggleBank(bank)}
                   title={isSelected ? "Deactivate for this thread" : "Activate for this thread"}
                   className={cn(
-                    "h-4 w-4 rounded border inline-flex items-center justify-center shrink-0 transition-colors",
+                    "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                     isSelected
                       ? "bg-primary border-primary text-primary-foreground"
-                      : "border-border bg-background hover:border-foreground/40"
+                      : "hover:border-foreground/40 border-[#666666] bg-transparent"
                   )}
                 >
                   {isSelected && <Check className="h-3 w-3" />}
                 </button>
 
                 {/* Bank info (click opens peer bank:<id> tab) */}
-                <div
-                  className="min-w-0 flex-1 cursor-pointer"
-                  onClick={() => {
-                    if (editingId !== bank.id) onOpenBank(bank)
-                  }}
-                >
+                <div className="min-w-0 flex-1">
                   {editingId === bank.id ? (
                     <input
                       autoFocus
@@ -272,15 +270,22 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
                         if (e.key === "Enter") void handleRename(bank.id)
                         else if (e.key === "Escape") setEditingId(null)
                       }}
-                      className="w-full h-6 px-1.5 rounded bg-background border border-ring text-xs text-foreground outline-none"
+                      className="h-6 w-full rounded border border-ring px-1.5 text-xs text-foreground outline-none bg-[#1d1d1d]"
                     />
                   ) : (
-                    <>
-                      <div className="flex items-center gap-1.5">
-                        <Database className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <button
+                      type="button"
+                      onClick={() => onOpenBank(bank)}
+                      className="block w-full cursor-pointer rounded-[4px] text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Database data-bank-icon="" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                         <span className="text-xs font-medium text-foreground truncate">{bank.name}</span>
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-3xs font-mono text-muted-foreground">
+                      </span>
+                      <span
+                        data-bank-stats=""
+                        className="mt-0.5 flex flex-wrap items-center gap-x-2 font-sans text-[11px] text-[#919191]"
+                      >
                         <span>
                           {bank.files.length} file{bank.files.length === 1 ? "" : "s"}
                         </span>
@@ -288,8 +293,8 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
                         <span>{formatNumber(totalChunks)} chunks</span>
                         <span>·</span>
                         <span>{formatNumber(totalTokens)} tok</span>
-                      </div>
-                    </>
+                      </span>
+                    </button>
                   )}
                 </div>
 
@@ -302,7 +307,7 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
                       setEditingId(bank.id)
                     }}
                     title="Rename bank"
-                    className="opacity-0 group-hover:opacity-100 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-opacity"
+                    className="rounded-[4px] p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
                   >
                     <Pencil className="h-3 w-3" />
                   </button>
@@ -310,7 +315,7 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
                     type="button"
                     onClick={() => void handleDelete(bank.id)}
                     title="Delete bank"
-                    className="opacity-0 group-hover:opacity-100 p-1 rounded text-muted-foreground hover:text-destructive hover:bg-accent transition-opacity"
+                    className="rounded-[4px] p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-accent hover:text-destructive focus-visible:opacity-100"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -318,7 +323,7 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
                     type="button"
                     onClick={() => onOpenBank(bank)}
                     title="Open bank tab"
-                    className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent"
+                    className="rounded-[4px] p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>

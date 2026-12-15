@@ -4,7 +4,7 @@ import ts from "typescript"
 import { isBuiltin } from "node:module"
 
 const files = fs
-  .globSync("{app,features,providers,hooks,lib,components,server,shared}/**/*.{ts,tsx}", {
+  .globSync("{app,features,hooks,lib,components,server,shared}/**/*.{ts,tsx}", {
     exclude: ["**/.venv/**", "**/__tests__/**"],
   })
   .map((f) => f.replaceAll("\\", "/"))
@@ -52,11 +52,11 @@ for (const file of files) {
         )
           errors.add(file + " imports private module " + id)
       }
-      const client = /^(components|features|providers|hooks|lib)\//.test(file)
+      const client = /^(components|features|hooks|lib)\//.test(file)
       const backend = /^(server|app\/api)\//.test(file)
       if (
         (client && (isBuiltin(id) || /^(server|app)\//.test(local))) ||
-        (backend && /^(components|features|providers|hooks)\//.test(local)) ||
+        (backend && /^(components|features|hooks)\//.test(local)) ||
         (file.startsWith("shared/") &&
           (isBuiltin(id) || /^(react|next)(\/|$)/.test(id) || (local && !local.startsWith("shared/")))) ||
         (file.startsWith("components/") && local?.startsWith("features/")) ||

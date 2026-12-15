@@ -31,7 +31,7 @@ export function SlashHelpDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg border-[#323232] shadow-none">
         <DialogHeader>
           <DialogTitle>Slash Commands</DialogTitle>
           <DialogDescription>Available commands for {agentLabel} in this workspace.</DialogDescription>
@@ -50,7 +50,7 @@ export function SlashHelpDialog({
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                     {title}
                   </div>
-                  <div className="divide-y divide-border/50 rounded-lg border border-border/60">
+                  <div className="divide-y rounded-lg border divide-border border-[#323232]">
                     {items.map((item) => (
                       <div key={item.id} className="flex items-baseline justify-between gap-3 px-3 py-2">
                         <div className="min-w-0">

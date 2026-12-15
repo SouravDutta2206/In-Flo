@@ -4,7 +4,7 @@ import { isPreviewError, readBoundedDocument } from "../runtime/preview-utils"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, ArrowUpDown, Database, Table2, View } from "lucide-react"
 import { highlightCodeToHtml } from "@/components/files/prism-highlighter"
-import { formatFileSize } from "@/features/workspace/explorer/file-path"
+import { formatFileSize } from "@/features/workspace/explorer/explorer-model"
 import {
   ViewerEmpty,
   ViewerError,

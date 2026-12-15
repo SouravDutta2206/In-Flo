@@ -268,7 +268,7 @@ function EditorDropdownMenu({
           <ChevronDown className={chevronClassName} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52 bg-popover border-border p-1">
+      <DropdownMenuContent align="end" className="w-52 bg-popover p-1 border-[#363636] shadow-none">
         {editors.map((ed) => (
           <DropdownMenuItem
             key={ed.id}
@@ -321,7 +321,7 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   if (variant === "panel") {
     return (
-      <div className="flex items-center h-8 rounded-lg hover:bg-accent/60 transition-colors">
+      <div className="flex items-center h-8 transition-colors rounded-[6px] hover:bg-[#212121]">
         <button
           type="button"
           onClick={() => handleOpen(primaryEditor.id, true)}
@@ -349,7 +349,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     <div
       role="group"
       aria-label="Open in editor"
-      className="inline-flex items-center rounded-md border border-border/70 bg-background shrink-0 overflow-hidden"
+      className="inline-flex items-center rounded-md border shrink-0 overflow-hidden border-[#303030] bg-[#141414]"
     >
       <button
         type="button"
@@ -367,7 +367,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         primaryEditorId={primaryEditor.id}
         isFile={isFile}
         onSelect={(editorId) => handleOpen(editorId, true)}
-        triggerClassName="h-6 w-4 inline-flex items-center justify-center border-l border-border/60 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+        triggerClassName="h-6 w-4 inline-flex items-center justify-center border-l text-muted-foreground hover:text-foreground hover:bg-accent transition-colors border-[#303030]"
         chevronClassName="h-3 w-3"
       />
     </div>

@@ -259,7 +259,7 @@ export const MessageList = memo(function MessageList({
             type="button"
             onClick={scrollToBottomSmooth}
             aria-label="Scroll to bottom"
-            className="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-popover/95 text-muted-foreground shadow-md backdrop-blur-sm transition-all hover:bg-accent hover:text-foreground"
+            className="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground border-[#363636] bg-popover shadow-none backdrop-blur-none"
           >
             <ArrowDown className="h-4 w-4" />
           </button>

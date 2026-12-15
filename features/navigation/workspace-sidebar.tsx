@@ -1,7 +1,6 @@
 "use client"
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react"
-import { useTheme } from "next-themes"
 import { useSettingsModalStore } from "@/features/settings/settings-modal-store"
 import {
   CheckCircle2,
@@ -9,20 +8,19 @@ import {
   Code2,
   Copy,
   MessageSquare,
-  Moon,
   Pencil,
   Pin,
   PinOff,
   Plus,
   Search,
   Settings,
-  Sun,
   Trash2,
   Undo2,
   X,
 } from "lucide-react"
 import { useChat } from "@/features/chat/use-chat"
 import { Button } from "@/components/ui/button"
+import { BrandMark } from "@/components/branding/brand-mark"
 import { useMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import type { Project } from "@/shared/contracts/projects"
@@ -54,6 +52,10 @@ const COLLAPSED_PROJECTS_STORAGE_KEY = "inflo:sidebar:collapsed-projects"
 const SETTLED_EXPANDED_STORAGE_KEY = "inflo:sidebar:settled-expanded"
 const SETTLED_INITIAL_COUNT = 5
 const SETTLED_PAGE_COUNT = 10
+
+const workspaceTabClass =
+  "flex h-8 items-center justify-start gap-2.5 rounded-[5px] px-[9px] text-[13px] text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground hover:bg-[#1c1c1c]"
+const activeWorkspaceTabClass = "font-medium bg-transparent text-[#fafafa]"
 
 export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
   const {
@@ -103,7 +105,6 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
   }))
 
   const isMobile = useMobile()
-  const { resolvedTheme, setTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null)
@@ -515,12 +516,10 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
   return (
     <aside data-app-sidebar className="flex flex-col h-full bg-sidebar text-sidebar-foreground select-none">
       {/* Top Bar: Brand (+ Mobile Close) */}
-      <div className="flex items-center justify-between gap-1.5 px-3 h-12 shrink-0 border-b border-sidebar-border/70">
+      <div className="flex h-[54px] shrink-0 items-center justify-between gap-1.5 border-sidebar-border/70 px-3.5 border-b-0">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="h-5 w-5 rounded-md bg-foreground text-background flex items-center justify-center text-2xs font-bold tracking-tight shrink-0">
-            IF
-          </div>
-          <span className="text-sm font-semibold tracking-tight truncate">In-Flo</span>
+          <BrandMark />
+          <span className="truncate text-[14px] font-medium tracking-[-0.025em]">In-Flo</span>
         </div>
 
         {isMobile && (
@@ -528,7 +527,7 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
             variant="ghost"
             size="icon"
             onClick={onClose}
-            className="h-7 w-7 rounded-md text-sidebar-muted-foreground hover:text-sidebar-foreground"
+            className="h-[29px] w-[29px] rounded-[5px] text-sidebar-muted-foreground hover:text-sidebar-foreground"
           >
             <X className="h-4 w-4" />
           </Button>
@@ -536,48 +535,41 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
       </div>
 
       {/* Workspace Tabs (Chat | Code) + Search & '+' Project Menu below */}
-      <div className="px-2.5 pt-2.5 pb-1.5 shrink-0 space-y-2">
-        <div
-          role="tablist"
-          aria-label="Workspace space"
-          className="grid grid-cols-2 gap-0.5 p-0.5 rounded-lg bg-muted/80 border border-sidebar-border"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSpace === "chat"}
-            onClick={() => setActiveSpace("chat")}
-            className={cn(
-              "flex items-center justify-center gap-1.5 h-7 rounded-md text-xs font-medium transition-all",
-              activeSpace === "chat"
-                ? "bg-sidebar-row-active text-sidebar-foreground shadow-sm"
-                : "text-sidebar-muted-foreground hover:text-sidebar-foreground"
-            )}
+      <div className="shrink-0 space-y-2 px-2 pt-2.5 pb-1.5">
+        <div>
+          <div className="mb-1 px-[9px] text-[11px] text-[#888]">Workspace</div>
+          <div
+            role="tablist"
+            aria-label="Workspace space"
+            className="flex flex-col gap-0.5 border-0 bg-transparent p-0"
           >
-            <MessageSquare className="h-3.5 w-3.5" />
-            <span>Chat</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSpace === "code"}
-            onClick={() => setActiveSpace("code")}
-            className={cn(
-              "flex items-center justify-center gap-1.5 h-7 rounded-md text-xs font-medium transition-all",
-              activeSpace === "code"
-                ? "bg-sidebar-row-active text-sidebar-foreground shadow-sm"
-                : "text-sidebar-muted-foreground hover:text-sidebar-foreground"
-            )}
-          >
-            <Code2 className="h-3.5 w-3.5" />
-            <span>Code</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSpace === "chat"}
+              onClick={() => setActiveSpace("chat")}
+              className={cn(workspaceTabClass, activeSpace === "chat" && activeWorkspaceTabClass)}
+            >
+              <MessageSquare className="h-[15px] w-[15px]" />
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSpace === "code"}
+              onClick={() => setActiveSpace("code")}
+              className={cn(workspaceTabClass, activeSpace === "code" && activeWorkspaceTabClass)}
+            >
+              <Code2 className="h-[15px] w-[15px]" />
+              <span>Code</span>
+            </button>
+          </div>
         </div>
 
         {/* T3 Code-style Search bar + '+' Project Search Menu below workspace tabs */}
         <div className="flex items-center gap-1">
-          <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
-            <Search className="h-3.5 w-3.5 shrink-0 opacity-75" />
+          <div className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-[5px] px-[9px] text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:text-sidebar-foreground focus-within:ring-inset focus-within:bg-[#202020] focus-within:ring-1 focus-within:ring-[#373737]">
+            <Search className="h-[15px] w-[15px] shrink-0 opacity-75" />
             <input
               ref={searchInputRef}
               type="search"
@@ -591,7 +583,7 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
               }}
               placeholder="Search"
               aria-label="Search threads"
-              className="min-w-0 flex-1 bg-transparent text-xs text-sidebar-foreground placeholder:text-sidebar-muted-foreground focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-sidebar-foreground placeholder:text-sidebar-muted-foreground focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
             {searchQuery && (
               <button
@@ -623,17 +615,17 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
       <div className="flex-1 overflow-y-auto px-2 py-1 flex flex-col">
         {activeSpace === "chat" ? (
           <div className="space-y-1">
-            <div className="flex items-center justify-between px-2 py-1">
-              <span className="text-2xs font-medium uppercase tracking-wider text-sidebar-muted-foreground">
-                Chat
-              </span>
+            <div className="flex items-center justify-between gap-1 px-[9px] py-1">
+              <span className="text-[11px] text-[#888]">Chats</span>
               <button
                 type="button"
                 onClick={() => void handleNewChat()}
                 title="New Chat"
-                className="p-0.5 rounded text-sidebar-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-row-hover transition-colors"
+                aria-label="New Chat"
+                className="inline-flex min-h-7 items-center gap-1.5 rounded-[5px] px-1.5 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
               >
                 <Plus className="h-3.5 w-3.5" />
+                <span>New chat</span>
               </button>
             </div>
 
@@ -659,12 +651,12 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
                   onContextMenu={(e) => openProjectContextMenu(e, project)}
                 />
 
-                <div className="pl-3 space-y-0.5">
+                <div className="ml-[15px] space-y-0.5 border-l pl-1.5 border-[#2b2b2b]">
                   {projectThreads.length === 0 ? (
                     <button
                       type="button"
                       onClick={() => void handleNewThreadInProject(project.id)}
-                      className="w-full text-left px-2 py-1 text-2xs text-sidebar-muted-foreground/75 hover:text-sidebar-foreground rounded-md hover:bg-sidebar-row-hover transition-colors"
+                      className="min-h-7 w-full rounded-[5px] px-[9px] py-1 text-left text-[11px] text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                     >
                       + Start a thread...
                     </button>
@@ -677,9 +669,7 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
 
             {codeFolderPartitions.unassigned.length > 0 && (
               <div className="space-y-0.5">
-                <div className="px-2 py-1 text-2xs font-medium uppercase tracking-wider text-sidebar-muted-foreground">
-                  Other
-                </div>
+                <div className="px-[9px] py-1 text-[11px] text-[#888]">Other</div>
                 <div className="space-y-0.5">
                   {codeFolderPartitions.unassigned.map((thread) => renderThreadRow(thread))}
                 </div>
@@ -734,7 +724,7 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
                       <button
                         type="button"
                         onClick={() => setSettledVisibleCount((c) => c + SETTLED_PAGE_COUNT)}
-                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-[9px] text-left text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                       >
                         <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                         <span>Show {Math.min(hiddenSettledCount, SETTLED_PAGE_COUNT)} more</span>
@@ -748,29 +738,19 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
         )}
       </div>
 
-      {/* Footer: Settings + Theme Toggle */}
-      <div className="mt-auto px-2 py-2 border-t border-sidebar-border/70 flex items-center justify-between gap-1 shrink-0">
+      {/* Footer: Settings */}
+      <div className="mt-auto flex shrink-0 items-center justify-between gap-1 p-2">
         <button
           type="button"
           onClick={() => {
             useSettingsModalStore.getState().openSettings()
             if (isMobile) onClose()
           }}
-          className="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-row-hover transition-colors flex-1 min-w-0"
+          className="flex h-[33px] min-w-0 flex-1 items-center gap-2.5 rounded-[5px] px-[9px] text-[13px] text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
         >
-          <Settings className="h-3.5 w-3.5 shrink-0" />
+          <Settings className="h-[15px] w-[15px] shrink-0" />
           <span className="truncate">Settings</span>
         </button>
-
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-          title={resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-          className="h-7 w-7 rounded-md text-sidebar-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-row-hover shrink-0"
-        >
-          {resolvedTheme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-        </Button>
       </div>
 
       {/* Portal Right-Click Context Menu */}

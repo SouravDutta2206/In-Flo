@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef } from "react"
-import { useTheme } from "next-themes"
 import { useChat } from "@/features/chat/use-chat"
 import { buildThemedHtmlSrcDoc } from "@/shared/rendering/html-render-document"
 import { useActiveWorkspace } from "@/features/workspace/use-active-workspace"
@@ -21,7 +20,6 @@ const MIN_PANEL_WIDTH = 340
 const MAX_PANEL_WIDTH = 1120
 
 export function RightPanel() {
-  const { resolvedTheme } = useTheme()
   const { activeSpace, currentThreadId } = useChat((state) => ({
     activeSpace: state.activeSpace,
     currentThreadId: state.currentThread?.id,
@@ -199,12 +197,11 @@ export function RightPanel() {
     () =>
       activeSurface?.kind === "html-preview"
         ? buildThemedHtmlSrcDoc(activeSurface.html, {
-            theme: resolvedTheme === "light" ? "light" : "dark",
             autoHeight: false,
             gutterPx: 16,
           })
         : null,
-    [activeSurface, resolvedTheme]
+    [activeSurface]
   )
 
   if (!panel || !panel.open || panel.surfaces.length === 0) {
@@ -216,8 +213,9 @@ export function RightPanel() {
   return (
     <aside
       ref={asideRef}
+      data-right-panel=""
       style={{ width: `${panelWidth}px` }}
-      className="relative flex flex-col h-full shrink-0 border-l border-border bg-background z-20 max-w-[78vw] [contain:layout_style]"
+      className="relative flex flex-col h-full shrink-0 border-l border-[#292929] bg-[#141414] z-20 max-w-[78vw] [contain:layout_style]"
     >
       {/* Left 60fps resizable split handle */}
       <div

@@ -31,12 +31,12 @@ export function PlanCard({ steps }: PlanCardProps) {
         onClick={() => setExpanded((v) => !v)}
         icon={<ListTodo className="h-3.5 w-3.5" />}
         label={
-          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
+          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-[13px]">
             <span className="shrink-0 text-secondary-label tabular-nums">
               Tasks {done}/{steps.length}
             </span>
             {current ? (
-              <span className="min-w-0 flex-1 truncate text-muted-foreground/80">· {current.title}</span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">· {current.title}</span>
             ) : allDone ? (
               <span className="shrink-0 text-xs text-success-foreground">· All done</span>
             ) : null}
@@ -54,18 +54,18 @@ export function PlanCard({ steps }: PlanCardProps) {
         }
       >
         {expanded && (
-          <WorkLogDetails kind="panel">
-            <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto text-xs">
+          <WorkLogDetails kind="panel" className="border-0 bg-transparent">
+            <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto text-[13px]">
               {steps.map((step) => (
-                <li key={step.id} className="flex min-w-0 items-start gap-2 py-0.5">
+                <li key={step.id} className="flex min-w-0 items-start gap-2 py-1">
                   <span
                     aria-hidden="true"
                     className={cn(
                       "flex h-4 shrink-0 items-center [&>svg]:h-3.5 [&>svg]:w-3.5",
                       step.status === "done"
-                        ? "text-success"
+                        ? "text-[#e8e8e8]"
                         : step.status === "in_progress"
-                          ? "text-primary"
+                          ? "text-[#6bbad5]"
                           : step.status === "failed"
                             ? "text-error-foreground"
                             : "text-muted-foreground/40"
@@ -85,7 +85,7 @@ export function PlanCard({ steps }: PlanCardProps) {
                     className={cn(
                       "min-w-0 flex-1 break-words",
                       step.status === "done"
-                        ? "text-muted-foreground/60"
+                        ? "text-muted-foreground"
                         : step.status === "in_progress"
                           ? "text-foreground/90"
                           : step.status === "failed"

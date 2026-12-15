@@ -33,7 +33,7 @@ export function CollapsibleToolSubGroup({
         onClick={() => setOpen((v) => !v)}
         icon={getSummaryKindIcon(summaryKind, false)}
         label={
-          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
+          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-[13px]">
             <span className="min-w-0 truncate text-secondary-label">{summary || "Activity"}</span>
           </p>
         }

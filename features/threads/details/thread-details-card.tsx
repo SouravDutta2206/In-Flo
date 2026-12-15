@@ -76,7 +76,7 @@ function ContextUsageRow({
             ? ` · ${usageStats.totalSessionTokens.toLocaleString()} total session tokens`
             : ""
         }`}
-        className="flex items-center justify-between gap-2.5 h-8 px-2.5 rounded-lg text-[13px]"
+        className="flex items-center justify-between gap-2.5 h-8 px-2.5 text-[13px]"
       >
         <span className="flex items-center gap-2 text-muted-foreground min-w-0">
           <Gauge className="h-4 w-4 shrink-0" />
@@ -84,7 +84,7 @@ function ContextUsageRow({
           {usageStats.cacheHitPct !== null && (
             <span
               title="Prompt cache hit rate across this thread"
-              className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-600 dark:text-emerald-400"
+              className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400"
             >
               {usageStats.cacheHitPct}% cache
             </span>
@@ -195,14 +195,14 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
     })
 
   const rowClass =
-    "w-full flex items-center justify-between gap-2.5 h-8 px-2.5 rounded-lg text-[13px] transition-colors hover:bg-accent/70 text-foreground"
+    "w-full flex items-center justify-between gap-2.5 h-8 px-2.5 rounded-[4px] text-[13px] transition-colors hover:bg-accent/70 text-foreground"
 
   // No project (ephemeral) mode: "No project" + Open In (scratch dir / empty IDE) + Context meter (no git/changes)
   if (isEphemeral) {
     return (
       <div className="divide-y divide-border/70">
-        <div className="p-1.5 space-y-0.5">
-          <div className="flex items-center justify-between gap-1 h-8 px-2.5 rounded-lg">
+        <div className="space-y-0.5 p-1.5 [&_button]:rounded-[4px]">
+          <div className="flex items-center justify-between gap-1 h-8 px-2.5">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <MessageSquareDashed className="h-4 w-4 text-muted-foreground shrink-0" />
               <span className="text-[13px] text-muted-foreground truncate">No project</span>
@@ -211,7 +211,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
               type="button"
               onClick={handleRevealWorkspace}
               title="Open scratch directory in File Explorer"
-              className="p-1 rounded text-muted-foreground hover:text-foreground transition-colors"
+              className="p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
             >
               <Folder className="h-4 w-4" />
             </button>
@@ -231,8 +231,8 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
     <>
       <div className="divide-y divide-border/70">
         {/* Top group: Workspace + Open In */}
-        <div className="p-1.5 space-y-0.5">
-          <div className="flex items-center justify-between gap-1 h-8 px-2.5 rounded-lg hover:bg-accent/60 transition-colors">
+        <div className="space-y-0.5 p-1.5 [&_button]:rounded-[4px]">
+          <div className="flex items-center justify-between gap-1 h-8 px-2.5 rounded-[4px] hover:bg-accent/60 transition-colors">
             <button
               type="button"
               onClick={() => void handleCopyPath()}
@@ -247,7 +247,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                 type="button"
                 onClick={() => void handleCopyPath()}
                 title="Copy workspace path"
-                className="p-1 rounded text-muted-foreground hover:text-foreground"
+                className="p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 {copiedPath ? (
                   <Check className="h-3.5 w-3.5 text-success" />
@@ -259,7 +259,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                 type="button"
                 onClick={handleRevealWorkspace}
                 title="Open in File Explorer"
-                className="p-1 rounded text-muted-foreground hover:text-foreground"
+                className="p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <Folder className="h-4 w-4" />
               </button>
@@ -298,7 +298,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                 <PopoverContent
                   align="end"
                   sideOffset={6}
-                  className="w-64 p-0 bg-popover border-border rounded-xl shadow-2xl overflow-hidden"
+                  className="w-64 p-0 bg-popover overflow-hidden border-[#363636] rounded-[8px] shadow-none"
                 >
                   <div className="flex items-center gap-1.5 px-2.5 h-9 border-b border-border/70">
                     <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
@@ -313,7 +313,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                         }
                       }}
                       placeholder="Switch or create branch..."
-                      className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
+                      className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
                     />
                   </div>
 
@@ -323,7 +323,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                         type="button"
                         disabled={gitBusy}
                         onClick={() => void runGitAction("create-branch", { branch: branchQuery.trim() })}
-                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-primary hover:bg-primary/10 transition-colors text-left"
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[4px] text-xs text-primary hover:bg-primary/10 transition-colors text-left"
                       >
                         <Plus className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate">
@@ -340,9 +340,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                       <>
                         {filteredLocalBranches.length > 0 && (
                           <>
-                            <div className="px-2 pt-1.5 pb-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-                              Local
-                            </div>
+                            <div className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">Local</div>
                             {filteredLocalBranches.map((b) => {
                               const isCurrent = b === git.branch
                               return (
@@ -352,7 +350,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                                   disabled={gitBusy || isCurrent}
                                   onClick={() => void runGitAction("checkout", { branch: b })}
                                   className={cn(
-                                    "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs text-left transition-colors",
+                                    "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[4px] text-xs text-left transition-colors",
                                     isCurrent
                                       ? "bg-accent/70 text-foreground font-medium"
                                       : "text-foreground/85 hover:bg-accent/50"
@@ -368,16 +366,14 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
 
                         {filteredRemoteBranches.length > 0 && (
                           <>
-                            <div className="px-2 pt-2 pb-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-                              Remote
-                            </div>
+                            <div className="px-2 pt-2 pb-1 text-[11px] text-muted-foreground">Remote</div>
                             {filteredRemoteBranches.map((b) => (
                               <button
                                 key={b}
                                 type="button"
                                 disabled={gitBusy}
                                 onClick={() => void runGitAction("checkout", { branch: b })}
-                                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors text-left"
+                                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[4px] text-xs text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors text-left"
                               >
                                 <span className="truncate font-mono">{b}</span>
                               </button>
@@ -399,12 +395,12 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
               </Popover>
 
               {/* Split Git Actions row */}
-              <div className="flex items-center h-8 rounded-lg hover:bg-accent/60 transition-colors">
+              <div className="flex items-center h-8 rounded-[4px] hover:bg-accent/60 transition-colors">
                 <button
                   type="button"
                   disabled={gitBusy || quickGitAction?.disabled}
                   onClick={() => quickGitAction?.onClick()}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 h-full pl-2.5 pr-1 text-left disabled:opacity-50"
+                  className="flex items-center gap-2.5 min-w-0 flex-1 h-full rounded-[4px] pl-2.5 pr-1 text-left disabled:opacity-50"
                 >
                   {gitBusy ? (
                     <Loader2 className="h-4 w-4 text-muted-foreground animate-spin shrink-0" />
@@ -422,12 +418,12 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                       type="button"
                       aria-label="More Git actions"
                       disabled={gitBusy}
-                      className="h-full px-2 text-muted-foreground hover:text-foreground inline-flex items-center disabled:opacity-40"
+                      className="h-full rounded-[4px] px-2 text-muted-foreground hover:text-foreground inline-flex items-center disabled:opacity-40"
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48 bg-popover border-border">
+                  <DropdownMenuContent align="end" className="w-48 bg-popover border-[#363636] shadow-none">
                     <DropdownMenuItem
                       disabled={!git.dirty}
                       onClick={() => {
@@ -650,7 +646,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
 
       {/* Commit / Commit & Push Dialog */}
       <Dialog open={commitDialogOpen} onOpenChange={setCommitDialogOpen}>
-        <DialogContent className="max-w-md bg-popover border-border rounded-xl">
+        <DialogContent className="max-w-md bg-popover border-[#363636] rounded-[9px] shadow-none">
           <DialogHeader>
             <DialogTitle className="text-sm font-semibold">
               {commitMode === "commit-push" ? "Commit & Push Changes" : "Commit Changes"}
@@ -692,7 +688,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
               variant="ghost"
               size="sm"
               onClick={() => setCommitDialogOpen(false)}
-              className="h-8 text-xs"
+              className="h-8 text-xs rounded-[4px]"
             >
               Cancel
             </Button>
@@ -704,7 +700,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                   size="sm"
                   disabled={gitBusy || !commitMessage.trim()}
                   onClick={() => void runGitAction("commit", { message: commitMessage })}
-                  className="h-8 text-xs"
+                  className="h-8 text-xs rounded-[4px]"
                 >
                   Commit Only
                 </Button>
@@ -713,7 +709,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                   size="sm"
                   disabled={gitBusy || !commitMessage.trim()}
                   onClick={() => void runGitAction("commit-push", { message: commitMessage })}
-                  className="h-8 text-xs gap-1.5"
+                  className="h-8 gap-1.5 text-xs rounded-[4px]"
                 >
                   {gitBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   Commit & Push
@@ -725,7 +721,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
                 size="sm"
                 disabled={gitBusy || !commitMessage.trim()}
                 onClick={() => void runGitAction("commit", { message: commitMessage })}
-                className="h-8 text-xs gap-1.5"
+                className="h-8 gap-1.5 text-xs rounded-[4px]"
               >
                 {gitBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Commit

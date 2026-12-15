@@ -403,7 +403,7 @@ test("CSV supports in-place cell editing and Jupyter notebooks stay strictly rea
   await expect(page.getByRole("button", { name: "Show notebook JSON" })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Edit cell 1" })).toHaveCount(0)
 })
-test("log severity and wrapping in both themes", async ({ page }) => {
+test("log severity, wrapping, and contrast", async ({ page }) => {
   await open(page, "sample.log")
   const table = page.getByRole("table", { name: "Log lines" })
   await expect(table.locator("tbody tr")).toHaveCount(4)
@@ -419,25 +419,21 @@ test("log severity and wrapping in both themes", async ({ page }) => {
   await expect(table.locator("mark")).toHaveText("event")
   await button(page, "Wrap lines").click()
   await expect(table.locator("td").last()).toHaveCSS("white-space", "pre-wrap")
-  for (const theme of ["light", "dark"]) {
-    await page.getByTitle("Switch to " + theme + " mode").click()
-    await expect(page.locator("html")).toHaveClass(new RegExp(theme))
-    await expect(table).toBeVisible()
-    const contrast = await table.locator("mark").evaluate((mark) => {
-      const luminance = (color: string) => {
-        const channels = color
-          .match(/[\d.]+/g)!
-          .slice(0, 3)
-          .map((s) => Number(s) / 255)
-          .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
-        return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
-      }
-      const foreground = luminance(getComputedStyle(mark).color)
-      const background = luminance(getComputedStyle(mark.closest('[role="region"]')!).backgroundColor)
-      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
-    })
-    expect(contrast).toBeGreaterThan(3)
-  }
+  await expect(table).toBeVisible()
+  const contrast = await table.locator("mark").evaluate((mark) => {
+    const luminance = (color: string) => {
+      const channels = color
+        .match(/[\d.]+/g)!
+        .slice(0, 3)
+        .map((s) => Number(s) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+    }
+    const foreground = luminance(getComputedStyle(mark).color)
+    const background = luminance(getComputedStyle(mark.closest('[role="region"]')!).backgroundColor)
+    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
+  })
+  expect(contrast).toBeGreaterThan(3)
 })
 test.describe("notebook", () => {
   test("ipynb rich saved outputs and search", async ({ page }) => {
@@ -470,15 +466,6 @@ for (const ext of ["mmd", "mermaid", "md"])
     await open(page, "sample." + ext)
     if (ext === "md") await button(page, "Show rendered markdown").click()
     await mermaid(page)
-    if (ext === "mmd") {
-      for (const theme of ["light", "dark"]) {
-        const img = page.locator('img[src^="data:image/svg+xml"]')
-        const before = await img.getAttribute("src")
-        await page.getByTitle("Switch to " + theme + " mode").click()
-        await expect(img).not.toHaveAttribute("src", before!)
-        await mermaid(page)
-      }
-    }
     await zoom(page)
     await button(page, "Zoom in").click()
     await button(page, "Reset view").click()

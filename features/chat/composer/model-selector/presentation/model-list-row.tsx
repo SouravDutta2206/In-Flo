@@ -79,7 +79,7 @@ export const ModelListRow = React.memo(function ModelListRow({
       onClick={() => onSelect(model)}
       className={cn(
         "group relative flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors",
-        isHighlighted ? "bg-foreground/[0.09] text-foreground" : "hover:bg-foreground/[0.06]"
+        isHighlighted ? "text-foreground bg-accent" : "hover:bg-accent/70"
       )}
     >
       {/* Provider logo (consistent across Favorites, Search, and Provider tabs) */}
@@ -104,7 +104,7 @@ export const ModelListRow = React.memo(function ModelListRow({
           )}
 
           {model.isFree && (
-            <span className="inline-flex shrink-0 items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-1 py-px text-3xs font-medium leading-tight text-emerald-600 dark:text-emerald-400">
+            <span className="inline-flex shrink-0 items-center rounded border border-success/30 bg-success/10 px-1 py-px text-3xs font-medium leading-tight text-success-foreground">
               Free
             </span>
           )}

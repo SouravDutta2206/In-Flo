@@ -75,9 +75,15 @@ test("chat, code workspace, navigation and settings mount without client errors"
   await page.getByRole("tab", { name: "Chat", exact: true }).click()
   await expect(editor).toContainText("draft for chat")
   await page.getByRole("button", { name: "Settings", exact: true }).first().click()
-  await expect(page.getByText("Providers & Coding Agents", { exact: true }).first()).toBeVisible()
-  await page.getByText("Workspace & Cache", { exact: true }).first().click()
-  await expect(page.getByText("Workspace & Performance", { exact: true }).first()).toBeVisible()
+  const settingsRegion = page.getByRole("region", { name: "Settings" })
+  await expect(settingsRegion.getByRole("heading", { level: 2, name: "Providers" })).toBeVisible()
+  await expect(settingsRegion.getByRole("searchbox", { name: "Search providers" })).toBeVisible()
+  await settingsRegion.getByRole("button", { name: "Local Models" }).first().click()
+  await expect(settingsRegion.getByRole("heading", { level: 2, name: "Local Models" })).toBeVisible()
+  await expect(settingsRegion.getByRole("textbox", { name: "Ollama server URL" })).toBeVisible()
+  await settingsRegion.getByRole("button", { name: "Workspace & Cache" }).first().click()
+  await expect(settingsRegion.getByRole("heading", { level: 2, name: "Workspace & Cache" })).toBeVisible()
+  await expect(settingsRegion.getByRole("button", { name: /Allow edits/ })).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -232,4 +238,368 @@ test("document banks allow retry after a failed upload", async ({ page, request 
   await picker.setInputFiles(file)
   await expect(page.getByText("Indexed 1 file", { exact: true }).first()).toBeVisible()
   expect(attempts).toBe(2)
+})
+
+test("G1: empty Code welcome stays centered with <=1px shift when toggling inline thread details", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.route("**/api/threads?archived=1", (route) => route.fulfill({ json: { threads: [] } }))
+  await page.route("**/api/workspace/git*", (route) =>
+    route.fulfill({ json: { isGitRepo: false, branch: null, added: 0, removed: 0, files: [] } })
+  )
+  await page.goto("/", { waitUntil: "domcontentloaded" })
+  await page.evaluate(() => document.fonts.ready)
+
+  await page.getByRole("tab", { name: "Code", exact: true }).click()
+  await expect(page.getByRole("heading", { level: 1, name: "What are we building?" })).toBeVisible()
+  await page.getByRole("button", { name: "Explore", exact: true }).click()
+
+  const measure = async (expectCardOpen: boolean) => {
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    )
+    const canvas = (await page.locator("[data-chat-canvas]").boundingBox())!
+    const welcome = (await page.locator("[data-welcome-block]").boundingBox())!
+    const heading = (await page.getByRole("heading", { level: 1 }).boundingBox())!
+    const composer = (await page.locator('[data-slot="composer-host"]').boundingBox())!
+    const card = expectCardOpen
+      ? await page.locator('[data-thread-details-panel="inline"]').boundingBox()
+      : null
+    return { canvas, welcome, heading, composer, card }
+  }
+
+  const toggle = page.getByRole("button", { name: "Toggle thread details" })
+  await expect(toggle).toBeVisible()
+
+  const initial = await measure(true)
+  expect(initial.card).not.toBeNull()
+  const canvasCenter = initial.canvas.x + initial.canvas.width / 2
+  const welcomeCenter = initial.welcome.x + initial.welcome.width / 2
+  expect(Math.abs(welcomeCenter - canvasCenter)).toBeLessThanOrEqual(1.5)
+  expect(initial.card!.x - (initial.welcome.x + initial.welcome.width)).toBeGreaterThanOrEqual(12)
+
+  // Close inline details card
+  await toggle.click()
+  await expect(page.locator('[data-thread-details-panel="inline"]')).toHaveCount(0)
+  const closed = await measure(false)
+  expect(Math.abs(closed.welcome.x - initial.welcome.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(closed.welcome.y - initial.welcome.y)).toBeLessThanOrEqual(1)
+  expect(Math.abs(closed.welcome.width - initial.welcome.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(closed.heading.x - initial.heading.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(closed.composer.y - initial.composer.y)).toBeLessThanOrEqual(1)
+
+  // Re-open inline details card
+  await toggle.click()
+  await expect(page.locator('[data-thread-details-panel="inline"]')).toBeVisible()
+  const reopened = await measure(true)
+  expect(Math.abs(reopened.welcome.x - initial.welcome.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(reopened.welcome.y - initial.welcome.y)).toBeLessThanOrEqual(1)
+  expect(reopened.card!.x - (reopened.welcome.x + reopened.welcome.width)).toBeGreaterThanOrEqual(12)
+
+  // Verify narrow inline boundary (1160x768) still clears the 272px card by >= 12px and shifts <= 1px
+  await page.setViewportSize({ width: 1160, height: 768 })
+  await expect
+    .poll(async () => Math.round((await page.locator("[data-chat-canvas]").boundingBox())?.width ?? 0))
+    .toBe(1160 - 226)
+  const narrowOpen = await measure(true)
+  expect(narrowOpen.card).not.toBeNull()
+  expect(narrowOpen.card!.x - (narrowOpen.welcome.x + narrowOpen.welcome.width)).toBeGreaterThanOrEqual(11.5)
+  await toggle.click()
+  await expect(page.locator('[data-thread-details-panel="inline"]')).toHaveCount(0)
+  const narrowClosed = await measure(false)
+  expect(Math.abs(narrowClosed.welcome.x - narrowOpen.welcome.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(narrowClosed.welcome.width - narrowOpen.welcome.width)).toBeLessThanOrEqual(1)
+
+  // Verify app is dark-only with no theme toggle
+  await expect(page.getByTitle(/Switch to (light|dark) mode/)).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme))
+    .toBe("dark")
+})
+
+test("populated Code thread stays stationary when toggling inline thread details", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const createdAt = "2026-01-01T00:00:00.000Z"
+  const thread = {
+    id: "code-populated",
+    title: "Populated Code Thread",
+    space: "code",
+    selectedBankIds: [],
+    createdAt,
+    updatedAt: createdAt,
+    messages: [
+      { id: "u1", role: "user", content: "Check the layout.", parts: [], createdAt },
+      { id: "a1", role: "assistant", content: "Layout stays centered.", parts: [], createdAt },
+    ],
+  }
+  await page.route("**/api/threads?archived=1", (route) => route.fulfill({ json: { threads: [thread] } }))
+  await page.route("**/api/threads/code-populated", (route) => route.fulfill({ json: thread }))
+  await page.route("**/api/workspace/git*", (route) =>
+    route.fulfill({ json: { isGitRepo: false, branch: null, added: 0, removed: 0, files: [] } })
+  )
+
+  await page.goto("/", { waitUntil: "domcontentloaded" })
+  await page.getByRole("tab", { name: "Code", exact: true }).click()
+  await expect(page.getByText("Layout stays centered.")).toBeVisible()
+
+  const toggle = page.getByRole("button", { name: "Toggle thread details" })
+  const lane = page.locator("[data-chat-canvas] .chat-content-lane")
+  await expect(page.locator('[data-thread-details-panel="inline"]')).toBeVisible()
+  const openBox = (await lane.boundingBox())!
+
+  await toggle.click()
+  await expect(page.locator('[data-thread-details-panel="inline"]')).toHaveCount(0)
+  const closedBox = (await lane.boundingBox())!
+
+  expect(Math.abs(closedBox.x - openBox.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(closedBox.width - openBox.width)).toBeLessThanOrEqual(1)
+
+  // At 806px the chat column is just below the maximum lane width plus margins.
+  await page.setViewportSize({ width: 1032, height: 900 })
+  await expect(page.locator("[data-chat-column]")).toHaveCSS("width", "806px")
+  const composer = (await page.locator(".chat-composer-lane .chat-content-lane").boundingBox())!
+  const timeline = page.locator(".messages-timeline-scroll")
+  await expect(timeline).toHaveCSS("scrollbar-gutter", "stable both-edges")
+  for (const height of ["100%", "200%"]) {
+    await lane.evaluate((el, value) => (el.style.minHeight = value), height)
+    const box = (await lane.boundingBox())!
+    expect(Math.abs(box.x - composer.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(box.width - composer.width)).toBeLessThanOrEqual(1)
+  }
+})
+
+test("G4: file explorer and diff files tree share the same clean layout without tree lines, search, and keyboard navigation", async ({
+  page,
+}) => {
+  await page.route("**/api/threads?archived=1", (route) => route.fulfill({ json: { threads: [] } }))
+  await page.route("**/api/workspace/tree*", (route) => {
+    const url = new URL(route.request().url())
+    const dir = url.searchParams.get("path") || "."
+    if (dir === "." || dir === "") {
+      return route.fulfill({
+        json: {
+          entries: [
+            { name: "src", relativePath: "src", type: "dir" },
+            { name: "README.md", relativePath: "README.md", type: "file", size: 128 },
+          ],
+        },
+      })
+    }
+    if (dir === "src") {
+      return route.fulfill({
+        json: {
+          entries: [{ name: "app", relativePath: "src/app", type: "dir" }],
+        },
+      })
+    }
+    if (dir === "src/app") {
+      return route.fulfill({
+        json: {
+          entries: [{ name: "page.tsx", relativePath: "src/app/page.tsx", type: "file", size: 512 }],
+        },
+      })
+    }
+    return route.fulfill({ json: { entries: [] } })
+  })
+  await page.route("**/api/workspace/diff*", (route) =>
+    route.fulfill({
+      json: {
+        isGitRepo: true,
+        branch: "main",
+        totalAdded: 4,
+        totalRemoved: 1,
+        files: [
+          { path: "src/app/page.tsx", status: "modified", added: 3, removed: 1, binary: false },
+          { path: "README.md", status: "added", added: 1, removed: 0, binary: false },
+        ],
+      },
+    })
+  )
+
+  await page.goto("/", { waitUntil: "domcontentloaded" })
+  await page.getByRole("tab", { name: "Code", exact: true }).click()
+  await page.getByRole("button", { name: "Files", exact: true }).click()
+
+  const firstDir = page.getByRole("treeitem", { name: "src" })
+  const readme = page.getByRole("treeitem", { name: "README.md" })
+  await expect(firstDir).toBeVisible()
+  await expect(readme).toBeVisible()
+  await expect(firstDir).toHaveAttribute("aria-level", "1")
+  await expect(firstDir).not.toHaveAttribute("data-branch", /.+/)
+  await expect(readme).not.toHaveAttribute("data-branch", /.+/)
+  const explorerRowHeight = (await readme.boundingBox())!.height
+
+  // Expand directory via keyboard ArrowRight (flattens src/app and reveals page.tsx)
+  await firstDir.focus()
+  await firstDir.press("ArrowRight")
+  const childFile = page.getByRole("treeitem", { name: "page.tsx" })
+  await expect(childFile).toBeVisible()
+  await expect(childFile).toHaveAttribute("aria-level", "2")
+
+  // Switch to Diff and open the Diff file tree — confirm identical tree look, search & keyboard behavior
+  await page.getByTitle("Working Tree Diff (Ctrl+Shift+D)").click()
+  await page.getByRole("button", { name: "Show file tree" }).click()
+  const diffTree = page.getByRole("tree", { name: "Changed files" })
+  await expect(diffTree).toBeVisible()
+  const diffDir = diffTree.getByRole("treeitem", { name: "src/app" })
+  const diffPage = diffTree.getByRole("treeitem", { name: /page\.tsx/ })
+  const diffReadme = diffTree.getByRole("treeitem", { name: /README\.md/ })
+  await expect(diffDir).toHaveAttribute("aria-level", "1")
+  await expect(diffPage).toHaveAttribute("aria-level", "2")
+  await expect(diffReadme).toHaveAttribute("aria-level", "1")
+  await expect(diffDir).not.toHaveAttribute("data-branch", /.+/)
+  expect(Math.abs((await diffReadme.boundingBox())!.height - explorerRowHeight)).toBeLessThanOrEqual(1)
+
+  // Keyboard ArrowLeft collapses expanded directory in Diff tree just like File Explorer
+  await diffDir.focus()
+  await diffDir.press("ArrowLeft")
+  await expect(diffPage).toHaveCount(0)
+  await diffDir.press("ArrowRight")
+  await expect(diffPage).toBeVisible()
+
+  // Right-click context menu renders inside the viewport (portaled out of CSS-contained panel)
+  await diffReadme.click({ button: "right" })
+  const menu = page.getByRole("menu")
+  await expect(menu).toBeVisible()
+  const menuBox = (await menu.boundingBox())!
+  const viewport = page.viewportSize()!
+  expect(menuBox.x).toBeGreaterThanOrEqual(0)
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(viewport.width)
+  expect(menuBox.y).toBeGreaterThanOrEqual(0)
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(viewport.height)
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+
+  // Pressing Enter on toolbar Refresh button refreshes instead of selecting the focused tree row
+  let diffRequests = 0
+  await page.route("**/api/workspace/diff*", (route) => {
+    diffRequests++
+    return route.fulfill({
+      json: {
+        isGitRepo: true,
+        branch: "main",
+        totalAdded: 4,
+        totalRemoved: 1,
+        files: [
+          { path: "src/app/page.tsx", status: "modified", added: 3, removed: 1, binary: false },
+          { path: "README.md", status: "added", added: 1, removed: 0, binary: false },
+        ],
+      },
+    })
+  })
+  const refreshBtn = page.getByRole("button", { name: "Refresh changed files" })
+  await refreshBtn.focus()
+  await refreshBtn.press("Enter")
+  await expect.poll(() => diffRequests).toBeGreaterThanOrEqual(1)
+
+  // Collapsing all folders then selecting a compacted folder via search expands the full chain
+  await page.getByRole("button", { name: "Collapse all folders" }).click()
+  await expect(diffPage).toHaveCount(0)
+  const diffSearch = page.getByRole("searchbox", { name: "Search changed files" })
+  await diffSearch.fill("src")
+  await diffTree.getByRole("treeitem", { name: "src", exact: true }).click()
+  await expect(diffSearch).toHaveValue("")
+  await expect(diffTree.getByRole("treeitem", { name: "src/app" })).toHaveAttribute("aria-expanded", "true")
+  await expect(diffPage).toBeVisible()
+
+  // Inline search filters changed files identically to File Explorer
+  await diffSearch.fill("README")
+  await expect(diffTree.getByRole("treeitem", { name: /README\.md/ })).toBeVisible()
+  await expect(diffTree.getByRole("treeitem", { name: /page\.tsx/ })).toHaveCount(0)
+})
+
+test("G6: Settings frame stays identical across tabs, preserves drafts, opens provider detail and saves preferences", async ({
+  page,
+}) => {
+  const prefUpdates: Array<Record<string, unknown>> = []
+  await page.route("**/api/settings", async (route) => {
+    if (route.request().method() === "POST" || route.request().method() === "PATCH") {
+      prefUpdates.push(route.request().postDataJSON() as Record<string, unknown>)
+    }
+    const response = await route.fetch()
+    return route.fulfill({ response })
+  })
+  await page.setViewportSize({ width: 1350, height: 870 })
+  await page.goto("/", { waitUntil: "domcontentloaded" })
+  await page.evaluate(() => document.fonts.ready)
+
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click()
+  const region = page.getByRole("region", { name: "Settings" })
+  const header = region.locator("header")
+  const closeBtn = region.getByRole("button", { name: "Close settings" })
+  await expect(region).toBeVisible()
+
+  const snap = async () => {
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    )
+    const scrollPane = region.locator("[data-settings-scroll-pane]")
+    const overflow = await scrollPane.evaluate((el) => el.scrollWidth - el.clientWidth)
+    return {
+      region: (await region.boundingBox())!,
+      header: (await header.boundingBox())!,
+      close: (await closeBtn.boundingBox())!,
+      overflow,
+    }
+  }
+
+  const providersBox = await snap()
+  expect(providersBox.overflow).toBeLessThanOrEqual(1)
+
+  // Open a provider detail and return
+  await region.getByRole("button", { name: /OpenAI/ }).click()
+  await expect(region.getByRole("button", { name: "All providers" })).toBeVisible()
+  const detailBox = await snap()
+  expect(Math.abs(detailBox.region.width - providersBox.region.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(detailBox.region.height - providersBox.region.height)).toBeLessThanOrEqual(1)
+  await region.getByRole("button", { name: "All providers" }).click()
+  await expect(region.getByRole("searchbox", { name: "Search providers" })).toBeVisible()
+
+  // Switch to Local Models, verify frame stability and enter unsaved drafts
+  await region.getByRole("button", { name: "Local Models" }).first().click()
+  const ollamaBox = await snap()
+  expect(Math.abs(ollamaBox.region.x - providersBox.region.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(ollamaBox.region.y - providersBox.region.y)).toBeLessThanOrEqual(1)
+  expect(Math.abs(ollamaBox.region.width - providersBox.region.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(ollamaBox.region.height - providersBox.region.height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(ollamaBox.close.x - providersBox.close.x)).toBeLessThanOrEqual(1)
+  expect(ollamaBox.overflow).toBeLessThanOrEqual(1)
+
+  await region.getByRole("textbox", { name: "Model name" }).fill("qwen3:8b")
+  await region.getByRole("button", { name: "64K", exact: true }).click()
+
+  // Switch to Workspace & Cache, verify frame stability and save preferences
+  await region.getByRole("button", { name: "Workspace & Cache" }).first().click()
+  const workspaceBox = await snap()
+  expect(Math.abs(workspaceBox.region.width - providersBox.region.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(workspaceBox.region.height - providersBox.region.height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(workspaceBox.header.height - providersBox.header.height)).toBeLessThanOrEqual(1)
+  expect(workspaceBox.overflow).toBeLessThanOrEqual(1)
+
+  await region.getByRole("button", { name: /Allow edits/ }).click()
+  await region.getByRole("button", { name: /Extended/ }).click()
+  await region.getByLabel("Compact idle threads").click()
+
+  // Return to Local Models and confirm unsaved model draft survived without auto-saving
+  await region.getByRole("button", { name: "Local Models" }).first().click()
+  await expect(region.getByRole("textbox", { name: "Model name" })).toHaveValue("qwen3:8b")
+
+  // Verify exact stored preference values were dispatched
+  expect(prefUpdates.some((u) => u.ollamaNumCtx === 65536)).toBe(true)
+  expect(prefUpdates.some((u) => u.approvalPolicy === "auto-edits")).toBe(true)
+  expect(prefUpdates.some((u) => u.cacheRetention === "long")).toBe(true)
+  expect(prefUpdates.some((u) => u.idleCompactionEnabled === true)).toBe(true)
+
+  // Verify mobile layout (390x844) stays stable across tabs with no horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 })
+  const mobileOllama = await snap()
+  expect(mobileOllama.overflow).toBeLessThanOrEqual(1)
+  await region.getByRole("button", { name: "Workspace & Cache" }).first().click()
+  const mobileWorkspace = await snap()
+  expect(Math.abs(mobileWorkspace.region.width - mobileOllama.region.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(mobileWorkspace.region.height - mobileOllama.region.height)).toBeLessThanOrEqual(1)
+  expect(mobileWorkspace.overflow).toBeLessThanOrEqual(1)
 })

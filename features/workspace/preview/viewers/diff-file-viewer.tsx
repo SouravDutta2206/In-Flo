@@ -239,7 +239,7 @@ export function DiffFileViewer({
     "inline-flex h-6 w-6 items-center justify-center rounded hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col bg-background">
+    <div className="flex h-full min-h-0 flex-1 flex-col bg-[#141414]">
       {truncated && <ViewerNotice>This preview contains only part of the file.</ViewerNotice>}
       {files.length === 0 ? (
         <ViewerEmpty title="No changes found in this patch" />
@@ -262,7 +262,7 @@ export function DiffFileViewer({
                 <div
                   role="group"
                   aria-label="Diff layout"
-                  className="flex rounded border border-border/70 p-0.5"
+                  className="flex border p-0.5 rounded-[5px] border-[#292929]"
                 >
                   {(["Unified", "Split"] as const).map((layout) => (
                     <button
@@ -305,11 +305,11 @@ export function DiffFileViewer({
             }
           />
           {files.length > 1 && (
-            <div className="shrink-0 border-b border-border/60 px-3 py-1.5">
+            <div className="shrink-0 border-b px-3 py-1.5 border-[#292929]">
               <select
                 aria-label="Jump to file"
                 value={selected}
-                className="w-full max-w-sm rounded border border-border/60 bg-background px-2 py-0.5 text-xs"
+                className="w-full max-w-sm border px-2 py-0.5 text-xs rounded-[5px] border-[#303030] bg-[#1d1d1d]"
                 onChange={(event) => {
                   const value = event.target.value
                   setSelected(value)
@@ -340,11 +340,11 @@ export function DiffFileViewer({
                     if (element) sections.current.set(index, element)
                     else sections.current.delete(index)
                   }}
-                  className="min-w-0 overflow-hidden rounded-md border border-border/70"
+                  className="min-w-0 overflow-hidden rounded-md border border-[#292929]"
                 >
                   <button
                     type="button"
-                    className="flex w-full items-center gap-2 bg-muted/35 px-2 py-1.5 text-left text-xs hover:bg-accent/65"
+                    className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs bg-[#191919] hover:bg-[#212121]"
                     aria-expanded={open}
                     onClick={() => setExpanded((previous) => ({ ...previous, [index]: !open }))}
                   >

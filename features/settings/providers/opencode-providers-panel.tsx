@@ -211,7 +211,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+    <div className="min-w-0 space-y-3 rounded-[7px] border p-3 border-[#2b2b2b] bg-[#181818]">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
@@ -221,7 +221,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
             {connectedProviders.length > 0 && (
               <Badge
                 variant="secondary"
-                className="h-5 rounded-md bg-emerald-500/10 px-1.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                className="h-5 rounded-md px-1.5 text-[10px] font-medium bg-[#202923] text-[#9abbab]"
               >
                 {connectedProviders.length} connected
               </Badge>
@@ -250,7 +250,11 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
         </Button>
       </div>
 
-      {loadError && <p className="text-xs text-destructive">{loadError}</p>}
+      {loadError && (
+        <p role="alert" className="text-xs text-[#d8a5a3]">
+          {loadError}
+        </p>
+      )}
 
       {/* Saved OpenCode Catalog API Keys */}
       {connectedProviders.length > 0 && (
@@ -261,10 +265,10 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
               return (
                 <div
                   key={cred.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/80 px-2.5 py-1.5"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border px-2.5 py-1.5 border-[#303030] bg-[#1c1c1c]"
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#9abbab]" />
                     <span className="truncate text-xs font-medium">{provider.name}</span>
                     <Badge
                       variant="outline"
@@ -293,7 +297,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
                       variant="ghost"
                       disabled={isRemoving || saving}
                       onClick={() => void handleRemove(provider.name, cred.id)}
-                      className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+                      className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-[#d8a5a3]"
                       title={`Remove ${provider.name} API key`}
                     >
                       {isRemoving ? (
@@ -314,7 +318,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
       {/* Selected Provider API Key Form */}
       {selectedProvider ? (
         <form
-          className="space-y-2.5 rounded-md border border-primary/40 bg-background p-3"
+          className="space-y-2.5 rounded-[6px] border p-3 border-[#333333] bg-[#141414]"
           onSubmit={(e) => {
             e.preventDefault()
             void handleSave()
@@ -353,12 +357,13 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
             </Label>
             <Input
               type="password"
+              aria-label={selectedProvider.keyLabel || "API key"}
               value={apiKeyDraft}
               onChange={(e) => setApiKeyDraft(e.target.value)}
               placeholder={`Enter ${selectedProvider.name} ${selectedProvider.keyLabel.toLowerCase()}...`}
               autoComplete="off"
               autoFocus
-              className="h-8 rounded-lg text-xs"
+              className="h-8 min-w-0 rounded-[5px] text-xs border-[#333333]"
             />
           </div>
 
@@ -370,21 +375,22 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
               </Label>
               <Input
                 type="text"
+                aria-label={field.title}
                 value={formAnswers[field.key] || ""}
                 onChange={(e) => setFormAnswers((prev) => ({ ...prev, [field.key]: e.target.value }))}
                 placeholder={field.placeholder || field.key}
                 autoComplete="off"
-                className="h-8 rounded-lg text-xs"
+                className="h-8 min-w-0 rounded-[5px] text-xs border-[#333333]"
               />
             </div>
           ))}
 
-          <div className="flex items-center gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <Button
               type="submit"
               size="sm"
               disabled={saving || !apiKeyDraft.trim()}
-              className="h-7 gap-1.5 rounded-lg px-3 text-xs"
+              className="h-7 gap-1.5 rounded-[5px] px-3 text-xs"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               {saving ? "Saving & refreshing models..." : "Save API key"}
@@ -395,7 +401,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
               variant="ghost"
               disabled={saving}
               onClick={closeEditor}
-              className="h-7 rounded-lg px-2.5 text-xs"
+              className="h-7 rounded-[5px] px-2.5 text-xs"
             >
               Cancel
             </Button>
@@ -407,6 +413,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
+              aria-label="Search OpenCode providers"
               value={searchQuery}
               onFocus={() => setPickerOpen(true)}
               onChange={(e) => {
@@ -419,7 +426,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
                   : `Add API key — search ${providers.length || ""} OpenCode providers (e.g. DeepSeek, xAI, Mistral)...`
               }
               disabled={loading && providers.length === 0}
-              className="h-8 rounded-lg bg-background pl-8 pr-7 text-xs"
+              className="h-8 rounded-[5px] bg-background pl-8 pr-7 text-xs border-[#333333]"
             />
             {(searchQuery || pickerOpen) && (
               <button
@@ -438,7 +445,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
 
           {/* Filtered dropdown list when searching or focused */}
           {pickerOpen && providers.length > 0 && (
-            <div className="max-h-52 overflow-y-auto rounded-md border border-border bg-background p-1 shadow-sm">
+            <div className="max-h-52 overflow-y-auto rounded-[6px] border p-1 border-[#333333] bg-[#1c1c1c]">
               {filteredProviders.length === 0 ? (
                 <p className="px-2 py-3 text-center text-xs text-muted-foreground">
                   No matching API-key providers found for &ldquo;{searchQuery}&rdquo;.
@@ -451,18 +458,18 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
                       key={p.id}
                       type="button"
                       onClick={() => openEditorForProvider(p.id, p.credentials[0]?.id ?? null)}
-                      className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted/70"
+                      className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[#262626]"
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         {hasKey ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#9abbab]" />
                         ) : (
                           <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                         )}
                         <span className="truncate font-medium">{p.name}</span>
                         <span className="truncate font-mono text-[10px] text-muted-foreground">{p.id}</span>
                       </div>
-                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      <span className="max-w-[45%] text-right font-mono text-[10px] text-muted-foreground [overflow-wrap:anywhere]">
                         {hasKey ? "Replace key" : p.envVars[0] || "API key"}
                       </span>
                     </button>
@@ -485,7 +492,7 @@ export function OpenCodeProvidersPanel({ binaryDetected = false, onChanged }: Op
                     onClick={() => openEditorForProvider(p.id, p.credentials[0]?.id ?? null)}
                     className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
                       hasKey
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400"
+                        ? "hover:bg-emerald-500/15 border-[#37463d] bg-[#202923] text-[#9abbab]"
                         : "border-border/70 bg-background text-muted-foreground hover:border-border hover:text-foreground"
                     }`}
                   >

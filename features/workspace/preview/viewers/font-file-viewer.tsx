@@ -2,7 +2,7 @@
 
 import { createPortal } from "react-dom"
 import { useEffect, useId, useState } from "react"
-import { formatFileSize } from "@/features/workspace/explorer/file-path"
+import { formatFileSize } from "@/features/workspace/explorer/explorer-model"
 import { ViewerError, ViewerLoading, ViewerSubheader } from "@/features/workspace/preview/viewer-chrome"
 import { readBoundedDocument } from "../runtime/preview-utils"
 

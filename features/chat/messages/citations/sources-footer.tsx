@@ -56,7 +56,7 @@ export const SourcesFooter = memo(function SourcesFooter({ sources, content }: S
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen} className="mt-4">
-      <CollapsibleTrigger className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors group">
+      <CollapsibleTrigger className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors group text-[13px]">
         <span className="font-medium">Sources ({sourceCount})</span>
         <ChevronDown className={cn("h-4 w-4 transition-transform duration-200", isOpen && "rotate-180")} />
       </CollapsibleTrigger>
@@ -107,8 +107,8 @@ export const SourceCard = memo(function SourceCard({ id, source, cited = true }:
       onClick={handleClick}
       className={cn(
         "flex-shrink-0 w-52 py-2 px-3 rounded-xl border border-border/50",
-        "bg-muted/30 hover:bg-muted/60 hover:border-border",
-        "transition-all duration-200 text-left",
+        "hover:border-border rounded-[8px] border-border bg-card hover:bg-accent",
+        "transition-colors duration-200 text-left",
         handleClick ? "cursor-pointer" : "cursor-default",
         "group focus:outline-none focus:ring-2 focus:ring-primary/50"
       )}

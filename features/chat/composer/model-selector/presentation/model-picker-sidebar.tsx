@@ -90,14 +90,14 @@ export const ModelPickerSidebar = React.memo(function ModelPickerSidebar({
               className={cn(
                 "relative isolate flex aspect-square w-full cursor-pointer items-center justify-center rounded-md transition-colors outline-none",
                 "hover:bg-foreground/10 focus-visible:bg-foreground/10",
-                selected && "bg-foreground/[0.06]"
+                selected && "bg-accent"
               )}
             >
               <ProviderLogo provider={tab.logoProvider} size={18} className="h-[18px] w-[18px]" />
               {tab.unauthenticated && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-amber-500"
+                  className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-warning"
                 />
               )}
             </button>
@@ -118,7 +118,7 @@ export const ModelPickerSidebar = React.memo(function ModelPickerSidebar({
         aria-orientation="vertical"
         data-model-picker-sidebar="true"
         onKeyDown={handleKeyDown}
-        className="w-11 shrink-0 overflow-hidden bg-muted/30"
+        className="w-11 shrink-0 overflow-hidden bg-muted"
       >
         <div className="no-scrollbar h-full overflow-y-auto overscroll-contain">
           <div ref={contentRef} className="relative flex min-h-full flex-col gap-1 p-1">

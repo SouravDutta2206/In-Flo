@@ -1,57 +1,76 @@
-export type HtmlRenderTheme = "dark" | "light"
-
-const SHARED_VARS = `
-  --radius: 0.5rem;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-`
-
-const LIGHT_VARS = `
-  color-scheme: light;
-  --background: hsl(0 0% 99%); --foreground: hsl(240 6% 10%);
-  --card: hsl(0 0% 100%); --card-foreground: hsl(240 6% 10%);
-  --popover: hsl(0 0% 100%); --popover-foreground: hsl(240 6% 10%);
-  --primary: hsl(221 83% 53%); --primary-foreground: hsl(0 0% 100%);
-  --secondary: hsl(240 5% 96%); --secondary-foreground: hsl(240 6% 16%);
-  --muted: hsl(240 5% 96%); --muted-foreground: hsl(240 4% 46%);
-  --accent: hsl(240 5% 94%); --accent-foreground: hsl(240 6% 10%); --accent-surface: hsl(221 83% 53% / 0.10);
-  --destructive: hsl(0 72% 51%); --destructive-foreground: hsl(0 0% 100%); --destructive-surface: hsl(0 72% 51% / 0.10);
-  --warning: hsl(38 92% 50%); --warning-foreground: hsl(32 95% 36%); --warning-surface: hsl(38 92% 50% / 0.12);
-  --success: hsl(160 84% 39%); --success-foreground: hsl(161 94% 30%);
-  --info: hsl(217 91% 60%); --info-foreground: hsl(224 76% 48%);
-  --border: hsl(240 6% 90%); --ring: hsl(221 83% 53%);
-  --code-background: hsl(240 5% 97%); --code-foreground: hsl(240 6% 10%);
-  --chart-1: hsl(221 83% 53%); --chart-2: hsl(160 72% 40%); --chart-3: hsl(36 92% 50%);
-  --chart-4: hsl(262 80% 58%); --chart-5: hsl(346 77% 52%); --chart-6: hsl(192 82% 42%);
-`
-
-const DARK_VARS = `
+const THEME = `
   color-scheme: dark;
-  --background: hsl(0 0% 0%); --foreground: hsl(220 20% 95%);
-  --card: hsl(240 5% 6%); --card-foreground: hsl(220 20% 95%);
-  --popover: hsl(240 5% 7%); --popover-foreground: hsl(220 20% 95%);
-  --primary: hsl(221 83% 60%); --primary-foreground: hsl(0 0% 100%);
-  --secondary: hsl(0 0% 8%); --secondary-foreground: hsl(220 20% 95%);
-  --muted: hsl(0 0% 7%); --muted-foreground: hsl(0 0% 62%);
-  --accent: hsl(225 7% 11%); --accent-foreground: hsl(220 30% 98%); --accent-surface: hsl(221 83% 60% / 0.14);
-  --destructive: hsl(0 72% 56%); --destructive-foreground: hsl(0 0% 98%); --destructive-surface: hsl(0 72% 56% / 0.14);
-  --warning: hsl(43 96% 56%); --warning-foreground: hsl(43 96% 64%); --warning-surface: hsl(43 96% 56% / 0.14);
-  --success: hsl(158 64% 52%); --success-foreground: hsl(156 72% 67%);
-  --info: hsl(213 94% 68%); --info-foreground: hsl(213 94% 68%);
-  --border: hsl(0 0% 13%); --ring: hsl(221 83% 60%);
-  --code-background: hsl(240 5% 6%); --code-foreground: hsl(220 20% 95%);
-  --chart-1: hsl(217 91% 65%); --chart-2: hsl(158 64% 52%); --chart-3: hsl(43 96% 58%);
-  --chart-4: hsl(265 84% 70%); --chart-5: hsl(346 82% 64%); --chart-6: hsl(190 85% 56%);
+  --radius: 6px;
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --background: #111111; --foreground: #f0f0f0;
+  --card: #181818; --card-foreground: #f0f0f0;
+  --popover: #1c1c1c; --popover-foreground: #f0f0f0;
+  --primary: #ededed; --primary-foreground: #121212;
+  --secondary: #212121; --secondary-foreground: #f0f0f0;
+  --muted: #1f1f1f; --muted-foreground: #a3a3a3;
+  --accent: #262626; --accent-foreground: #fafafa; --accent-surface: #ffffff0d;
+  --border: #2a2a2a; --ring: #adadad;
+  --code-background: #161616; --code-foreground: #f0f0f0;
+  --destructive: #e16a68; --destructive-foreground: #eeb0ae; --destructive-surface: #e16a681a;
+  --warning: #d7b47e; --warning-foreground: #e3c496; --warning-surface: #d7b47e1a;
+  --success: #82bda4; --success-foreground: #9bcdb6;
+  --info: #7fbdda; --info-foreground: #a0d2e9;
+  --chart-1: #91bce4; --chart-2: #87c5af; --chart-3: #dfbc86;
+  --chart-4: #b9a5dd; --chart-5: #df999b; --chart-6: #86cbd2;
+  --chart-neutral: #85888e; --chart-grid: #2b2b2b; --chart-track: #212121;
 `
 
-function buildBaseStyleTag(theme: HtmlRenderTheme, gutterPx: number): string {
+function buildBaseStyleTag(gutterPx: number): string {
   return `<style data-inflo-base>
-:root {${theme === "dark" ? DARK_VARS : LIGHT_VARS}${SHARED_VARS}}
+:root {${THEME}}
 *, *::before, *::after { box-sizing: border-box; }
 html { margin: 0; padding: ${gutterPx}px; background: transparent; color: var(--foreground); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
-body { margin: 0; padding: 0; background: transparent; color: var(--foreground); font-family: var(--font-sans); }
+body { margin: 0; padding: 0; background: transparent; color: var(--foreground); font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
 svg { display: block; max-width: 100%; }
 table { border-collapse: collapse; width: 100%; }
+/* Opt-in chart components. Keep author CSS in control of custom widgets. */
+:where(.if-metrics) {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+  gap: 16px; padding-block: 4px 16px; margin-bottom: 16px; border-bottom: 1px solid var(--border);
+}
+:where(.if-metrics > *) { min-width: 0; overflow-wrap: anywhere; color: var(--muted-foreground); font-size: 12px; }
+:where(.if-metrics strong) {
+  display: block; margin-block: 3px; color: var(--foreground); font-size: 22px;
+  line-height: 1.25; letter-spacing: -0.035em; font-weight: 550;
+}
+:where(.if-chart) { margin: 0; display: grid; gap: 12px; min-width: 0; font-size: 13px; }
+:where(.if-chart > header, .if-legend) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+:where(.if-chart > header) { justify-content: space-between; font-size: 14px; font-weight: 550; }
+:where(.if-legend, .if-note) { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+:where(.if-chart svg text:not([fill])) { fill: var(--muted-foreground); }
+:where(.if-chart svg text:not([font-size])) { font-size: 12px; }
+:where(.if-bar) {
+  display: grid; grid-template-columns: minmax(0, 27%) minmax(0, 1fr) 5em;
+  align-items: center; gap: 12px; overflow-wrap: anywhere;
+}
+:where(.if-bar > i) { height: 10px; background: var(--chart-track); border-radius: 3px; overflow: hidden; }
+:where(.if-bar > i)::before {
+  content: ""; display: block; height: 100%; width: clamp(0%, var(--value, 0%), 100%);
+  background: var(--series, var(--chart-1)); border-radius: inherit;
+}
+:where(.if-bar > :last-child) { text-align: right; font-weight: 500; }
+:where(.if-controls) { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--radius); background: var(--muted); }
+:where(.if-controls button) {
+  border: 0; border-radius: 4px; background: transparent; color: var(--muted-foreground);
+  font: 500 12px/1.5 var(--font-sans); padding: 4px 10px; cursor: pointer;
+}
+:where(.if-controls button:hover) { color: var(--foreground); }
+:where(.if-controls button[aria-pressed="true"]) { background: #333; color: var(--foreground); }
+:where(.if-controls button:focus-visible) { outline: 2px solid var(--ring); }
+:where(.if-chart, .if-metrics, .if-controls, .if-legend, .if-bar)[hidden] { display: none; }
+@media (min-width: 304px) and (max-width: 607px) {
+  :where(.if-metrics:has(> :nth-child(4))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  :where(.if-bar) { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; }
+  :where(.if-bar > i) { grid-area: 2 / 1 / 3 / -1; }
+}
 </style>`
 }
 
@@ -81,9 +100,9 @@ function buildAutoHeightScript(frameId: string): string {
 
 export function buildThemedHtmlSrcDoc(
   html: string,
-  opts: { theme: HtmlRenderTheme; frameId?: string; autoHeight?: boolean; gutterPx?: number }
+  opts: { frameId?: string; autoHeight?: boolean; gutterPx?: number } = {}
 ): string {
-  const baseStyle = buildBaseStyleTag(opts.theme, opts.gutterPx ?? 8)
+  const baseStyle = buildBaseStyleTag(opts.gutterPx ?? 8)
   const resizeScript = opts.autoHeight && opts.frameId ? buildAutoHeightScript(opts.frameId) : ""
   const trimmed = (html || "").trim()
 

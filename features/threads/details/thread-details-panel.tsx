@@ -1,6 +1,7 @@
 "use client"
 
 import { SquareMenu } from "lucide-react"
+import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
@@ -30,7 +31,7 @@ export function ThreadDetailsToggle() {
         title={isOpen ? "Hide thread details" : "Show thread details"}
         onClick={() => toggleForMode("inline")}
         className={cn(
-          "h-7 w-7 rounded-md transition-colors",
+          "h-[29px] w-[29px] rounded-[5px] text-xs transition-colors",
           isOpen ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
         )}
       >
@@ -49,7 +50,7 @@ export function ThreadDetailsToggle() {
           aria-label="Toggle thread details"
           title="Toggle thread details"
           className={cn(
-            "h-7 w-7 rounded-md transition-colors",
+            "h-[29px] w-[29px] rounded-[5px] text-xs transition-colors",
             isOpen ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
           )}
         >
@@ -59,7 +60,7 @@ export function ThreadDetailsToggle() {
       <PopoverContent
         align="end"
         sideOffset={8}
-        className="w-[272px] p-0 bg-card/95 backdrop-blur-md border-border rounded-2xl shadow-2xl overflow-hidden"
+        className="w-[272px] p-0 overflow-hidden bg-[#181818] border-[#2b2b2b] rounded-[8px] shadow-none backdrop-blur-none"
       >
         <ThreadDetailsCardContent onClosePopover={() => setPopoverOpen(false)} />
       </PopoverContent>
@@ -70,18 +71,36 @@ export function ThreadDetailsToggle() {
 /**
  * Persistent floating card in the top-right corner of the canvas.
  */
-export function FloatingThreadDetailsCard() {
-  const { inlineVisible } = useThreadDetailsPresentation()
-
-  if (!inlineVisible) return null
-
+function FloatingThreadDetailsCard() {
   return (
     <aside
       aria-label="Thread details"
       data-thread-details-panel="inline"
-      className="absolute top-3 right-3 z-20 w-[272px] max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border border-border bg-card/90 backdrop-blur-md shadow-2xl"
+      className="absolute top-3 right-3 z-20 w-[272px] max-h-[calc(100%-24px)] overflow-y-auto border bg-[#181818] border-[#2b2b2b] rounded-[8px] shadow-none backdrop-blur-none"
     >
       <ThreadDetailsCardContent />
     </aside>
+  )
+}
+
+export function ChatCanvasFrame({
+  isEmptyWelcome,
+  children,
+}: {
+  isEmptyWelcome: boolean
+  children: ReactNode
+}) {
+  const { enabled, mode, inlineVisible } = useThreadDetailsPresentation()
+
+  return (
+    <div
+      data-chat-canvas=""
+      data-empty-welcome={String(isEmptyWelcome)}
+      data-inline-details-eligible={String(enabled && mode === "inline")}
+      className="flex-1 min-h-0 relative flex flex-col"
+    >
+      {inlineVisible && <FloatingThreadDetailsCard />}
+      {children}
+    </div>
   )
 }

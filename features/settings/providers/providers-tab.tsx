@@ -1,10 +1,11 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Cpu,
   KeyRound,
@@ -12,8 +13,10 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   Terminal,
   Trash2,
+  X,
 } from "lucide-react"
 import { toast } from "sonner"
 import { useChat } from "@/features/chat/use-chat"
@@ -36,10 +39,71 @@ import { useProviderCredentials } from "@/features/settings/providers/use-provid
 import { useAgentActions } from "@/features/agents/configuration/use-agent-actions"
 
 interface ProvidersTabProps {
+  active: boolean
   focusAgentId?: string | null
+  scrollPaneRef: RefObject<HTMLDivElement | null>
 }
 
-export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
+interface ProviderItem {
+  key: string
+  id: string
+  name: string
+  kind: string
+  card?: ApiProviderMeta
+  agent?: ExternalAgentConfig
+}
+
+const PROVIDER_FIELD_CLASS = "h-[33px] min-w-0 rounded-[5px] text-xs border-[#333333] bg-[#1e1e1e]"
+const PROVIDER_ACTION_CLASS = "h-[33px] shrink-0 rounded-[5px] text-xs"
+const PROVIDER_STORAGE_NOTE =
+  "API keys are stored locally in SQLite and shared with linked ACP agents in API-key mode."
+
+const RATE_LIMIT_CONTROLS: Record<
+  string,
+  {
+    id: string
+    settingKey: "geminiFreeTier" | "nvidiaRateLimit"
+    label: string
+    description: string
+    enabledToast: string
+    disabledToast: string
+  }
+> = {
+  gemini: {
+    id: "gemini-free-tier",
+    settingKey: "geminiFreeTier",
+    label: "Limit to 5 requests per minute",
+    description: "Paces Gemini API requests within Google's 5 RPM free quota.",
+    enabledToast: "Gemini 5 RPM rate limiter enabled",
+    disabledToast: "Gemini rate limiter disabled",
+  },
+  nvidia: {
+    id: "nvidia-rate-limit",
+    settingKey: "nvidiaRateLimit",
+    label: "Limit to 40 requests per minute",
+    description: "Paces NVIDIA NIM requests within NVIDIA's 40 RPM developer quota.",
+    enabledToast: "NVIDIA NIM 40 RPM rate limiter enabled",
+    disabledToast: "NVIDIA NIM rate limiter disabled",
+  },
+}
+
+function isCliMissing(agent: ExternalAgentConfig) {
+  return !agent.binaryDetected && !agent.authConfig?.serverUrl
+}
+
+function isAgentSignedIn(agent?: ExternalAgentConfig) {
+  return Boolean(agent && agent.authStatus?.status === "authenticated" && !isCliMissing(agent))
+}
+
+function ProviderSymbol({ id }: { id: string }) {
+  return (
+    <span className="provider-symbol grid size-[30px] shrink-0 place-items-center rounded-[7px] bg-[#212121]">
+      <ProviderLogo provider={id} size={18} className="size-[18px] grayscale brightness-[1.45]" />
+    </span>
+  )
+}
+
+export function ProvidersTab({ active, focusAgentId, scrollPaneRef }: ProvidersTabProps) {
   const { settings, externalAgents, refreshSettings, refreshExternalAgents, updatePreferences } = useChat(
     (state) => ({
       settings: state.settings,
@@ -58,21 +122,124 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
   const [secretDrafts, setSecretDrafts] = useState<Record<string, { key: string; value: string }>>({})
   const [openEnvAgents, setOpenEnvAgents] = useState<Record<string, boolean>>({})
 
-  useEffect(() => {
+  const [query, setQuery] = useState("")
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const detailHeadingRef = useRef<HTMLHeadingElement>(null)
+  const listScrollTop = useRef(0)
+  const originatingRowKey = useRef<string | null>(null)
+  const requestedAgent = useRef<string | null>(null)
+  const previousDetailKey = useRef<string | null>(null)
+  const passiveScanInFlight = useRef(false)
+
+  const rescan = useCallback(async () => {
+    if (passiveScanInFlight.current) return
+    passiveScanInFlight.current = true
     setProbingPassive(true)
-    void refreshExternalAgents(true).finally(() => setProbingPassive(false))
+    try {
+      await refreshExternalAgents(true)
+    } catch {
+      toast.error("Failed to scan for installed coding agents")
+    } finally {
+      passiveScanInFlight.current = false
+      setProbingPassive(false)
+    }
   }, [refreshExternalAgents])
 
   useEffect(() => {
-    if (!focusAgentId) return
-    const el = document.getElementById(`settings-agent-${focusAgentId}`)
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" })
-    }
-  }, [focusAgentId, externalAgents.length])
+    void rescan()
+  }, [rescan])
 
   const { agentByFamilyId, getProviderInfo, standaloneAgents, sharedOpenCodeProviderNames } =
     useProviderCatalog({ externalAgents, settings })
+
+  const items: ProviderItem[] = [
+    ...HYBRID_PROVIDER_FAMILIES.map((family) => {
+      const card = HYBRID_API_META[family.apiProvider]
+      const agent = agentByFamilyId.get(family.familyId)
+      return {
+        key: `family:${family.familyId}`,
+        id: family.familyId,
+        name: card.label,
+        kind: agent ? `${agent.name} + API` : "Model API",
+        card,
+        agent,
+      }
+    }),
+    ...standaloneAgents.map((agent) => ({
+      key: `agent:${agent.id}`,
+      id: agent.id,
+      name: agent.name,
+      kind: "Coding agent",
+      agent,
+    })),
+    ...STANDALONE_API_PROVIDERS.map((card) => ({
+      key: `api:${card.id}`,
+      id: card.id,
+      name: card.label,
+      kind: card.id === "tavily" ? "Web search · Fallback" : "Model API",
+      card,
+    })),
+  ]
+
+  const detailKey = items.find((item) => item.key === selectedKey)?.key ?? null
+  const focusTargetKey = focusAgentId
+    ? (
+        items.find((item) => item.agent?.id === focusAgentId) ??
+        items.find((item) => item.id === focusAgentId)
+      )?.key
+    : undefined
+
+  const focusDetail = useCallback(() => {
+    if (scrollPaneRef.current) scrollPaneRef.current.scrollTop = 0
+    detailHeadingRef.current?.focus({ preventScroll: true })
+  }, [scrollPaneRef])
+
+  useEffect(() => {
+    if (!focusAgentId) {
+      requestedAgent.current = null
+      return
+    }
+    if (!active || !focusTargetKey || requestedAgent.current === focusAgentId) return
+
+    requestedAgent.current = focusAgentId
+    if (detailKey === focusTargetKey) {
+      focusDetail()
+      return
+    }
+    if (!detailKey) {
+      listScrollTop.current = scrollPaneRef.current?.scrollTop ?? 0
+      originatingRowKey.current = null
+    }
+    setSelectedKey(focusTargetKey)
+  }, [active, detailKey, focusAgentId, focusDetail, focusTargetKey, scrollPaneRef])
+
+  useLayoutEffect(() => {
+    if (!active || previousDetailKey.current === detailKey) return
+
+    previousDetailKey.current = detailKey
+    if (detailKey) {
+      focusDetail()
+      return
+    }
+
+    if (scrollPaneRef.current) scrollPaneRef.current.scrollTop = listScrollTop.current
+    const rowKey = originatingRowKey.current
+    const row = rowKey
+      ? listRef.current?.querySelector<HTMLButtonElement>(`[data-provider-key="${CSS.escape(rowKey)}"]`)
+      : null
+    const focusTarget = row ?? searchRef.current
+    focusTarget?.focus({ preventScroll: true })
+    // Credential changes can move the row into the other group while the detail is open.
+    row?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [active, detailKey, focusDetail, scrollPaneRef])
+
+  const openDetail = (key: string) => {
+    listScrollTop.current = scrollPaneRef.current?.scrollTop ?? 0
+    originatingRowKey.current = key
+    setSelectedKey(key)
+  }
 
   const { handleSaveKey, handleAddCustomModel, handleRemoveCustomModel, handleClearKey } =
     useProviderCredentials({
@@ -103,7 +270,7 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
   const renderAcpAgentSection = (
     agent: ExternalAgentConfig,
     options: {
-      nested?: boolean
+      visible: boolean
       hasSharedApiKey: boolean
       sharedApiKeyHint: string | null
     }
@@ -112,29 +279,21 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
     const secretDraft = secretDrafts[agent.id] || { key: "", value: "" }
     const isProbing = probingActiveId === agent.id
     const envOpen = Boolean(openEnvAgents[agent.id])
-    const cliMissing = !agent.binaryDetected && !agent.authConfig?.serverUrl
-    const isSignedIn = agent.authStatus?.status === "authenticated" && !cliMissing
+    const cliMissing = isCliMissing(agent)
+    const isSignedIn = isAgentSignedIn(agent)
 
     return (
-      <div
-        className={cn(
-          "space-y-3",
-          options.nested ? "rounded-xl border border-border/70 bg-muted/20 p-3.5" : ""
-        )}
-      >
+      <div className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2.5">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              {!options.nested && (
-                <ProviderLogo provider={agent.id} size={18} className="h-[18px] w-[18px]" />
-              )}
-              <span className={cn("font-semibold tracking-tight", options.nested ? "text-xs" : "text-sm")}>
-                {options.nested ? `${agent.name} — ACP Agent` : agent.name}
-              </span>
+              <h4 className="text-[13px] font-medium [overflow-wrap:anywhere]">{agent.name} · ACP agent</h4>
               {agent.binaryDetected ? (
                 <Badge variant="secondary" className="h-5 gap-1 rounded-md px-1.5 text-[11px] font-normal">
-                  <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                  <span className="max-w-[140px] truncate">{agent.binaryVersion || "Detected"}</span>
+                  <CheckCircle2 className="size-3 text-[#9abbab]" />
+                  <span title={agent.binaryVersion || undefined} className="max-w-[140px] truncate">
+                    {agent.binaryVersion || "Detected"}
+                  </span>
                 </Badge>
               ) : (
                 <Badge
@@ -146,34 +305,36 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
                 </Badge>
               )}
               {isSignedIn && (
-                <Badge className="h-5 rounded-md bg-emerald-500/15 px-1.5 text-[11px] font-medium text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400">
+                <Badge className="h-5 rounded-md px-1.5 text-[11px] font-medium hover:bg-emerald-500/15 bg-[#202923] text-[#9abbab]">
                   Signed in
                 </Badge>
               )}
             </div>
             <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
               <Terminal className="h-3 w-3 shrink-0 opacity-70" />
-              <span className="truncate">
+              <span className="min-w-0 [overflow-wrap:anywhere]">
                 {agent.command} {agent.args.join(" ")}
               </span>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
               disabled={isProbing || cliMissing}
               title={cliMissing ? `Install ${agent.name} CLI first` : undefined}
-              onClick={() => void handleActiveProbe(agent)}
-              className="h-7 gap-1.5 rounded-lg text-xs"
+              onClick={() =>
+                void handleActiveProbe(agent).catch(() => toast.error(`Probe failed for ${agent.name}`))
+              }
+              className={cn(PROVIDER_ACTION_CLASS, "gap-1.5")}
             >
               {isProbing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Cpu className="h-3.5 w-3.5" />}
               Test & Models
             </Button>
             <div
-              className="flex items-center gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1"
+              className="flex items-center gap-2 rounded-[5px] border px-2.5 py-1 border-[#333333]"
               title={cliMissing && !agent.enabled ? `Install ${agent.name} CLI first to enable` : undefined}
             >
               <Label
@@ -197,6 +358,7 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
 
         <AgentAuthenticationSection
           agent={agent}
+          visible={options.visible}
           hasSharedApiKey={options.hasSharedApiKey}
           sharedApiKeyHint={options.sharedApiKeyHint}
           onAuthChanged={(succeeded) => handleAuthChanged(agent.id, Boolean(succeeded))}
@@ -217,7 +379,7 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
                 key={opt.value}
                 variant="outline"
                 title={opt.value}
-                className="h-5 rounded-md font-mono text-[10px] font-normal"
+                className="min-h-5 max-w-full font-mono text-[10px] font-normal break-all"
               >
                 {formatAcpModelDisplayName(opt.name, opt.value, agent.id, agent.authDriver)}
               </Badge>
@@ -229,15 +391,16 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
         )}
 
         {/* Collapsible Advanced Secret Env Variables */}
-        <div className="border-t border-border/50 pt-2">
+        <div className="border-t pt-3 border-[#303030]">
           <button
             type="button"
+            aria-expanded={envOpen}
             onClick={() => setOpenEnvAgents((prev) => ({ ...prev, [agent.id]: !prev[agent.id] }))}
             className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
           >
             {envOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             <KeyRound className="h-3 w-3" />
-            <span>Advanced env vars</span>
+            <span>Environment variables</span>
             {agent.secretEnvKeys.length > 0 && (
               <span className="rounded bg-muted px-1 py-px font-mono text-[10px]">
                 {agent.secretEnvKeys.length}
@@ -253,13 +416,13 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
                     <Badge
                       key={k}
                       variant="secondary"
-                      className="h-5 gap-1.5 rounded-md font-mono text-[10px] font-normal"
+                      className="min-h-5 max-w-full gap-1.5 rounded-md font-mono text-[10px] font-normal break-all"
                     >
                       {k}=••••••
                       <button
                         type="button"
                         onClick={() => void handleDeleteSecretEnv(agent.id, k)}
-                        className="text-muted-foreground hover:text-destructive"
+                        className="text-muted-foreground hover:text-[#d8a5a3]"
                         title={`Remove ${k}`}
                       >
                         ×
@@ -277,8 +440,9 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
                       [agent.id]: { ...secretDraft, key: e.target.value },
                     }))
                   }
+                  aria-label="Environment variable name"
                   placeholder="ENV_VAR_NAME"
-                  className="h-7 w-40 rounded-lg font-mono text-xs"
+                  className={cn(PROVIDER_FIELD_CLASS, "w-40 font-mono")}
                 />
                 <Input
                   type="password"
@@ -289,15 +453,16 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
                       [agent.id]: { ...secretDraft, value: e.target.value },
                     }))
                   }
+                  aria-label="Environment variable secret value"
                   placeholder="Secret value..."
                   autoComplete="off"
-                  className="h-7 min-w-[160px] flex-1 rounded-lg text-xs"
+                  className={cn(PROVIDER_FIELD_CLASS, "flex-1 basis-32")}
                 />
                 <Button
                   type="button"
                   size="sm"
                   variant="secondary"
-                  className="h-7 rounded-lg px-2.5 text-xs"
+                  className={PROVIDER_ACTION_CLASS}
                   onClick={() => void handleSaveSecretEnv(agent.id)}
                 >
                   Save
@@ -317,71 +482,56 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
         <div className="flex items-center gap-2">
           <Input
             type="password"
+            aria-label={info.hasKey ? "Replace API key" : "API key"}
+            autoComplete="off"
             value={keyDrafts[card.id] || ""}
             onChange={(e) => setKeyDrafts((prev) => ({ ...prev, [card.id]: e.target.value }))}
-            placeholder={info.hasKey ? "Enter new API key to replace saved key..." : card.placeholder}
-            className="h-8 flex-1 rounded-lg text-xs"
+            placeholder={info.hasKey ? "Replace API key" : card.placeholder}
+            className={cn(PROVIDER_FIELD_CLASS, "flex-1")}
           />
           <Button
             size="sm"
             onClick={() => void handleSaveKey(card.id)}
             disabled={savingId === card.id || !(keyDrafts[card.id] || "").trim()}
-            className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+            className={cn(PROVIDER_ACTION_CLASS, "gap-1.5")}
           >
             <Save className="h-3.5 w-3.5" />
             Save
           </Button>
         </div>
 
-        {card.id === "gemini" && (
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 bg-muted/25 px-3 py-2">
-            <div className="space-y-0.5">
-              <Label htmlFor="gemini-free-tier" className="cursor-pointer text-xs font-medium">
-                Free Tier Rate Limit (5 RPM)
-              </Label>
-              <p className="text-[11px] text-muted-foreground">
-                Paces Gemini API requests within Google&apos;s 5 RPM free quota.
-              </p>
-            </div>
-            <Switch
-              id="gemini-free-tier"
-              checked={Boolean(settings.geminiFreeTier)}
-              onCheckedChange={(checked) => {
-                void updatePreferences({ geminiFreeTier: checked })
-                toast.success(checked ? "Gemini 5 RPM rate limiter enabled" : "Gemini rate limiter disabled")
-              }}
-            />
-          </div>
-        )}
-
-        {card.id === "nvidia" && (
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 bg-muted/25 px-3 py-2">
-            <div className="space-y-0.5">
-              <Label htmlFor="nvidia-rate-limit" className="cursor-pointer text-xs font-medium">
-                Free Tier Rate Limit (40 RPM)
-              </Label>
-              <p className="text-[11px] text-muted-foreground">
-                Paces NVIDIA NIM requests within NVIDIA&apos;s 40 RPM developer quota.
-              </p>
-            </div>
-            <Switch
-              id="nvidia-rate-limit"
-              checked={Boolean(settings.nvidiaRateLimit)}
-              onCheckedChange={(checked) => {
-                void updatePreferences({ nvidiaRateLimit: checked })
-                toast.success(
-                  checked ? "NVIDIA NIM 40 RPM rate limiter enabled" : "NVIDIA NIM rate limiter disabled"
-                )
-              }}
-            />
-          </div>
-        )}
+        {RATE_LIMIT_CONTROLS[card.id] &&
+          (() => {
+            const rl = RATE_LIMIT_CONTROLS[card.id]
+            return (
+              <div className="flex items-center justify-between gap-4 border-t pt-2.5 border-[#303030]">
+                <div className="space-y-0.5">
+                  <Label htmlFor={rl.id} className="cursor-pointer text-xs font-medium">
+                    {rl.label}
+                  </Label>
+                  <p className="text-[11px] text-muted-foreground">{rl.description}</p>
+                </div>
+                <Switch
+                  id={rl.id}
+                  checked={Boolean(settings[rl.settingKey])}
+                  onCheckedChange={async (checked) => {
+                    if (await updatePreferences({ [rl.settingKey]: checked })) {
+                      toast.success(checked ? rl.enabledToast : rl.disabledToast)
+                    }
+                  }}
+                />
+              </div>
+            )
+          })()}
 
         {card.supportsCustomModels && (
-          <div className="space-y-2 border-t border-border/60 pt-2.5">
-            <Label className="text-[11px] text-muted-foreground">Custom API Models</Label>
+          <div className="space-y-2 border-t pt-2.5 border-[#303030]">
+            <Label htmlFor={`custom-model-${card.id}`} className="text-xs">
+              Custom models
+            </Label>
             <div className="flex items-center gap-1.5">
               <Input
+                id={`custom-model-${card.id}`}
                 value={modelDrafts[card.id] || ""}
                 onChange={(e) =>
                   setModelDrafts((prev) => ({
@@ -393,15 +543,16 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
                   if (e.key === "Enter") void handleAddCustomModel(card.id)
                 }}
                 placeholder={card.modelPlaceholder}
-                className="h-7 flex-1 rounded-lg font-mono text-xs"
+                className={cn(PROVIDER_FIELD_CLASS, "flex-1 font-mono")}
               />
               <Button
                 size="sm"
                 variant="secondary"
                 onClick={() => void handleAddCustomModel(card.id)}
-                className="h-7 rounded-lg px-2.5 text-xs"
+                className={PROVIDER_ACTION_CLASS}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="size-3.5" />
+                Add
               </Button>
             </div>
             {info.models.length > 0 && (
@@ -409,13 +560,14 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
                 {info.models.map((m) => (
                   <span
                     key={m}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px]"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-[5px] bg-muted px-2 py-0.5 font-mono text-[11px] [overflow-wrap:anywhere]"
                   >
-                    {m}
+                    <span className="min-w-0">{m}</span>
                     <button
                       type="button"
+                      aria-label={`Remove model ${m}`}
                       onClick={() => void handleRemoveCustomModel(card.id, m)}
-                      className="text-muted-foreground hover:text-destructive"
+                      className="text-muted-foreground hover:text-[#d8a5a3]"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -429,183 +581,214 @@ export function ProvidersTab({ focusAgentId }: ProvidersTabProps) {
     )
   }
 
+  const normalizedQuery = query.trim().toLowerCase()
+  const matchingItems = items
+    .map((item) => {
+      const { agent, card } = item
+      const signedIn = isAgentSignedIn(agent)
+      const hasKey = Boolean(card && getProviderInfo(card.id).hasKey)
+      const cliMissing = Boolean(agent && isCliMissing(agent))
+      const context = [item.kind]
+      if (cliMissing) context.push("CLI missing")
+      if (agent && !agent.enabled) context.push("Disabled")
+      const kind = context.join(" · ")
+      const status = signedIn
+        ? "Signed in"
+        : hasKey
+          ? "Key saved"
+          : cliMissing && !card
+            ? "CLI missing"
+            : "Set up"
+      return { ...item, kind, status, connected: signedIn || hasKey }
+    })
+    .filter((item) =>
+      [item.name, item.kind, item.id, item.card?.description, item.agent?.name, item.agent?.kind].some(
+        (value) => value?.toLowerCase().includes(normalizedQuery)
+      )
+    )
+
+  const groups = [
+    { name: "Connected", items: matchingItems.filter((item) => item.connected) },
+    { name: "Available", items: matchingItems.filter((item) => !item.connected) },
+  ].filter((group) => group.items.length > 0)
+
   return (
-    <div className="space-y-5">
-      {/* Top Banner & Re-scan CLIs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-2.5">
-        <p className="text-xs text-muted-foreground">
-          Manage API keys and CLI coding agents together. Keys saved here are stored locally in SQLite and
-          automatically shared with their linked ACP agents when using API-key mode.
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={probingPassive}
-          onClick={() => {
-            setProbingPassive(true)
-            void refreshExternalAgents(true).finally(() => setProbingPassive(false))
-          }}
-          className="h-7 shrink-0 gap-1.5 rounded-lg text-xs"
-        >
-          <RefreshCw className={`h-3 w-3 ${probingPassive ? "animate-spin" : ""}`} />
-          Re-scan CLIs
-        </Button>
-      </div>
-
-      {/* Tier 1: Flagship Hybrid Providers (API + ACP Agent in one card) */}
-      <div className="space-y-3">
-        {HYBRID_PROVIDER_FAMILIES.map((family) => {
-          const card = HYBRID_API_META[family.apiProvider]
-          const info = getProviderInfo(card.id)
-          const agent = agentByFamilyId.get(family.familyId) ?? null
-          const isFocused = Boolean(focusAgentId && agent && focusAgentId === agent.id)
-
-          return (
-            <div
-              key={family.familyId}
-              id={agent ? `settings-agent-${agent.id}` : `settings-provider-${family.familyId}`}
-              className={cn(
-                "rounded-xl border border-border/80 bg-background/60 p-4 transition-all space-y-3.5",
-                isFocused && "border-primary/60 ring-2 ring-primary/20"
-              )}
-            >
-              {/* Card Header */}
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/50">
-                    <ProviderLogo provider={family.familyId} size={16} className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold tracking-tight">{card.label}</h3>
-                      {agent && (
-                        <Badge
-                          variant="outline"
-                          className="h-5 rounded-md px-1.5 text-[10px] font-normal text-muted-foreground"
-                        >
-                          API + {agent.name} ACP
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="text-xs text-muted-foreground">{card.description}</p>
-                  </div>
-                </div>
-
-                {info.hasKey && (
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="h-3 w-3" />
-                      {info.keyPreview}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handleClearKey(card.id)}
-                      className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
-                    >
-                      Clear
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              {/* Shared API Key Section */}
-              {renderApiKeyBlock(card)}
-
-              {/* Embedded ACP Agent Section */}
-              {agent &&
-                renderAcpAgentSection(agent, {
-                  nested: true,
-                  hasSharedApiKey: info.hasKey,
-                  sharedApiKeyHint: info.hasKey ? info.keyPreview : null,
-                })}
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Tier 2: Standalone ACP Coding Agents (OpenCode & custom ACP agents) */}
-      {standaloneAgents.length > 0 && (
-        <div className="space-y-2.5">
-          <div className="px-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Multi-Provider Coding Agents (ACP)
-          </div>
-          <div className="space-y-3">
-            {standaloneAgents.map((agent) => {
-              const isFocused = focusAgentId === agent.id
-              const isOpenCode = agent.authDriver === "opencode"
-              return (
-                <div
-                  key={agent.id}
-                  id={`settings-agent-${agent.id}`}
-                  className={cn(
-                    "rounded-xl border border-border/80 bg-background/60 p-4 transition-all",
-                    isFocused && "border-primary/60 ring-2 ring-primary/20"
-                  )}
-                >
-                  {renderAcpAgentSection(agent, {
-                    nested: false,
-                    hasSharedApiKey: isOpenCode && sharedOpenCodeProviderNames.length > 0,
-                    sharedApiKeyHint:
-                      isOpenCode && sharedOpenCodeProviderNames.length > 0
-                        ? sharedOpenCodeProviderNames.join(", ")
-                        : null,
-                  })}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Tier 3: Additional API Providers */}
-      <div className="space-y-2.5">
-        <div className="px-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-          API Providers & Services
-        </div>
-        <div className="space-y-3">
-          {STANDALONE_API_PROVIDERS.map((card) => {
-            const info = getProviderInfo(card.id)
-            return (
-              <div
-                key={card.id}
-                className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-2.5"
+    <>
+      <div ref={listRef} hidden={detailKey !== null} className="provider-page">
+        <div className="flex items-center gap-[9px]">
+          <div className="flex h-[35px] min-w-0 flex-1 items-center gap-[9px] rounded-[6px] border px-[11px] text-[var(--provider-quiet)] border-[#2e2e2e] bg-[#1c1c1c] focus-within:border-[#656565]">
+            <Search className="size-3.5 shrink-0" aria-hidden="true" />
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label="Search providers"
+              placeholder="Search providers"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="min-w-0 flex-1 bg-transparent text-[12.5px] text-foreground outline-none [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear provider search"
+                onClick={() => {
+                  setQuery("")
+                  searchRef.current?.focus()
+                }}
+                className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border/70 bg-muted/50">
-                      <ProviderLogo provider={card.id} size={14} className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-semibold">{card.label}</h3>
-                      <p className="text-xs text-muted-foreground">{card.description}</p>
-                    </div>
-                  </div>
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            title="Scan for installed coding agents"
+            disabled={probingPassive}
+            aria-busy={probingPassive}
+            onClick={() => void rescan()}
+            className="h-[35px] shrink-0 gap-1.5 rounded-[6px] px-[13px] text-xs max-[500px]:px-[9px] border-[#303030] bg-[#202020] hover:bg-[#282828]"
+          >
+            <RefreshCw className={cn("size-3.5", probingPassive && "motion-safe:animate-spin")} />
+            Rescan
+          </Button>
+        </div>
+        <p className="mt-2 text-[11px] text-[var(--provider-quiet)]">{PROVIDER_STORAGE_NOTE}</p>
+
+        {matchingItems.length === 0 ? (
+          <p role="status" className="provider-empty py-14 text-center text-[var(--provider-quiet)]">
+            No providers found
+          </p>
+        ) : (
+          groups.map((group) => (
+            <section key={group.name} className="mt-5">
+              <h3 className="mb-1 flex items-center gap-2 border-b pb-2.5 text-xs font-medium text-foreground/80 border-[#292929]">
+                {group.name}
+                <span className="text-[11px] font-normal text-[var(--provider-quiet)]">
+                  {group.items.length}
+                </span>
+              </h3>
+              {group.items.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  data-provider-key={item.key}
+                  onClick={() => openDetail(item.key)}
+                  className="provider-row focus-visible:outline focus-visible:outline-offset-[-1px] focus-visible:outline-ring hover:bg-[#202020]"
+                >
+                  <ProviderSymbol id={item.id} />
+                  <span className="provider-name min-w-0 text-[13px] font-medium tracking-[-0.012em] [overflow-wrap:anywhere]">
+                    {item.name}
+                  </span>
+                  <span className="provider-kind min-w-0 text-xs text-[var(--provider-quiet)] [overflow-wrap:anywhere]">
+                    {item.kind}
+                  </span>
+                  <span
+                    className={cn(
+                      "provider-status flex items-center justify-end gap-[7px] whitespace-nowrap text-xs",
+                      item.connected
+                        ? "provider-status-dot text-foreground/85"
+                        : "text-[var(--provider-quiet)]"
+                    )}
+                  >
+                    {item.status}
+                  </span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="provider-chevron size-3.5 text-muted-foreground"
+                  />
+                </button>
+              ))}
+            </section>
+          ))
+        )}
+      </div>
+
+      {/* Hidden details keep agent sessions and OpenCode editor drafts mounted during navigation. */}
+      {items.map(({ agent, card, id, key, name }) => {
+        const selected = key === detailKey
+        const info = card ? getProviderInfo(card.id) : null
+        const sharedApiKeyHint = info?.hasKey
+          ? info.keyPreview
+          : agent?.authDriver === "opencode"
+            ? sharedOpenCodeProviderNames.join(", ") || null
+            : null
+        const hasSharedApiKey = Boolean(info?.hasKey || sharedApiKeyHint)
+        return (
+          <div
+            key={key}
+            id={selected ? `settings-agent-${agent?.id ?? id}` : undefined}
+            hidden={!selected}
+            className="provider-page provider-detail"
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedKey(null)}
+              className="provider-back -ml-1 inline-flex min-h-7 items-center gap-1 rounded-[5px] px-1 text-xs text-[var(--provider-quiet)] hover:bg-muted hover:text-foreground"
+            >
+              <ChevronLeft className="size-3.5" aria-hidden="true" />
+              All providers
+            </button>
+            <div className="mt-4 mb-5 flex items-start gap-3">
+              <ProviderSymbol id={id} />
+              <div className="min-w-0 space-y-1">
+                <h3
+                  ref={selected ? detailHeadingRef : undefined}
+                  tabIndex={-1}
+                  className="text-[17px] font-medium tracking-tight [overflow-wrap:anywhere]"
+                >
+                  {name}
+                </h3>
+                <p className="text-xs leading-normal text-[var(--provider-quiet)] [overflow-wrap:anywhere]">
+                  {card?.description ?? `${name} runs as an external ACP coding agent in Code.`}
+                </p>
+              </div>
+            </div>
+
+            {card && info && (
+              <section className="key-form space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="mr-auto font-medium">{agent ? "Shared API key" : "API key"}</h4>
                   {info.hasKey && (
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                        <CheckCircle2 className="h-3 w-3" />
+                    <>
+                      <span className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] bg-[#202923] text-[#9abbab]">
+                        <CheckCircle2 className="size-3" />
                         {info.keyPreview}
                       </span>
                       <Button
+                        type="button"
                         variant="ghost"
                         size="sm"
                         onClick={() => void handleClearKey(card.id)}
-                        className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+                        className="h-7 px-2 text-xs text-muted-foreground hover:text-[#d8a5a3]"
                       >
                         Clear
                       </Button>
-                    </div>
+                    </>
                   )}
                 </div>
-
                 {renderApiKeyBlock(card)}
-              </div>
-            )
-          })}
-        </div>
-      </div>
-    </div>
+                <p className="text-[11px] text-[var(--provider-quiet)]">{PROVIDER_STORAGE_NOTE}</p>
+              </section>
+            )}
+
+            {agent && (
+              <section
+                key={agent.id}
+                className={cn("agent-form", card && "mt-5 border-t pt-5 border-[#303030]")}
+              >
+                {renderAcpAgentSection(agent, {
+                  visible: active && selected,
+                  hasSharedApiKey,
+                  sharedApiKeyHint,
+                })}
+              </section>
+            )}
+          </div>
+        )
+      })}
+    </>
   )
 }

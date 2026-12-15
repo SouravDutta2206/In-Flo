@@ -42,7 +42,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
                 type="button"
                 onClick={onStop}
                 aria-label="Stop generation"
-                className="composer-action-highlight flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white transition-colors duration-150 hover:bg-destructive active:scale-95 [&_svg]:pointer-events-none"
+                className="flex h-[30px] w-[30px] shrink-0 cursor-pointer items-center justify-center rounded-[6px] bg-destructive/15 text-error-foreground transition-colors duration-150 hover:bg-destructive/25 [&_svg]:pointer-events-none"
               >
                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
                   <rect x="2" y="2" width="8" height="8" rx="1.5" />
@@ -67,15 +67,22 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
                   }
                   aria-busy={isBusy || undefined}
                   className={cn(
-                    "relative isolate flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full transition-all duration-150 [&_svg]:pointer-events-none",
-                    "enabled:composer-action-highlight enabled:cursor-pointer enabled:bg-message-action enabled:text-message-action-foreground enabled:hover:scale-105 enabled:hover:bg-message-action/90 enabled:active:scale-95",
-                    "disabled:pointer-events-none disabled:bg-foreground/10 disabled:text-muted-foreground disabled:shadow-none"
+                    "relative isolate flex h-[30px] w-[30px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] transition-all duration-150 [&_svg]:pointer-events-none",
+                    "enabled:cursor-pointer enabled:bg-message-action enabled:text-message-action-foreground enabled:hover:bg-message-action/90",
+                    "disabled:pointer-events-none disabled:bg-[#303030] disabled:text-[#aaa]"
                   )}
                 >
                   {isBusy ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : (
-                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 14 14"
+                      fill="none"
+                      aria-hidden="true"
+                      className="h-4 w-4"
+                    >
                       <path
                         d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
                         stroke="currentColor"

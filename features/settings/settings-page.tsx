@@ -1,14 +1,26 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useId, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Download, FolderOpen, HardDrive, KeyRound, Save, SlidersHorizontal, X } from "lucide-react"
+import {
+  Clock,
+  Cpu,
+  Download,
+  FolderOpen,
+  HardDrive,
+  KeyRound,
+  Save,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  X,
+} from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
+import { BrandMark } from "@/components/branding/brand-mark"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Progress } from "@/components/ui/progress"
-import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { useChat } from "@/features/chat/use-chat"
 import { ProvidersTab } from "@/features/settings/providers/providers-tab"
@@ -19,32 +31,113 @@ import { cn } from "@/lib/utils"
 const NAV_ITEMS: Array<{
   id: SettingsTabId
   label: string
-  title: string
   description: string
   icon: typeof KeyRound
 }> = [
   {
     id: "providers",
     label: "Providers",
-    title: "Providers & Coding Agents",
     description: "Configure shared API keys, subscription sign-ins, and external ACP coding agents.",
     icon: KeyRound,
   },
   {
     id: "ollama",
     label: "Local Models",
-    title: "Ollama Local Models",
     description: "Manage your local Ollama endpoint, context window, and downloaded models.",
     icon: HardDrive,
   },
   {
     id: "workspace",
     label: "Workspace & Cache",
-    title: "Workspace & Performance",
     description: "Default project sandbox, tool permissions, and prompt cache retention.",
     icon: SlidersHorizontal,
   },
 ]
+
+const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+const SECTION_CLASS = "space-y-3 border-t py-5 first:border-t-0 first:pt-1.5 border-[#2b2b2b]"
+const FIELD_CLASS = "h-9 min-w-0 rounded-[6px] text-xs border-[#303030] bg-[#1c1c1c]"
+const ACTION_CLASS =
+  "h-9 shrink-0 gap-1.5 rounded-[6px] px-3 text-xs border-[#383838] bg-[#282828] text-[#eeeeee] enabled:hover:bg-[#333333]"
+
+interface SettingsChoice<Value extends string> {
+  id: Value
+  title: string
+  description: string
+}
+
+const APPROVAL_CHOICES: SettingsChoice<ApprovalPolicy>[] = [
+  { id: "ask", title: "Ask first", description: "Allow reads. Ask before writes, edits and commands." },
+  { id: "auto-edits", title: "Allow edits", description: "Allow file edits. Ask before shell commands." },
+  {
+    id: "auto-all",
+    title: "Full auto",
+    description: "Run workspace tools without confirmation inside the existing sandbox.",
+  },
+]
+
+const CACHE_CHOICES: SettingsChoice<CacheRetention>[] = [
+  { id: "short", title: "Standard", description: "Default · 5 min on Anthropic · OpenAI default" },
+  { id: "long", title: "Extended", description: "1 hour on Anthropic · 24 hours on OpenAI" },
+  {
+    id: "none",
+    title: "Disabled",
+    description: "Don't request extended retention (provider caching may still apply).",
+  },
+]
+
+function SettingsFormHeading({
+  icon: Icon,
+  title,
+  description,
+}: {
+  icon: typeof KeyRound
+  title: string
+  description?: string
+}) {
+  return (
+    <div className="min-w-0 space-y-1">
+      <h3 className="flex items-center gap-[9px] text-sm font-medium">
+        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        {title}
+      </h3>
+      {description && (
+        <p className="text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">{description}</p>
+      )}
+    </div>
+  )
+}
+
+function SettingsChoices<Value extends string>({
+  label,
+  choices,
+  value,
+  onSelect,
+}: {
+  label: string
+  choices: SettingsChoice<Value>[]
+  value: NoInfer<Value> | undefined
+  onSelect: (value: NoInfer<Value>) => void
+}) {
+  return (
+    <div role="group" aria-label={label} className="space-y-0.5">
+      {choices.map((choice) => (
+        <button
+          key={choice.id}
+          type="button"
+          aria-pressed={value === choice.id}
+          onClick={() => onSelect(choice.id)}
+          className="settings-choice-row w-full hover:bg-[#1c1c1c] aria-pressed:bg-[#242424]"
+        >
+          <span className="text-[13px] font-medium text-foreground">{choice.title}</span>
+          <span data-choice-desc="" className="text-[11.5px] text-muted-foreground">
+            {choice.description}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
 
 interface SettingsSurfaceProps {
   mode?: "modal" | "page"
@@ -77,8 +170,13 @@ function SettingsSurface({
     },
     [onTabChange]
   )
-  const [ollamaUrl, setOllamaUrl] = useState(settings.ollamaBaseUrl || "http://127.0.0.1:11434")
-  const [defaultWorkspace, setDefaultWorkspace] = useState(settings.defaultWorkspace || "")
+  const descriptionId = useId()
+  const scrollPaneRef = useRef<HTMLDivElement>(null)
+  const [hasVisitedProviders, setHasVisitedProviders] = useState(activeTab === "providers")
+  const [ollamaUrlDraft, setOllamaUrlDraft] = useState<string | null>(null)
+  const [workspaceDraft, setWorkspaceDraft] = useState<string | null>(null)
+  const ollamaUrl = ollamaUrlDraft ?? (settings.ollamaBaseUrl || DEFAULT_OLLAMA_URL)
+  const defaultWorkspace = workspaceDraft ?? (settings.defaultWorkspace || "")
   const [savingId, setSavingId] = useState<string | null>(null)
   const [hasNativePicker, setHasNativePicker] = useState(false)
 
@@ -107,9 +205,9 @@ function SettingsSurface({
   }, [initialTab, mode, setActiveTab])
 
   useEffect(() => {
-    setOllamaUrl(settings.ollamaBaseUrl || "http://127.0.0.1:11434")
-    setDefaultWorkspace(settings.defaultWorkspace || "")
-  }, [settings.ollamaBaseUrl, settings.defaultWorkspace])
+    if (scrollPaneRef.current) scrollPaneRef.current.scrollTop = 0
+    if (activeTab === "providers") setHasVisitedProviders(true)
+  }, [activeTab])
 
   const handleClose = useCallback(() => {
     if (onClose) onClose()
@@ -119,7 +217,7 @@ function SettingsSurface({
   // Close on Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         // Don't close outer modal if an inner Radix Dialog is open
         if (document.querySelector('[role="dialog"][data-state="open"]')) return
         e.preventDefault()
@@ -137,8 +235,11 @@ function SettingsSurface({
   const handleSaveOllamaUrl = async () => {
     setSavingId("ollama")
     try {
-      await updatePreferences({ ollamaBaseUrl: ollamaUrl.trim() || "http://127.0.0.1:11434" })
-      toast.success("Ollama URL saved")
+      const saved = await updatePreferences({ ollamaBaseUrl: ollamaUrl.trim() || DEFAULT_OLLAMA_URL })
+      if (saved) {
+        setOllamaUrlDraft((current) => (current === ollamaUrlDraft ? null : current))
+        toast.success("Ollama URL saved")
+      }
     } finally {
       setSavingId(null)
     }
@@ -147,23 +248,29 @@ function SettingsSurface({
   const handleSaveWorkspace = async () => {
     const trimmed = defaultWorkspace.trim()
     if (!trimmed) return
-    const check = await fetch("/api/workspace", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: trimmed }),
-    })
-    if (!check.ok) {
-      const err = await check.json().catch(() => ({}))
-      toast.error(err.error || "Invalid workspace path")
-      return
+    try {
+      const check = await fetch("/api/workspace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: trimmed }),
+      })
+      if (!check.ok) {
+        const err = await check.json().catch(() => ({}))
+        toast.error(err.error || "Invalid workspace path")
+        return
+      }
+      const { path: validPath } = (await check.json()) as { path: string }
+      if (await updatePreferences({ defaultWorkspace: validPath })) {
+        setWorkspaceDraft((current) => (current === workspaceDraft ? null : current))
+        toast.success("Default workspace updated")
+      }
+    } catch {
+      toast.error("Could not validate the default workspace path")
     }
-    const { path: validPath } = (await check.json()) as { path: string }
-    await updatePreferences({ defaultWorkspace: validPath })
-    toast.success("Default workspace updated")
   }
 
   const handlePullModel = async () => {
-    if (!pullModelName.trim()) return
+    if (isPulling || !pullModelName.trim()) return
     setIsPulling(true)
     setPullProgress(0)
     setPullStatus("Starting download...")
@@ -225,6 +332,45 @@ function SettingsSurface({
   }
 
   const currentNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0]
+  const providersCountLabel = `${configuredProvidersCount} saved API keys + ${enabledAgentsCount} enabled agents`
+
+  const renderCategories = (mobile: boolean) =>
+    NAV_ITEMS.map((item) => {
+      const Icon = item.icon
+      const active = activeTab === item.id
+      return (
+        <button
+          key={item.id}
+          type="button"
+          aria-current={active ? "true" : undefined}
+          onClick={() => setActiveTab(item.id)}
+          className={cn(
+            "flex h-[34px] items-center rounded-[6px] transition-colors",
+            mobile
+              ? "gap-1.5 whitespace-nowrap px-2.5 text-xs max-[500px]:gap-1 max-[500px]:px-1 max-[500px]:text-[11px]"
+              : "w-full gap-2.5 px-2.5 text-left text-[13px]",
+            active
+              ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+              : "hover:bg-sidebar-row-hover hover:text-sidebar-foreground text-[#a0a0a0]"
+          )}
+        >
+          <Icon
+            aria-hidden="true"
+            className={cn("size-4 shrink-0", !active && "text-icon-muted", mobile && "max-[500px]:hidden")}
+          />
+          <span>{item.label}</span>
+          {item.id === "providers" && (
+            <span
+              title={providersCountLabel}
+              className="ml-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground max-[500px]:px-1"
+            >
+              <span aria-hidden="true">{totalActiveProvidersCount}</span>
+              <span className="sr-only">{providersCountLabel}</span>
+            </span>
+          )}
+        </button>
+      )
+    })
 
   return (
     <div
@@ -232,66 +378,23 @@ function SettingsSurface({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) handleClose()
       }}
-      className={cn(
-        "fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6",
-        "bg-black/45 dark:bg-black/65 backdrop-blur-md",
-        "animate-in fade-in-0 duration-150"
-      )}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:px-6 bg-black/65 backdrop-blur-none"
     >
-      {/* T3 Code-inspired Floating Glass Settings Shell */}
       <div
         role="region"
         aria-label="Settings"
-        className={cn(
-          "relative flex h-[min(86vh,760px)] w-full max-w-[960px] flex-col md:flex-row",
-          "overflow-hidden rounded-2xl border border-border/80 bg-card/95 backdrop-blur-xl",
-          "shadow-[0_24px_80px_-24px_rgba(0,0,0,0.65)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]",
-          "animate-in zoom-in-[0.98] duration-150"
-        )}
+        aria-describedby={descriptionId}
+        className="relative flex h-[94dvh] w-full max-w-[910px] flex-col overflow-hidden rounded-[9px] border md:h-[min(90vh,748px)] md:flex-row border-[#303030] bg-[#141414] shadow-none backdrop-blur-none"
       >
-        {/* Left Navigation Rail (Desktop) */}
-        <aside className="hidden md:flex w-56 shrink-0 flex-col border-r border-border/70 bg-sidebar/90 p-3 select-none">
-          <div className="mb-3 flex items-center gap-2 px-2 pt-0.5">
-            <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-foreground text-[10px] font-bold tracking-tight text-background">
-              IF
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
-                Settings
-              </div>
-            </div>
+        <aside className="hidden w-[205px] shrink-0 flex-col border-r px-3 py-4 select-none md:flex border-[#272727] bg-[#111111]">
+          <div className="mb-5 flex h-7 items-center gap-2 px-2">
+            <BrandMark decorative />
+            <span className="text-sm font-semibold tracking-tight text-sidebar-foreground">Settings</span>
           </div>
-
-          <nav className="flex-1 space-y-0.5" aria-label="Settings categories">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon
-              const active = activeTab === item.id
-              const count = item.id === "providers" ? totalActiveProvidersCount : null
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={cn(
-                    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
-                    active
-                      ? "bg-sidebar-row-active font-medium text-sidebar-foreground shadow-[0_0_0_1px_hsl(var(--sidebar-border)/0.85)]"
-                      : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  )}
-                >
-                  <Icon className={cn("h-4 w-4 shrink-0", active ? "text-foreground" : "text-icon-muted")} />
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {count !== null && count > 0 && (
-                    <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      {count}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
+          <nav aria-label="Settings categories" className="space-y-0.5">
+            {renderCategories(false)}
           </nav>
-
-          <div className="mt-auto border-t border-sidebar-border/70 px-2 pt-2.5 text-[11px] text-sidebar-muted-foreground flex items-center justify-between">
+          <div className="mt-auto flex items-center justify-between px-2 pt-2.5 text-[11px] text-sidebar-muted-foreground">
             <span>In-Flo Desktop</span>
             <kbd className="rounded border border-border/80 bg-background/70 px-1.5 py-0.5 font-mono text-[10px]">
               Esc
@@ -299,173 +402,172 @@ function SettingsSurface({
           </div>
         </aside>
 
-        {/* Right Main Pane (Header + Independently Scrollable Body) */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* Mobile Tab Bar */}
-          <div className="flex md:hidden items-center gap-1 overflow-x-auto border-b border-border/70 bg-sidebar/80 px-3 py-2 shrink-0">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon
-              const active = activeTab === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors",
-                    active
-                      ? "bg-sidebar-row-active font-medium text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{item.label}</span>
-                </button>
-              )
-            })}
-          </div>
-
-          {/* Sticky Section Header */}
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-card/80 px-5 py-3.5 backdrop-blur-md">
-            <div className="min-w-0">
-              <h2 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
-                {currentNav.title}
-              </h2>
-              <p className="truncate text-xs text-muted-foreground">{currentNav.description}</p>
-            </div>
+          <nav
+            aria-label="Settings categories"
+            className="flex shrink-0 items-center gap-1 border-b px-3 py-2 max-[500px]:justify-around max-[500px]:gap-0 max-[500px]:px-1.5 md:hidden border-[#272727] bg-[#111111]"
+          >
+            {renderCategories(true)}
+          </nav>
+          <header className="flex h-[49px] shrink-0 items-center justify-between gap-2 px-3.5 pt-1.5 md:h-16 md:px-7 md:pt-2.5 md:pr-5">
+            <h2 className="min-w-0 truncate text-[20px] font-medium tracking-[-0.035em] text-foreground">
+              {currentNav.label}
+            </h2>
+            <p id={descriptionId} className="sr-only">
+              {currentNav.description}
+            </p>
             <button
               type="button"
               onClick={handleClose}
               aria-label="Close settings"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
-              <X className="h-4 w-4" />
+              <X className="size-4" />
             </button>
           </header>
 
-          {/* Scrollable Content Viewport — min-h-0 flex-1 guarantees scrolling! */}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
-            {activeTab === "providers" && <ProvidersTab focusAgentId={focusAgentId} />}
+          <div
+            ref={scrollPaneRef}
+            data-settings-scroll-pane=""
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-2 pb-5 md:px-7 md:pt-2.5 md:pb-6"
+          >
+            {(hasVisitedProviders || activeTab === "providers") && (
+              <div hidden={activeTab !== "providers"}>
+                <ProvidersTab
+                  active={activeTab === "providers"}
+                  focusAgentId={focusAgentId}
+                  scrollPaneRef={scrollPaneRef}
+                />
+              </div>
+            )}
 
             {activeTab === "ollama" && (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold">Ollama Server Endpoint</h3>
-                      <p className="text-xs text-muted-foreground">
-                        Local Ollama models auto-detect streaming, reasoning, and native tool calling.
-                      </p>
-                    </div>
-                    <Badge variant="secondary" className="text-[11px] font-normal">
+              <div className="settings-form">
+                <section className={SECTION_CLASS}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <SettingsFormHeading
+                      icon={Server}
+                      title="Ollama server"
+                      description="Detects streaming, reasoning, and native tool support automatically."
+                    />
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2 py-1 text-[11px] bg-[#222222] text-[#bbbbbb]">
+                      <span aria-hidden="true" className="size-[5px] rounded-full bg-[#98bca9]" />
                       Auto-detected
-                    </Badge>
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Input
+                      aria-label="Ollama server URL"
                       value={ollamaUrl}
-                      onChange={(e) => setOllamaUrl(e.target.value)}
-                      placeholder="http://127.0.0.1:11434"
-                      className="h-8 flex-1 rounded-lg font-mono text-xs"
+                      onChange={(e) => setOllamaUrlDraft(e.target.value)}
+                      placeholder={DEFAULT_OLLAMA_URL}
+                      className={cn(FIELD_CLASS, "flex-1 font-mono")}
                     />
                     <Button
                       size="sm"
+                      variant="outline"
                       onClick={() => void handleSaveOllamaUrl()}
                       disabled={savingId === "ollama"}
-                      className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+                      className={ACTION_CLASS}
                     >
-                      <Save className="h-3.5 w-3.5" />
+                      <Save className="size-3.5" />
                       Save
                     </Button>
                   </div>
-                </div>
+                </section>
 
-                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
-                  <div>
-                    <h3 className="text-sm font-semibold">Context Window (num_ctx)</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Explicitly sets native Ollama context length (capped to each model&apos;s max context)
-                      and keeps KV cache warm across turns.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[8192, 16384, 32768, 65536, 131072].map((ctx) => {
-                      const active = (settings.ollamaNumCtx || 32768) === ctx
-                      return (
-                        <Button
-                          key={ctx}
-                          type="button"
-                          size="sm"
-                          variant={active ? "default" : "outline"}
-                          className="h-7 rounded-lg px-2.5 font-mono text-xs"
-                          onClick={() => {
-                            void updatePreferences({ ollamaNumCtx: ctx })
+                <section className={SECTION_CLASS}>
+                  <SettingsFormHeading
+                    icon={Cpu}
+                    title="Context window"
+                    description="Token limit per request (num_ctx), capped to each model's maximum. Keeps KV cache warm across turns."
+                  />
+                  <div
+                    role="group"
+                    aria-label="Context window"
+                    className="grid grid-cols-5 gap-[3px] rounded-[7px] border p-[3px] border-[#2d2d2d] bg-[#1c1c1c]"
+                  >
+                    {[8192, 16384, 32768, 65536, 131072].map((ctx) => (
+                      <button
+                        key={ctx}
+                        type="button"
+                        aria-pressed={(settings.ollamaNumCtx || 32768) === ctx}
+                        className="h-[30px] min-w-0 rounded-[4px] text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-[#393939] aria-pressed:text-white"
+                        onClick={async () => {
+                          if (await updatePreferences({ ollamaNumCtx: ctx })) {
                             toast.success(`Ollama context window set to ${ctx / 1024}K tokens`)
-                          }}
-                        >
-                          {ctx / 1024}K
-                        </Button>
-                      )
-                    })}
+                          }
+                        }}
+                      >
+                        {ctx / 1024}K
+                      </button>
+                    ))}
                   </div>
-                </div>
+                </section>
 
-                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
-                  <div>
-                    <h3 className="text-sm font-semibold">Pull Ollama Model</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Download models directly into {ollamaUrl}.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
+                <section className={SECTION_CLASS}>
+                  <SettingsFormHeading
+                    icon={Download}
+                    title="Download model"
+                    description={`Destination · ${ollamaUrl}`}
+                  />
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handlePullModel()
+                    }}
+                  >
                     <Input
                       type="text"
+                      aria-label="Model name"
                       value={pullModelName}
                       onChange={(e) => setPullModelName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void handlePullModel()
-                      }}
-                      placeholder="e.g. qwen3:8b, qwen2.5-coder, llama3.2"
-                      className="h-8 flex-1 rounded-lg text-xs"
+                      placeholder="Model name, e.g. qwen3:8b"
+                      className={cn(FIELD_CLASS, "flex-1")}
                       disabled={isPulling}
                     />
                     <Button
+                      type="submit"
                       size="sm"
-                      onClick={() => void handlePullModel()}
+                      variant="outline"
                       disabled={isPulling || !pullModelName.trim()}
-                      className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+                      className={cn(ACTION_CLASS, "max-[500px]:[&_svg]:hidden")}
                     >
-                      <Download className="h-3.5 w-3.5" />
-                      {isPulling ? "Pulling..." : "Pull"}
+                      <Download className="size-3.5" />
+                      {isPulling ? "Downloading…" : "Download"}
                     </Button>
-                  </div>
+                  </form>
                   {isPulling && (
                     <div className="space-y-1.5 pt-1">
-                      <Progress value={pullProgress} />
-                      <p className="text-center text-xs text-muted-foreground">
-                        {pullStatus} {pullProgress > 0 ? `(${pullProgress}%)` : ""}
+                      <Progress value={pullProgress} aria-label="Model download progress" />
+                      <p className="text-center text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                        {pullStatus} ({pullProgress}%)
                       </p>
                     </div>
                   )}
-                </div>
+                </section>
               </div>
             )}
 
             {activeTab === "workspace" && (
-              <div className="space-y-4">
-                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-2.5">
-                  <div>
-                    <h3 className="text-sm font-semibold">Default Workspace Directory</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Filesystem and terminal tools are strictly sandboxed to the active workspace.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
+              <div className="settings-form">
+                <section className={SECTION_CLASS}>
+                  <SettingsFormHeading
+                    icon={FolderOpen}
+                    title="Default folder"
+                    description="File and terminal access stays strictly inside the active workspace."
+                  />
+                  <div
+                    data-settings-field-row={hasNativePicker ? "with-browse" : "default"}
+                    className="flex items-center gap-2"
+                  >
                     <Input
+                      aria-label="Default workspace folder"
                       value={defaultWorkspace}
-                      onChange={(e) => setDefaultWorkspace(e.target.value)}
+                      onChange={(e) => setWorkspaceDraft(e.target.value)}
                       placeholder="D:\Projects\..."
-                      className="h-8 flex-1 rounded-lg font-mono text-xs"
+                      className={cn(FIELD_CLASS, "basis-0 grow font-mono")}
                     />
                     {hasNativePicker && (
                       <Button
@@ -476,142 +578,80 @@ function SettingsSurface({
                           const picked = await window.infloDesktop?.pickDirectory(
                             defaultWorkspace || undefined
                           )
-                          if (picked) setDefaultWorkspace(picked)
+                          if (picked) setWorkspaceDraft(picked)
                         }}
-                        className="h-8 shrink-0 gap-1.5 rounded-lg text-xs"
+                        className={ACTION_CLASS}
                       >
-                        <FolderOpen className="h-3.5 w-3.5" />
+                        <FolderOpen className="size-3.5" />
                         Browse
                       </Button>
                     )}
                     <Button
                       size="sm"
+                      variant="outline"
                       onClick={() => void handleSaveWorkspace()}
-                      className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
+                      className={ACTION_CLASS}
                     >
-                      <Save className="h-3.5 w-3.5" />
+                      <Save className="size-3.5" />
                       Save
                     </Button>
                   </div>
-                </div>
+                </section>
 
-                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
-                  <div>
-                    <h3 className="text-sm font-semibold">Tool Approval Policy</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Controls confirmation prompts for file writes, edits, and terminal commands.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    {(
-                      [
-                        {
-                          id: "ask",
-                          title: "Ask Before Changes",
-                          desc: "Reads auto-run; writes, edits, and shell commands ask first.",
-                        },
-                        {
-                          id: "auto-edits",
-                          title: "Auto-Approve Edits",
-                          desc: "File edits run automatically; shell commands still ask.",
-                        },
-                        {
-                          id: "auto-all",
-                          title: "Full Auto (Sandboxed)",
-                          desc: "All workspace tools execute without confirmation prompts.",
-                        },
-                      ] as Array<{ id: ApprovalPolicy; title: string; desc: string }>
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => void updatePreferences({ approvalPolicy: opt.id })}
-                        className={cn(
-                          "rounded-xl border p-3 text-left transition-all space-y-1",
-                          settings.approvalPolicy === opt.id
-                            ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                            : "border-border/80 hover:bg-muted/35"
-                        )}
-                      >
-                        <div className="text-xs font-semibold">{opt.title}</div>
-                        <p className="text-[11px] leading-relaxed text-muted-foreground">{opt.desc}</p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <section className={SECTION_CLASS}>
+                  <SettingsFormHeading icon={ShieldCheck} title="Tool permissions" />
+                  <SettingsChoices
+                    label="Tool permissions"
+                    choices={APPROVAL_CHOICES}
+                    value={settings.approvalPolicy}
+                    onSelect={(approvalPolicy) => void updatePreferences({ approvalPolicy })}
+                  />
+                </section>
 
-                <div className="rounded-xl border border-border/80 bg-background/60 p-4 space-y-3">
-                  <div>
-                    <h3 className="text-sm font-semibold">Prompt Cache Retention (Built-in Agent)</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Keeps multi-turn Code prefixes hot in Anthropic/OpenAI caches. Long (1h) avoids cold
-                      re-prefills across pauses.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    {(
-                      [
-                        {
-                          id: "short",
-                          title: "Short (Default · 5m)",
-                          desc: "Standard Anthropic 5-minute & OpenAI cache TTL.",
-                        },
-                        {
-                          id: "long",
-                          title: "Long (1h Extended)",
-                          desc: "Extended 1h Anthropic / 24h OpenAI cache retention.",
-                        },
-                        {
-                          id: "none",
-                          title: "Disabled",
-                          desc: "Do not request extended provider cache retention.",
-                        },
-                      ] as Array<{ id: CacheRetention; title: string; desc: string }>
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          void updatePreferences({ cacheRetention: opt.id })
-                          toast.success(`Prompt cache retention set to ${opt.id}`)
-                        }}
-                        className={cn(
-                          "rounded-xl border p-3 text-left transition-all space-y-1",
-                          (settings.cacheRetention || "short") === opt.id
-                            ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                            : "border-border/80 hover:bg-muted/35"
-                        )}
-                      >
-                        <div className="text-xs font-semibold">{opt.title}</div>
-                        <p className="text-[11px] leading-relaxed text-muted-foreground">{opt.desc}</p>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 bg-muted/25 px-3 py-2.5">
-                    <div className="space-y-0.5">
-                      <Label htmlFor="idle-compaction" className="cursor-pointer text-xs font-medium">
-                        Idle Pre-Expiry Compaction
+                <section className={SECTION_CLASS}>
+                  <SettingsFormHeading
+                    icon={Clock}
+                    title="Prompt cache"
+                    description="Retention for the built-in Code agent."
+                  />
+                  <SettingsChoices
+                    label="Prompt cache"
+                    choices={CACHE_CHOICES}
+                    value={settings.cacheRetention || "short"}
+                    onSelect={async (cacheRetention) => {
+                      if (await updatePreferences({ cacheRetention })) {
+                        toast.success(`Prompt cache retention set to ${cacheRetention}`)
+                      }
+                    }}
+                  />
+                  <div
+                    data-idle-compaction-row=""
+                    className="mt-5 flex items-center justify-between gap-4 border-t pt-[18px] border-[#2b2b2b]"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <Label htmlFor="idle-compaction" className="cursor-pointer text-[13px] font-medium">
+                        Compact idle threads
                       </Label>
-                      <p className="text-[11px] text-muted-foreground">
-                        Automatically compacts built-in Code threads above 70% context just before cache TTL
-                        expires while input tokens are still cached.
+                      <p className="text-xs text-muted-foreground">
+                        Automatically compacts idle built-in Code threads above 70% context just before cache
+                        expiry.
                       </p>
                     </div>
                     <Switch
                       id="idle-compaction"
                       checked={Boolean(settings.idleCompactionEnabled)}
-                      onCheckedChange={(checked) => {
-                        void updatePreferences({ idleCompactionEnabled: checked })
-                        toast.success(
-                          checked
-                            ? "Idle pre-expiry compaction enabled"
-                            : "Idle pre-expiry compaction disabled"
-                        )
+                      onCheckedChange={async (checked) => {
+                        if (await updatePreferences({ idleCompactionEnabled: checked })) {
+                          toast.success(
+                            checked
+                              ? "Idle pre-expiry compaction enabled"
+                              : "Idle pre-expiry compaction disabled"
+                          )
+                        }
                       }}
                     />
                   </div>
-                </div>
+                </section>
               </div>
             )}
           </div>
@@ -621,7 +661,7 @@ function SettingsSurface({
   )
 }
 
-/** Floating Settings Modal mounted over the live blurred workspace. */
+/** Floating Settings Modal mounted over the live workspace. */
 export function SettingsModal() {
   const open = useSettingsModalStore((s) => s.open)
   const activeTab = useSettingsModalStore((s) => s.activeTab)

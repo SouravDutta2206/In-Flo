@@ -53,7 +53,7 @@ export const UserMessageRow = memo(function UserMessageRow({
 
   return (
     <div
-      className="group flex flex-col items-end gap-1 pb-4"
+      className="group flex flex-col items-end gap-[3px] pb-0"
       data-timeline-row-kind="message"
       data-message-role="user"
       data-message-id={message.id}
@@ -61,7 +61,7 @@ export const UserMessageRow = memo(function UserMessageRow({
       <div
         data-user-message-bubble=""
         className={cn(
-          "relative min-w-0 rounded-2xl bg-message p-3 text-message-foreground break-words",
+          "relative min-w-0 p-3 text-message-foreground break-words rounded-[9px] bg-[#212121]",
           isEditing ? "w-full" : "max-w-[80%]"
         )}
       >
@@ -116,7 +116,7 @@ export const UserMessageRow = memo(function UserMessageRow({
         >
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="cursor-default text-xs text-muted-foreground tabular-nums">
+              <span className="cursor-default tabular-nums text-[11px] text-[#8d8d8d]">
                 {formatDayAwareTimestamp(message.createdAt)}
               </span>
             </TooltipTrigger>

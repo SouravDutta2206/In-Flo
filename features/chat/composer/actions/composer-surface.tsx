@@ -24,7 +24,11 @@ function Shell({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
 
 function Host({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div data-slot="composer-host" className={cn("relative z-10 w-full rounded-2xl", className)} {...props} />
+    <div
+      data-slot="composer-host"
+      className={cn("relative z-10 w-full rounded-[10px]", className)}
+      {...props}
+    />
   )
 }
 
@@ -40,7 +44,8 @@ function BannerDock({ className, ...props }: React.HTMLAttributes<HTMLDivElement
     <div
       data-slot="composer-banner-dock"
       className={cn(
-        "relative z-0 mx-auto -mb-[calc(1rem+1px)] flex w-[calc(100%-2*var(--chat-composer-drawer-inset))] items-end gap-1.5 empty:hidden",
+        "relative z-0 mx-auto mb-0 flex w-[calc(100%-2*var(--chat-composer-drawer-inset))] items-end gap-1.5 empty:hidden",
+        "has-[>[data-slot=composer-banner-column]:not(:empty)]:-mb-3 has-[>[data-composer-shoulder-tab]]:-mb-3",
         className
       )}
       {...props}
@@ -68,7 +73,8 @@ const BannerSurface = React.forwardRef<
       data-composer-banner-surface="attached"
       data-variant={variant}
       className={cn(
-        "composer-banner-surface relative isolate rounded-t-2xl pb-[calc(1rem+1px)] text-xs",
+        "composer-banner-surface relative isolate pb-3 text-xs rounded-t-[9px] border-[#323232] shadow-none",
+        "data-[variant=info]:border-info/35 data-[variant=warning]:border-warning/35 data-[variant=error]:border-destructive/35",
         className
       )}
       {...props}

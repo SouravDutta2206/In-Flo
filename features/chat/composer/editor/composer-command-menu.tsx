@@ -404,7 +404,7 @@ function CommandRow({
       onMouseDown={(e) => e.preventDefault()}
       onClick={onSelect}
       className={cn(
-        "flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors",
+        "flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs transition-colors rounded-md",
         isActive ? "bg-accent text-accent-foreground" : "text-foreground/90 hover:bg-accent/60"
       )}
     >
@@ -494,7 +494,7 @@ export function ComposerCommandMenu({
   }, [activeItemId])
 
   return (
-    <div className="pointer-events-auto absolute inset-x-0 bottom-[calc(100%-1rem-1px)] z-[5] mx-auto w-[calc(100%-2*var(--chat-composer-drawer-inset))]">
+    <div className="pointer-events-auto absolute inset-x-0 bottom-[calc(100%-0.75rem)] z-[5] mx-auto w-[calc(100%-2*var(--chat-composer-drawer-inset))]">
       <ComposerBanner.Surface
         ref={listRef}
         data-composer-command-drawer="true"

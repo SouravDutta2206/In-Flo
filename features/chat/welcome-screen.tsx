@@ -92,13 +92,15 @@ export function WelcomeScreen({ onSentenceClick }: WelcomeScreenProps) {
 
   return (
     <div className="flex flex-col items-center justify-center flex-1 py-8">
-      <div className="w-full max-w-xl space-y-6">
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 text-2xs font-mono uppercase tracking-wider text-muted-foreground">
+      <div data-welcome-block="" className="w-full space-y-5">
+        <div>
+          <div className="flex items-center gap-1.5 text-xs font-normal text-[#929292]">
             {activeSpace === "code" ? (
               <>
-                <Code2 className="h-3.5 w-3.5" />
-                <span>Code Space{activeProject ? ` · ${activeProject.name}` : ""}</span>
+                <Code2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 break-words">
+                  Code Space{activeProject ? ` · ${activeProject.name}` : ""}
+                </span>
               </>
             ) : (
               <>
@@ -107,7 +109,7 @@ export function WelcomeScreen({ onSentenceClick }: WelcomeScreenProps) {
               </>
             )}
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+          <h1 className="mt-2.5 text-[clamp(24px,3.2cqw,32px)] font-medium leading-[1.26] tracking-[-0.04em] text-foreground">
             {activeSpace === "code" ? "What are we building?" : "How can I help you today?"}
           </h1>
         </div>
@@ -120,12 +122,13 @@ export function WelcomeScreen({ onSentenceClick }: WelcomeScreenProps) {
               <button
                 key={id}
                 type="button"
+                aria-pressed={selected}
                 onClick={() => setActiveCategory(selected ? null : id)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium border transition-colors",
+                  "inline-flex items-center gap-[7px] h-[31px] px-[11px] rounded-[5px] text-xs font-normal border transition-colors",
                   selected
-                    ? "bg-foreground text-background border-foreground"
-                    : "bg-card text-muted-foreground border-border hover:text-foreground hover:bg-accent"
+                    ? "bg-foreground text-background border-foreground hover:bg-foreground/90"
+                    : "border-border bg-transparent text-[#bababa] hover:text-white hover:bg-[#252525] hover:border-[#393939]"
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -136,15 +139,18 @@ export function WelcomeScreen({ onSentenceClick }: WelcomeScreenProps) {
         </div>
 
         {/* Suggestion list */}
-        <div className="divide-y divide-border/60 border border-border/80 rounded-lg bg-card/50 overflow-hidden">
+        <div className="divide-y divide-[#232323]">
           {prompts.map((prompt) => (
             <button
               key={prompt}
               type="button"
               onClick={() => onSentenceClick(prompt)}
-              className="w-full text-left px-3.5 py-2.5 text-xs sm:text-[13px] text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors"
+              className="flex min-h-[44px] w-full items-center justify-between gap-4 px-1.5 py-2.5 text-left text-[13px] text-muted-foreground transition-colors hover:text-[#f4f4f4]"
             >
-              {prompt}
+              <span className="min-w-0 break-words">{prompt}</span>
+              <span aria-hidden="true" className="shrink-0 opacity-60">
+                ↗
+              </span>
             </button>
           ))}
         </div>

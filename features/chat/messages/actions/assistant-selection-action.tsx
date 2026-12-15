@@ -157,7 +157,7 @@ export function AssistantSelectionAction({
       type="button"
       size="sm"
       variant="outline"
-      className="fixed z-40 h-8 select-none gap-1.5 bg-popover px-2.5 text-xs text-popover-foreground shadow-md"
+      className="fixed z-40 h-8 select-none gap-1.5 bg-popover px-2.5 text-xs text-popover-foreground border border-[#363636] shadow-none"
       tabIndex={-1}
       disabled={tooLong}
       aria-label={tooLong ? "Selection is too long to cite" : "Cite selection in composer"}

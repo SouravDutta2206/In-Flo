@@ -302,7 +302,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg p-0 gap-0 bg-popover border-border rounded-xl shadow-2xl overflow-hidden [&>button:last-of-type]:hidden">
+      <DialogContent className="max-w-lg p-0 gap-0 bg-popover overflow-hidden border-[#363636] rounded-[9px] shadow-none [&>button:last-of-type]:hidden">
         <DialogTitle className="sr-only">Command Palette & Thread Search</DialogTitle>
 
         {mode === "add-project" ? (
@@ -345,7 +345,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="Search all threads & messages, or run a command..."
-                className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground outline-none"
               />
               <kbd className="px-1.5 py-0.5 rounded bg-muted text-3xs font-mono text-muted-foreground border border-border/60">
                 ESC
@@ -368,23 +368,21 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   return (
                     <div key={item.id}>
                       {showGroup && (
-                        <div className="px-2.5 pt-2 pb-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-                          {item.group}
-                        </div>
+                        <div className="px-2.5 pt-2 pb-1 text-[11px] text-muted-foreground">{item.group}</div>
                       )}
                       <button
                         type="button"
                         onMouseEnter={() => setSelectedIndex(idx)}
                         onClick={item.onSelect}
                         className={cn(
-                          "w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors",
+                          "flex min-h-8 w-full items-center justify-between gap-2.5 rounded-[5px] px-2.5 py-1.5 text-left transition-colors",
                           selected ? "bg-accent text-foreground" : "text-foreground/85 hover:bg-accent/50"
                         )}
                       >
                         <div className="flex items-start gap-2.5 min-w-0 flex-1">
                           <Icon className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
                           <div className="min-w-0 flex-1">
-                            <div className="text-xs font-medium truncate">{item.label}</div>
+                            <div className="truncate text-[13px] font-medium">{item.label}</div>
                             {item.description && (
                               <div className="text-2xs text-muted-foreground truncate mt-0.5">
                                 {item.description}

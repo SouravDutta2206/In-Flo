@@ -89,7 +89,7 @@ export function ComposerStashBadge({
         onPointerDown={(e) => e.preventDefault()}
         onClick={onToggleMenu}
         className={cn(
-          "inline-flex h-6 items-center gap-1.5 rounded-xl px-2 text-xs transition-colors duration-200",
+          "inline-flex h-6 items-center gap-1.5 px-2 text-xs transition-colors duration-200 rounded-md",
           menuOpen
             ? "pointer-events-none text-foreground"
             : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
@@ -168,7 +168,7 @@ export function ComposerStashMenu({
   }, [entries, highlightedEntry, onClose, onDelete, onRestore])
 
   return (
-    <div className="pointer-events-auto absolute inset-x-0 bottom-[calc(100%-1rem-1px)] z-[5] mx-auto w-[calc(100%-2*var(--chat-composer-drawer-inset))]">
+    <div className="pointer-events-auto absolute inset-x-0 bottom-[calc(100%-0.75rem)] z-[5] mx-auto w-[calc(100%-2*var(--chat-composer-drawer-inset))]">
       <ComposerBanner.Surface
         ref={drawerRef}
         data-composer-stash-drawer="true"
@@ -178,7 +178,7 @@ export function ComposerStashMenu({
           type="button"
           onPointerDown={(e) => e.preventDefault()}
           onClick={onClose}
-          className="flex h-7 w-full items-center gap-1.5 rounded-xl px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+          className="flex h-7 w-full items-center gap-1.5 px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground rounded-md"
         >
           <Bookmark className="h-3 w-3 shrink-0" />
           <span className="flex-1 text-left">Stash</span>

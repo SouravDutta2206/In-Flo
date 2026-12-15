@@ -14,7 +14,7 @@ import {
   fileBreadcrumbParent,
   fileBreadcrumbs,
   type FileBreadcrumb,
-} from "@/features/workspace/explorer/file-path"
+} from "@/features/workspace/explorer/explorer-model"
 import { cn } from "@/lib/utils"
 
 interface BreadcrumbEntry {
@@ -119,7 +119,7 @@ function FolderContentsMenu({
       <DropdownMenuContent
         align="start"
         side="bottom"
-        className="w-60 max-h-80 overflow-y-auto bg-popover border-border p-1"
+        className="w-60 max-h-80 overflow-y-auto bg-popover p-1 border-[#363636] shadow-none"
         onKeyDown={(e) => {
           if (e.key === "ArrowLeft" && canGoBack && parentPath !== null) {
             e.preventDefault()

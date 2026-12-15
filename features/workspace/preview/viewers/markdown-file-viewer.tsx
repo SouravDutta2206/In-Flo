@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
 import { MarkdownPre } from "@/components/files/code-block"
-import { dirnameOfPath } from "@/features/workspace/explorer/file-path"
+import { dirnameOfPath } from "@/features/workspace/explorer/explorer-model"
 
 const REMARK_BASE = [remarkGfm]
 const REMARK_MATH = [remarkGfm, remarkMath]
@@ -125,7 +125,7 @@ export const MarkdownFileViewer = memo(function MarkdownFileViewer({
 
   return (
     <div className="min-h-0 flex-1 overflow-auto bg-background">
-      <article className="prose prose-sm dark:prose-invert max-w-3xl mx-auto px-6 py-5 prose-pre:p-0 prose-pre:bg-transparent prose-code:before:content-none prose-code:after:content-none">
+      <article className="prose prose-sm prose-invert max-w-3xl mx-auto px-6 py-5 prose-pre:p-0 prose-pre:bg-transparent prose-code:before:content-none prose-code:after:content-none">
         <ReactMarkdown
           remarkPlugins={hasMath ? REMARK_MATH : REMARK_BASE}
           rehypePlugins={hasMath ? REHYPE_MATH : undefined}

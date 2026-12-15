@@ -23,6 +23,7 @@ interface AgentAuthenticationSectionProps {
   onAuthChanged: (succeeded?: boolean) => void
   hasSharedApiKey?: boolean
   sharedApiKeyHint?: string | null
+  visible?: boolean
 }
 
 function redactEmail(email: string): string {
@@ -41,6 +42,7 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
   onAuthChanged,
   hasSharedApiKey = false,
   sharedApiKeyHint = null,
+  visible = true,
 }: AgentAuthenticationSectionProps) {
   const [authState, setAuthState] = useState<AgentAuthState | null>(null)
   const [selectedMethodId, setSelectedMethodId] = useState<string>(agent.authMethodId || "")
@@ -320,22 +322,22 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
         : "Sign in"
 
   return (
-    <div className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3">
+    <div className="min-w-0 space-y-3 rounded-[7px] border p-3 border-[#2b2b2b] bg-[#181818]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs [overflow-wrap:anywhere]">
           {status?.status === "authenticated" ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+            <CheckCircle2 className="size-4 shrink-0 text-[#9abbab]" />
           ) : (
             <KeyRound className="h-4 w-4 text-muted-foreground" />
           )}
           <span className="font-medium">Authentication:</span>
           {status?.status === "authenticated" ? (
-            <span className="text-emerald-600 dark:text-emerald-400">
+            <span className="min-w-0 text-[#9abbab]">
               {status.email ? (
                 <button
                   type="button"
                   onClick={() => setRevealEmail((v) => !v)}
-                  className="underline decoration-dotted underline-offset-2"
+                  className="min-w-0 text-left underline decoration-dotted underline-offset-2"
                   title="Click to reveal or hide email"
                 >
                   Signed in as {revealEmail ? status.email : redactEmail(status.email)}
@@ -349,9 +351,10 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {!isFlowActive && methods.length > 1 && (
             <select
+              aria-label="Authentication method"
               value={selectedMethodId}
               disabled={requiresInstalledCli}
               onChange={(e) => {
@@ -360,7 +363,7 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
                   setAuthState((prev) => (prev ? { ...prev, phase: "idle", message: null } : prev))
                 }
               }}
-              className="h-7 rounded-md border border-border bg-background px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-7 min-w-0 max-w-full rounded-[5px] border px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50 border-[#333333] bg-[#1e1e1e]"
             >
               {methods.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -406,7 +409,7 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
                   size="sm"
                   variant="ghost"
                   disabled={submitting}
-                  className="h-7 gap-1 text-xs text-destructive hover:text-destructive"
+                  className="h-7 gap-1 text-xs text-[#d8a5a3] hover:text-[#d8a5a3]"
                   onClick={() => setLogoutDialogOpen(true)}
                 >
                   <LogOut className="h-3.5 w-3.5" />
@@ -419,21 +422,24 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
       </div>
 
       {!isFlowActive && isCredentialsMethod && sharedApiKeyHint && hasSharedApiKey ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
           Shares saved API key ({sharedApiKeyHint}) — account sign-in stays isolated when switching modes.
         </p>
       ) : (
         !isFlowActive &&
         selectedMethod?.description && (
-          <p className="text-[11px] text-muted-foreground">{selectedMethod.description}</p>
+          <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+            {selectedMethod.description}
+          </p>
         )
       )}
 
       {showAuthMessage && authState?.message && (
         <div
+          role={authState.phase === "failed" ? "alert" : "status"}
           className={
             authState.phase === "failed"
-              ? "flex items-center gap-1.5 text-xs text-destructive"
+              ? "flex items-center gap-1.5 text-xs text-[#d8a5a3]"
               : authState.phase === "verifying" || authState.phase === "starting"
                 ? "flex items-center gap-1.5 text-xs text-muted-foreground"
                 : "text-xs text-muted-foreground"
@@ -443,13 +449,13 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           )}
           {authState.phase === "failed" && <ShieldAlert className="h-3.5 w-3.5 shrink-0" />}
-          <span className="whitespace-pre-wrap">{authState.message}</span>
+          <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{authState.message}</span>
         </div>
       )}
 
       {/* Polymorphic Interaction UI */}
       {interaction?.type === "browser" && (
-        <div className="space-y-2 rounded-md border border-border bg-background p-3">
+        <div className="space-y-2 rounded-[6px] border p-3 border-[#303030] bg-[#141414]">
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
@@ -488,6 +494,9 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
             >
               <Input
                 type={agent.authDriver === "claude" ? "password" : "text"}
+                aria-label={
+                  agent.authDriver === "claude" ? "One-time sign-in code" : "Sign-in code or callback URL"
+                }
                 value={callbackInput}
                 onChange={(e) => setCallbackInput(e.target.value)}
                 placeholder={
@@ -495,13 +504,13 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
                     ? "Paste one-time sign-in code..."
                     : "Paste sign-in code or callback URL..."
                 }
-                className="h-8 text-xs"
+                className="h-8 min-w-0 text-xs border-[#333333]"
               />
               <Button
                 type="submit"
                 size="sm"
                 disabled={submitting || !callbackInput.trim()}
-                className="h-8 text-xs"
+                className="h-8 min-w-0 text-xs border-[#333333]"
               >
                 Submit
               </Button>
@@ -511,11 +520,13 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
       )}
 
       {interaction?.type === "deviceCode" && (
-        <div className="space-y-2 rounded-md border border-border bg-background p-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] text-muted-foreground">One-time verification code</p>
-              <p className="select-all font-mono text-lg font-semibold tracking-widest">
+        <div className="space-y-2 rounded-[6px] border p-3 border-[#303030] bg-[#141414]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+                One-time verification code
+              </p>
+              <p className="select-all font-mono text-lg font-semibold tracking-widest [overflow-wrap:anywhere]">
                 {interaction.userCode}
               </p>
             </div>
@@ -547,7 +558,7 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
 
       {interaction?.type === "credentials" && (
         <form
-          className="space-y-2.5 rounded-md border border-border bg-background p-3"
+          className="space-y-2.5 rounded-[6px] border p-3 border-[#303030] bg-[#141414]"
           onSubmit={(e) => {
             e.preventDefault()
             void handleSubmitCredentials(interaction.id)
@@ -558,10 +569,11 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
               <Label className="text-xs">{field.label}</Label>
               <Input
                 type={field.secret ? "password" : "text"}
+                aria-label={field.label}
                 value={credentialValues[field.name] || ""}
                 onChange={(e) => setCredentialValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
                 autoComplete="off"
-                className="h-8 text-xs"
+                className="h-8 min-w-0 text-xs border-[#333333]"
               />
             </div>
           ))}
@@ -575,6 +587,7 @@ export const AgentAuthenticationSection = memo(function AgentAuthenticationSecti
         <AgentAuthTerminal
           output={interaction.output}
           outputOffset={interaction.outputOffset}
+          visible={visible}
           onSendInput={async (data) => {
             if (!authState?.flowId) return
             const res = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/auth/respond`, {

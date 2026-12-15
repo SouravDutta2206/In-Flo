@@ -23,22 +23,22 @@ const SEVERITY_STYLE: Record<LogSeverity, { label: string; row: string; badge: s
   error: {
     label: "Error",
     row: "bg-red-500/[0.07]",
-    badge: "bg-red-500/15 text-red-800 dark:text-red-300",
+    badge: "bg-red-500/15 text-red-300",
   },
   warn: {
     label: "Warn",
     row: "bg-amber-500/[0.08]",
-    badge: "bg-amber-500/15 text-amber-900 dark:text-amber-300",
+    badge: "bg-amber-500/15 text-amber-300",
   },
   info: {
     label: "Info",
     row: "bg-sky-500/5",
-    badge: "bg-sky-500/15 text-sky-800 dark:text-sky-300",
+    badge: "bg-sky-500/15 text-sky-300",
   },
   debug: {
     label: "Debug",
     row: "bg-violet-500/5",
-    badge: "bg-violet-500/15 text-violet-800 dark:text-violet-300",
+    badge: "bg-violet-500/15 text-violet-300",
   },
   other: {
     label: "Other",
@@ -51,7 +51,7 @@ function HighlightedLine({ text, matcher }: { text: string; matcher: RegExp | nu
   if (!matcher) return text
   return text.split(matcher).map((part, index) =>
     index % 2 === 1 ? (
-      <mark key={index} className="rounded-sm bg-yellow-400/40 text-inherit dark:bg-yellow-400/25">
+      <mark key={index} className="rounded-sm text-inherit bg-yellow-400/25">
         {part}
       </mark>
     ) : (

@@ -153,7 +153,7 @@ const ALERT_META: Record<
   important: {
     label: "Important",
     icon: MessageSquareWarning,
-    colorClass: "text-purple-500 dark:text-purple-400",
+    colorClass: "text-purple-400",
   },
   warning: { label: "Warning", icon: AlertTriangle, colorClass: "text-warning-foreground" },
   caution: { label: "Caution", icon: OctagonAlert, colorClass: "text-error-foreground" },

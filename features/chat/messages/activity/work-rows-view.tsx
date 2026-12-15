@@ -37,7 +37,7 @@ export const ThoughtWorkRow = memo(function ThoughtWorkRow({
       onClick={() => setExpanded((v) => !v)}
       icon={<Lightbulb className={cn("h-3.5 w-3.5", isLive && "text-foreground/80")} />}
       label={
-        <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
+        <p className="flex min-w-0 w-full items-baseline gap-1.5 text-[13px]">
           <span
             className={cn("min-w-0 flex-1 truncate", isLive ? "live-tool-shine" : "text-secondary-label")}
           >
@@ -56,7 +56,7 @@ export const ThoughtWorkRow = memo(function ThoughtWorkRow({
       trailing={
         <>
           {durationLabel ? (
-            <span className="text-2xs tabular-nums text-muted-foreground/75">{durationLabel}</span>
+            <span className="text-2xs tabular-nums text-muted-foreground">{durationLabel}</span>
           ) : null}
           <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
             <ChevronRight
@@ -129,7 +129,7 @@ export const ToolWorkRow = memo(function ToolWorkRow({
       onClick={hasExpandableDetail ? () => setExpanded((v) => !v) : undefined}
       icon={getToolIcon(part, inProgress)}
       label={
-        <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
+        <p className="flex min-w-0 w-full items-baseline gap-1.5 text-[13px]">
           <span
             className={cn(
               "min-w-0 truncate",
@@ -178,7 +178,7 @@ export const ToolWorkRow = memo(function ToolWorkRow({
       trailing={
         <>
           {durationLabel ? (
-            <span className="text-2xs tabular-nums text-muted-foreground/75">{durationLabel}</span>
+            <span className="text-2xs tabular-nums text-muted-foreground">{durationLabel}</span>
           ) : null}
           {hasExpandableDetail ? (
             <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">

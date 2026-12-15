@@ -9,7 +9,7 @@ export default [
     rules: { "@next/next/no-html-link-for-pages": "error", "@next/next/no-async-client-component": "error" },
   },
   {
-    files: ["{app,server,shared,features,components,hooks,providers,lib,tests}/**/*.{ts,tsx}"],
+    files: ["{app,server,shared,features,components,hooks,lib,tests}/**/*.{ts,tsx}"],
     languageOptions: { parser, parserOptions: { projectService: true } },
     plugins: { "react-hooks": hooks, "@typescript-eslint": ts },
     rules: {

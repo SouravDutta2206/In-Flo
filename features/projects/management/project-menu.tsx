@@ -133,7 +133,7 @@ export function SidebarProjectMenu({
           title="New thread"
           aria-label="New thread"
           className={cn(
-            "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[5px] text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             open && "bg-sidebar-row-hover text-sidebar-foreground"
           )}
         >
@@ -146,14 +146,14 @@ export function SidebarProjectMenu({
         align="start"
         sideOffset={8}
         className={cn(
-          "p-0 bg-popover border border-border rounded-xl shadow-xl overflow-hidden transition-[width] duration-150",
+          "p-0 bg-popover border overflow-hidden transition-[width] duration-150 border-[#363636] rounded-[8px] shadow-none",
           mode === "add" ? "w-[28rem] max-w-[calc(100vw-2rem)]" : "w-[19rem]"
         )}
       >
         {mode === "list" ? (
           <div className="flex flex-col">
             {/* Search input */}
-            <div className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
+            <div className="flex h-9 items-center gap-2.5 border-b border-border/70 px-[9px]">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               <input
                 ref={searchRef}
@@ -162,7 +162,7 @@ export function SidebarProjectMenu({
                 onKeyDown={handleSearchKeyDown}
                 placeholder="Search projects..."
                 aria-label="Search projects"
-                className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
             </div>
 
@@ -185,7 +185,7 @@ export function SidebarProjectMenu({
                         onMouseEnter={() => setHighlightIdx(idx)}
                         onClick={() => void activateItem(item)}
                         className={cn(
-                          "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
+                          "flex min-h-8 w-full items-center gap-2.5 rounded-[5px] px-[9px] py-1.5 text-left text-[13px] transition-colors",
                           isHighlighted
                             ? "bg-accent text-accent-foreground"
                             : "text-foreground/90 hover:bg-accent/70"
@@ -205,7 +205,7 @@ export function SidebarProjectMenu({
                         onMouseEnter={() => setHighlightIdx(idx)}
                         onClick={() => void activateItem(item)}
                         className={cn(
-                          "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
+                          "flex min-h-8 w-full items-center gap-2.5 rounded-[5px] px-[9px] py-1.5 text-left text-[13px] transition-colors",
                           isHighlighted
                             ? "bg-accent text-accent-foreground"
                             : "text-foreground/90 hover:bg-accent/70"
@@ -214,7 +214,9 @@ export function SidebarProjectMenu({
                         <MessageSquareDashed className="h-4 w-4 shrink-0 text-muted-foreground" />
                         <div className="min-w-0 flex-1">
                           <div className="font-medium truncate">No project</div>
-                          <div className="text-3xs text-muted-foreground truncate">Incognito · not saved</div>
+                          <div className="truncate text-[11px] text-muted-foreground">
+                            Incognito · not saved
+                          </div>
                         </div>
                       </button>
                     )
@@ -229,7 +231,7 @@ export function SidebarProjectMenu({
                         onMouseEnter={() => setHighlightIdx(idx)}
                         onClick={() => void activateItem(item)}
                         className={cn(
-                          "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
+                          "flex min-h-8 w-full items-center gap-2.5 rounded-[5px] px-[9px] py-1.5 text-left text-[13px] transition-colors",
                           isHighlighted
                             ? "bg-accent text-accent-foreground"
                             : "text-foreground/90 hover:bg-accent/70"
@@ -240,10 +242,10 @@ export function SidebarProjectMenu({
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span className="truncate font-medium">{item.project.name}</span>
                             {isCurrent && (
-                              <span className="shrink-0 text-3xs text-muted-foreground">Current</span>
+                              <span className="shrink-0 text-[11px] text-muted-foreground">Current</span>
                             )}
                           </div>
-                          <div className="truncate font-mono text-3xs text-muted-foreground">
+                          <div className="truncate font-mono text-[11px] text-muted-foreground">
                             {item.project.rootPath}
                           </div>
                         </div>

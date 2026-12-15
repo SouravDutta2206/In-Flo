@@ -34,10 +34,14 @@ export function ComposerQueuedTurnsStrip({
   }
 
   return (
-    <div className="mb-2 rounded-xl border border-border/80 bg-muted/40 px-3 py-2 text-xs">
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-medium text-muted-foreground">
-          {queueHeld ? <Pause className="h-3 w-3 text-amber-500" /> : <Clock className="h-3 w-3 text-info" />}
+    <div className="mb-2 border px-3 py-2 text-xs rounded-[8px] border-[#323232] bg-card">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 font-medium text-muted-foreground">
+          {queueHeld ? (
+            <Pause className="h-3 w-3 shrink-0 text-warning-foreground" />
+          ) : (
+            <Clock className="h-3 w-3 shrink-0 text-info-foreground" />
+          )}
           <span>
             {queued.length} queued message{queued.length > 1 ? "s" : ""}
             {queueHeld ? " (paused)" : " — will run after current turn"}
@@ -57,14 +61,14 @@ export function ComposerQueuedTurnsStrip({
         )}
       </div>
 
-      <div className="space-y-1">
+      <div className="max-h-36 space-y-1 overflow-y-auto overscroll-contain">
         {queued.map((item, idx) => {
           const isEditing = editingId === item.id
           return (
-            <div key={item.id} className="flex items-center gap-2 rounded-lg bg-background/70 px-2.5 py-1.5">
+            <div key={item.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-background">
               <span className="text-[10px] font-mono text-muted-foreground">{idx + 1}.</span>
               {isEditing ? (
-                <div className="flex flex-1 items-center gap-1">
+                <div className="flex min-w-0 flex-1 items-center gap-1">
                   <ComposerPromptEditor
                     autoFocus="end"
                     ariaLabel="Edit queued message"
@@ -78,19 +82,21 @@ export function ComposerQueuedTurnsStrip({
                         setEditingId(null)
                       }
                     }}
-                    className="min-w-0 max-h-24 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-xs focus-within:ring-1 focus-within:ring-ring"
+                    className="min-w-0 max-h-24 flex-1 rounded border bg-background px-1.5 py-0.5 text-xs focus-within:ring-1 focus-within:ring-ring border-[#323232]"
                   />
                   <button
                     type="button"
+                    aria-label="Save queued message edit"
                     onClick={save}
-                    className="rounded p-1 text-emerald-500 hover:bg-accent"
+                    className="shrink-0 rounded p-1 text-success-foreground hover:bg-accent"
                   >
                     <Check className="h-3 w-3" />
                   </button>
                   <button
                     type="button"
+                    aria-label="Cancel queued message edit"
                     onClick={() => setEditingId(null)}
-                    className="rounded p-1 text-muted-foreground hover:bg-accent"
+                    className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent"
                   >
                     <X className="h-3 w-3" />
                   </button>

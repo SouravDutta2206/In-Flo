@@ -37,12 +37,12 @@ import {
 import { FileBreadcrumbs } from "@/features/workspace/explorer/file-breadcrumbs"
 import { FileBrowserPanel } from "@/features/workspace/explorer/file-browser-panel"
 import { FileEntryIcon } from "@/components/files/file-entry-icon"
-import { FileExplorerPane } from "@/features/workspace/explorer/file-explorer-pane"
+import { FileExplorerPane } from "@/features/workspace/explorer/explorer-tree"
 import { OpenInPicker as OpenInFilePicker } from "@/features/workspace/external-editors/open-in-picker"
 import { renderRegisteredFileViewer } from "@/features/workspace/preview/file-viewer-registry"
 import { ToolbarIconButton } from "@/features/workspace/preview/viewer-chrome"
 import { CodeFileViewer } from "@/features/workspace/preview/viewers/code-file-viewer"
-import { retainedBreadcrumbTrail } from "@/features/workspace/explorer/file-path"
+import { retainedBreadcrumbTrail } from "@/features/workspace/explorer/explorer-model"
 import { cn } from "@/lib/utils"
 
 const EXPLORER_OPEN_KEY = "inflo:file-explorer-open"
@@ -454,10 +454,10 @@ export function FilePreviewPanel({
       : null
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[#141414]">
       {/* Single-row h-10 FilePreviewPanel Subheader */}
       {showsHeader && (
-        <div className="flex h-10 min-h-10 shrink-0 items-center gap-1.5 border-b border-border/60 bg-background px-3 select-none">
+        <div className="flex h-10 min-h-10 shrink-0 items-center gap-1.5 border-b px-3 select-none border-[#292929] bg-[#141414]">
           {/* Left: Interactive Breadcrumbs (or bank file label) */}
           <div
             ref={breadcrumbScrollRef}
@@ -560,7 +560,9 @@ export function FilePreviewPanel({
       )}
 
       {file?.notice && (
-        <p className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground">{file.notice}</p>
+        <p className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground border-[#292929]">
+          {file.notice}
+        </p>
       )}
 
       {/* Main Split Body: File Content (left) + Docked Resizable FileExplorerPane (right) */}
@@ -568,7 +570,7 @@ export function FilePreviewPanel({
         {/* File viewer body (hidden when browsing standalone Files or folder) */}
         <div className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}>
           {file?.truncated && file.canLoadFull && isRendered && (
-            <div className="flex justify-between border-b px-3 py-2 text-xs">
+            <div className="flex justify-between border-b px-3 py-2 text-xs border-[#292929]">
               Partial preview
               <button
                 className="underline"
@@ -585,7 +587,7 @@ export function FilePreviewPanel({
             file.size !== undefined &&
             file.size <= 128 * 1024 * 1024 && (
               <button
-                className="border-b p-2 text-xs underline"
+                className="border-b p-2 text-xs underline border-[#292929]"
                 onClick={() => setLargeUrl(largeUrl === cacheBustedRawUrl ? undefined : cacheBustedRawUrl)}
               >
                 {largeUrl === cacheBustedRawUrl
@@ -612,7 +614,7 @@ export function FilePreviewPanel({
               <button
                 type="button"
                 onClick={() => void loadFile(false)}
-                className="rounded-md border border-border bg-background px-2.5 py-1 text-foreground transition-colors hover:bg-accent"
+                className="rounded-md border px-2.5 py-1 text-foreground transition-colors border-[#303030] bg-[#141414] hover:bg-[#252525]"
               >
                 Try again
               </button>

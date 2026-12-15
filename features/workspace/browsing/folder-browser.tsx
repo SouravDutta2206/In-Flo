@@ -481,9 +481,9 @@ export function FolderBrowser({
   const inputEndPaddingClass = willCreateProjectPath ? "pr-36" : hasHighlightedBrowseItem ? "pr-32" : "pr-24"
 
   return (
-    <div className={cn("flex flex-col bg-popover text-popover-foreground", className)}>
+    <div className={cn("flex flex-col text-popover-foreground bg-[#141414]", className)}>
       {/* Top path input bar with inline trailing submit button (T3 Code CommandPalette style) */}
-      <div className="relative flex items-center border-b border-border/80">
+      <div className="relative flex items-center border-b border-[#292929]">
         <div className="flex items-center pl-2.5 text-muted-foreground shrink-0">
           {onBack ? (
             <button
@@ -529,7 +529,7 @@ export function FolderBrowser({
           title={`${activeSubmitLabel} (${submitShortcutLabel})`}
           aria-label={`${activeSubmitLabel} (${submitShortcutLabel})`}
           className={cn(
-            "absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-2xs font-medium text-foreground shadow-xs transition-colors",
+            "absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs font-medium text-foreground transition-colors border-[#303030] bg-[#1d1d1d] shadow-none",
             "hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-45"
           )}
         >
@@ -609,7 +609,7 @@ export function FolderBrowser({
                     className={cn(
                       "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
                       isHighlighted
-                        ? "bg-accent text-accent-foreground"
+                        ? "text-accent-foreground bg-[#252525]"
                         : "text-foreground/90 hover:bg-accent/60"
                     )}
                   >
@@ -637,7 +637,7 @@ export function FolderBrowser({
                   className={cn(
                     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
                     isHighlighted
-                      ? "bg-accent text-accent-foreground"
+                      ? "text-accent-foreground bg-[#252525]"
                       : "text-foreground/90 hover:bg-accent/60"
                   )}
                 >
@@ -651,7 +651,7 @@ export function FolderBrowser({
       </div>
 
       {/* Footer keyboard hints + native file manager action (T3 Code CommandFooter style) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-muted/30 px-2.5 py-1.5 text-3xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-2.5 py-1.5 text-3xs text-muted-foreground border-[#292929] bg-[#141414]">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className="inline-flex items-center gap-1">
             <kbd className="inline-flex h-4 items-center rounded border border-border/70 bg-background px-1 font-mono text-[10px]">

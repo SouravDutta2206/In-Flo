@@ -146,9 +146,9 @@ export const DiffSurface = memo(function DiffSurface({ workspaceRoot, onOpenFile
   }
 
   return (
-    <div className="flex flex-col h-full bg-background">
+    <div className="flex flex-col h-full bg-[#141414]">
       {/* T3 Code single-row Diff toolbar */}
-      <div className="flex items-center justify-between gap-2 h-10 px-3 border-b border-border/70 bg-background shrink-0 select-none">
+      <div className="flex items-center justify-between gap-2 h-10 px-3 border-b shrink-0 select-none border-[#292929] bg-[#141414]">
         {/* Left: Changes + branch */}
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-semibold text-foreground shrink-0">Changes</span>
@@ -198,7 +198,7 @@ export const DiffSurface = memo(function DiffSurface({ workspaceRoot, onOpenFile
           <div
             role="group"
             aria-label="Diff layout"
-            className="inline-flex items-center rounded-md border border-border/80 bg-muted/40 p-0.5 mx-0.5"
+            className="inline-flex items-center rounded-md border p-0.5 mx-0.5 border-[#292929] bg-[#191919]"
           >
             <button
               type="button"
@@ -209,7 +209,7 @@ export const DiffSurface = memo(function DiffSurface({ workspaceRoot, onOpenFile
               className={cn(
                 "h-6 w-6 inline-flex items-center justify-center rounded-[5px] transition-colors",
                 layout === "unified"
-                  ? "bg-accent text-foreground shadow-xs"
+                  ? "text-foreground bg-[#252525] shadow-none"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -224,7 +224,7 @@ export const DiffSurface = memo(function DiffSurface({ workspaceRoot, onOpenFile
               className={cn(
                 "h-6 w-6 inline-flex items-center justify-center rounded-[5px] transition-colors",
                 layout === "split"
-                  ? "bg-accent text-foreground shadow-xs"
+                  ? "text-foreground bg-[#252525] shadow-none"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >

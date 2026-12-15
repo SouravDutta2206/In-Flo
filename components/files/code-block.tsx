@@ -130,13 +130,13 @@ const MarkdownCodeBlock = memo(function MarkdownCodeBlock({
   return (
     <div
       className={cn(
-        "chat-markdown-codeblock relative overflow-hidden rounded-lg border border-border/75 bg-secondary dark:border-border/65 dark:bg-code",
+        "chat-markdown-codeblock relative overflow-hidden border rounded-[7px] border-[#292929] bg-code",
         className
       )}
       data-wrap={wrap ? "true" : "false"}
       data-language={normalizedLang || "text"}
     >
-      <div className="chat-markdown-codeblock-header flex h-8 items-center justify-between gap-2 border-b border-border/45 px-3 select-none">
+      <div className="chat-markdown-codeblock-header flex h-8 items-center justify-between gap-2 border-b px-3 select-none border-[#292929] bg-[#141414]">
         <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
           <FileEntryIcon pathValue={iconHint} kind="file" className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{displayTitle}</span>

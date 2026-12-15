@@ -101,8 +101,8 @@ function SortableTab({ surface, active, dirty, onActivate, onClose, onContextMen
       className={cn(
         "group/tab relative isolate flex items-center gap-1 h-7 pl-1.5 pr-2 rounded-md text-xs font-medium select-none cursor-pointer shrink-0 max-w-[164px] transition-colors",
         active
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
+          ? "text-foreground bg-[#252525]"
+          : "text-muted-foreground hover:text-foreground hover:bg-[#212121]",
         isDragging && "opacity-75 z-30"
       )}
     >
@@ -270,7 +270,7 @@ export function RightPanelTabs({
   const hasToRight = ctxIdx !== -1 && ctxIdx < surfaces.length - 1
 
   return (
-    <div className="h-12 flex items-center justify-between gap-1 px-2 border-b border-border/80 bg-background shrink-0 select-none">
+    <div className="h-12 flex items-center justify-between gap-1 px-2 border-b shrink-0 select-none border-[#292929] bg-[#141414]">
       {/* Left overflow scroll chevron */}
       {scrollState.hasOverflow && (
         <button
@@ -332,7 +332,7 @@ export function RightPanelTabs({
       )}
 
       {/* Right actions: + launcher & collapse */}
-      <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-border/60">
+      <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-[#292929]">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -344,7 +344,7 @@ export function RightPanelTabs({
               <Plus className="h-3.5 w-3.5" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52 bg-popover border-border">
+          <DropdownMenuContent align="end" className="w-52 bg-popover border-[#363636] shadow-none">
             {space === "code" && (
               <>
                 <DropdownMenuItem
@@ -400,7 +400,7 @@ export function RightPanelTabs({
           role="menu"
           onPointerDown={(e) => e.stopPropagation()}
           style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-50 w-48 rounded-lg border border-border bg-popover p-1 shadow-xl text-xs text-popover-foreground"
+          className="fixed z-50 w-48 rounded-lg border bg-popover p-1 text-xs text-popover-foreground border-[#363636] shadow-none"
         >
           {contextMenu.surface.kind === "file" && (
             <>

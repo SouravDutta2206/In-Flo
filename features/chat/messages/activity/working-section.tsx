@@ -46,7 +46,7 @@ const LiveActivityPreview = memo(function LiveActivityPreview({
   let rowContent: React.ReactNode
   if (part.type === "thinking") {
     rowContent = (
-      <span className="flex min-w-0 items-center gap-2 text-sm text-secondary-label">
+      <span className="flex min-w-0 items-center gap-2 text-secondary-label text-[13px]">
         <Lightbulb className="h-3.5 w-3.5 shrink-0 text-icon-muted" />
         <span className="truncate">{firstMeaningfulLine(part.text) || "Thinking..."}</span>
       </span>
@@ -54,7 +54,7 @@ const LiveActivityPreview = memo(function LiveActivityPreview({
   } else {
     const { verb, target } = formatToolActionLabel(part, isToolRunning)
     rowContent = (
-      <span className="flex min-w-0 items-center gap-2 text-sm text-secondary-label">
+      <span className="flex min-w-0 items-center gap-2 text-secondary-label text-[13px]">
         <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-icon-muted">
           {getToolIcon(part, isToolRunning)}
         </span>
@@ -244,13 +244,13 @@ export const WorkingSection = memo(function WorkingSection({
 
   return (
     <div className="mb-1.5" data-working-section="">
-      <div className="border-b border-border/60 pb-2 pt-0.5">
+      <div className="pt-0.5 pb-[1px]">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
-            className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 py-0.5 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 py-0.5 text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 text-[13px]"
           >
             <WorkingHeaderLabel
               isActivelyWorking={isActivelyWorking}
@@ -261,7 +261,7 @@ export const WorkingSection = memo(function WorkingSection({
               activeStartupStatus={isActivelyWorking ? activeStartupStatus : null}
             />
             {summaryText ? (
-              <span className="truncate text-xs text-muted-foreground/75">· {summaryText}</span>
+              <span className="truncate text-xs text-muted-foreground">· {summaryText}</span>
             ) : null}
             {expanded ? (
               <ChevronDown className="h-3.5 w-3.5 shrink-0" />

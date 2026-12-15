@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react"
-import { useTheme } from "next-themes"
 import { Check, Copy, Download, Maximize2, Minus, Plus, RotateCcw } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
@@ -13,7 +12,7 @@ interface MermaidDiagramProps {
   className?: string
 }
 
-type RenderResult = { code: string; theme: string; svg?: string; error?: string }
+type RenderResult = { code: string; svg?: string; error?: string }
 
 let renderQueue = Promise.resolve()
 let renderId = 0
@@ -50,15 +49,13 @@ export function MermaidDiagram({
   compact = false,
   className,
 }: MermaidDiagramProps) {
-  const { resolvedTheme } = useTheme()
-  const theme = resolvedTheme === "dark" ? "dark" : "default"
   const [result, setResult] = useState<RenderResult>()
   const [zoom, setZoom] = useState(1)
   const [position, setPosition] = useState(origin)
   const [fullscreen, setFullscreen] = useState(false)
   const [copyStatus, setCopyStatus] = useState("")
   const drag = useRef<{ x: number; y: number; pointerId: number } | null>(null)
-  const current = result?.code === code && result.theme === theme ? result : undefined
+  const current = result?.code === code ? result : undefined
   const svgUrl = current?.svg
     ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(current.svg)}`
     : undefined
@@ -77,16 +74,15 @@ export function MermaidDiagram({
           startOnLoad: false,
           securityLevel: "strict",
           suppressErrorRendering: true,
-          theme,
+          theme: "dark",
           htmlLabels: false,
         })
         const { svg } = await mermaid.render(`inflo-mermaid-${++renderId}`, code)
-        if (active) setResult({ code, theme, svg })
+        if (active) setResult({ code, svg })
       } catch (error) {
         if (active) {
           setResult({
             code,
-            theme,
             error: error instanceof Error ? error.message : "Check the Mermaid syntax and try again.",
           })
         }
@@ -95,7 +91,7 @@ export function MermaidDiagram({
     return () => {
       active = false
     }
-  }, [code, theme])
+  }, [code])
 
   useEffect(() => {
     setZoom(1)
@@ -145,7 +141,7 @@ export function MermaidDiagram({
       <div
         className={cn(
           "flex shrink-0 flex-wrap items-center gap-0.5",
-          !inDialog && "border-b border-border/60 px-2 py-1"
+          !inDialog && "border-b border-[#292929] bg-[#141414] px-2 py-1"
         )}
       >
         {!compact && !inDialog && <span className="mr-auto truncate px-1 text-xs font-medium">{title}</span>}
@@ -239,7 +235,7 @@ export function MermaidDiagram({
     <div
       className={cn(
         "flex min-h-0 min-w-0 flex-col overflow-hidden bg-background",
-        compact ? "my-2 rounded-lg border border-border/70" : "flex-1",
+        compact ? "my-2 rounded-[7px] border border-[#292929]" : "flex-1",
         className
       )}
     >
@@ -248,7 +244,7 @@ export function MermaidDiagram({
       <Dialog open={fullscreen} onOpenChange={setFullscreen}>
         <DialogContent
           aria-describedby={undefined}
-          className="flex h-[95vh] w-[96vw] max-w-none flex-col gap-1 p-3"
+          className="flex h-[95vh] w-[96vw] max-w-none flex-col gap-1 border-[#292929] bg-[#141414] p-3 shadow-none"
         >
           <DialogTitle className="truncate pr-9 text-sm">{title}</DialogTitle>
           {renderToolbar(true)}

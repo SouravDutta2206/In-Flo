@@ -19,15 +19,15 @@ export function ComposerQueuedSteerBanner({ items, onRecall, onRemove }: Compose
   return (
     <TooltipProvider delayDuration={300}>
       <ComposerBanner.Surface variant="info" data-composer-queued-steer-banner="true" className="px-3 pt-2">
-        <div className={single ? "flex items-center gap-2" : "space-y-1"}>
-          <div className="flex shrink-0 items-center gap-1.5 font-medium text-primary">
+        <div className={single ? "flex flex-wrap items-center gap-x-2 gap-y-1" : "space-y-1"}>
+          <div className="flex shrink-0 items-center gap-1.5 font-medium text-info-foreground">
             <CornerDownRight className="h-3.5 w-3.5" aria-hidden="true" />
             Steering
             <span className="tabular-nums text-muted-foreground">
               {single ? "·" : `(${items.length} queued)`}
             </span>
           </div>
-          <ul className="max-h-28 min-w-0 flex-1 space-y-0.5 overflow-y-auto">
+          <ul className="max-h-28 min-w-0 flex-1 basis-32 space-y-0.5 overflow-y-auto overscroll-contain">
             {items.map((item) => {
               const preview = citationsForPreview(item.content)
               return (

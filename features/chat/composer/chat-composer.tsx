@@ -929,7 +929,6 @@ export function ChatComposer({
               />
             )}
 
-            {/* Main Composer Glass Card */}
             <div
               data-chat-composer-surface="true"
               onDragEnter={handleDragEnter}
@@ -937,9 +936,10 @@ export function ChatComposer({
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
               className={cn(
-                "composer-surface relative z-10 rounded-2xl transition-[background-color,box-shadow,border-color] duration-200",
-                isDragOver && "bg-accent/45 ring-1 ring-inset ring-primary/70",
-                isChatSpace && deepResearch && "ring-1 ring-inset ring-primary/45"
+                "composer-surface relative z-10 transition-[background-color,box-shadow,border-color] duration-200 rounded-[10px] border-[#323232] focus-within:border-[#494949]",
+                isChatSpace && deepResearch && "ring-1 ring-inset ring-info/35",
+                isDragOver &&
+                  "bg-accent/45 ring-inset ring-primary/70 border-[#507885] ring-0 focus-within:border-[#507885]"
               )}
             >
               {/* Prompt Editor Body */}
@@ -978,10 +978,10 @@ export function ChatComposer({
                 </p>
               )}
 
-              {/* T3 Code Footer Bar: Left Attach (+ Chat-only toggles) | Right Model + Permissions + Circular Send/Stop */}
+              {/* Composer toolbar */}
               <div
                 data-chat-composer-footer="true"
-                className="flex min-w-0 flex-nowrap items-center justify-between gap-2 px-2 pb-2"
+                className="flex min-w-0 items-center justify-between gap-2 px-2 pb-2 flex-wrap"
               >
                 {/* Left actions */}
                 <div className="flex min-w-0 items-center gap-1">
@@ -1050,7 +1050,7 @@ export function ChatComposer({
                       {selectedDocumentBanks.length > 0 ? (
                         <div
                           onClick={onBankIndicatorClick}
-                          className="group inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[var(--control-radius)] bg-primary/12 px-2 text-xs font-medium text-primary transition-colors hover:bg-primary/18"
+                          className="group inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-2 text-xs font-medium transition-colors h-[29px] rounded-[5px] bg-[#303030] text-[#f4f4f4] hover:bg-accent"
                         >
                           <button
                             type="button"
@@ -1088,10 +1088,10 @@ export function ChatComposer({
                   )}
                 </div>
 
-                {/* Right actions: Unified Model Selector (built-in + enabled ACP agents) + Circular Send/Stop */}
+                {/* Model selector and primary actions */}
                 <div
                   data-chat-composer-actions="right"
-                  className="flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1.5"
+                  className="flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1.5 ml-auto max-w-full"
                 >
                   <ModelSelector
                     align="end"

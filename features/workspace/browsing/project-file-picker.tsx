@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { CornerDownLeft, Loader2, Search } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { FileEntryIcon } from "@/components/files/file-entry-icon"
-import { HighlightedFuzzyText } from "@/features/workspace/explorer/highlighted-fuzzy-text"
+import { HighlightedFuzzyText } from "@/features/workspace/explorer/explorer-tree"
 import { cn } from "@/lib/utils"
 
 interface PickerEntry {
@@ -107,11 +107,11 @@ export function ProjectFilePicker({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg p-0 gap-0 bg-popover border-border rounded-xl shadow-2xl overflow-hidden [&>button:last-of-type]:hidden">
+      <DialogContent className="max-w-lg p-0 gap-0 overflow-hidden rounded-[9px] border-[#363636] bg-[#141414] shadow-none [&>button:last-of-type]:hidden">
         <DialogTitle className="sr-only">Quick Open File</DialogTitle>
 
         {/* Search input */}
-        <div className="flex items-center gap-2 px-3.5 h-11 border-b border-border/80">
+        <div className="flex items-center gap-2 px-3.5 h-11 border-b border-[#292929]">
           {loading ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
           ) : (
@@ -175,8 +175,8 @@ export function ProjectFilePicker({
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => selectItem(entry)}
                     className={cn(
-                      "w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-lg text-left transition-colors",
-                      selected ? "bg-accent text-foreground" : "text-foreground/85 hover:bg-accent/50"
+                      "w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 text-left transition-colors rounded-[6px]",
+                      selected ? "text-foreground bg-[#252525]" : "text-foreground/85 hover:bg-accent/50"
                     )}
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -208,7 +208,7 @@ export function ProjectFilePicker({
         </div>
 
         {/* Footer hint matching T3 Code */}
-        <div className="flex items-center justify-between px-3.5 py-2 border-t border-border/60 bg-muted/20 text-3xs text-muted-foreground">
+        <div className="flex items-center justify-between px-3.5 py-2 border-t text-3xs text-muted-foreground border-[#292929] bg-[#141414]">
           <span>↑↓ Navigate · ↵ Open file</span>
           <span className="font-mono">Ctrl+P</span>
         </div>

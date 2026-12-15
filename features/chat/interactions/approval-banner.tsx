@@ -38,23 +38,23 @@ export function ComposerPendingApprovalBanner({
   return (
     <ComposerBanner.Surface variant="warning" className="px-3 pt-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-          <div className="min-w-0 flex-1 truncate text-xs text-foreground">
+        <div className="flex min-w-0 flex-1 basis-48 items-start gap-2">
+          <ShieldAlert className="mt-px h-4 w-4 shrink-0 text-warning-foreground" aria-hidden="true" />
+          <div className="min-w-0 flex-1 break-words text-xs text-foreground">
             <span className="font-medium">Permission required:</span>{" "}
             <span className="font-mono text-2xs text-foreground/90">{toolName}</span>
             {summary && <span className="ml-1.5 text-muted-foreground">· {summary}</span>}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex max-w-full flex-wrap items-center gap-1">
           <Button
             type="button"
             size="sm"
             variant="ghost"
             disabled={submitting}
             onClick={() => void handleDecision("deny")}
-            className="h-6 gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+            className="h-6 gap-1 rounded-md px-2 text-2xs hover:bg-destructive/15 hover:text-destructive text-error-foreground"
           >
             <X className="h-3 w-3" />
             <span>Deny</span>

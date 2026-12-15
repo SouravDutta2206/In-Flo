@@ -3,7 +3,7 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { formatDistanceToNowStrict } from "date-fns"
-import { Check, ChevronDown, GitBranch, Loader2, Pin, Undo2 } from "lucide-react"
+import { Check, ChevronDown, GitBranch, Loader2, MessageCircle, Pin, Undo2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { resolveModelLogoPath } from "@/components/branding/model-logos"
 import type { Thread } from "@/shared/contracts/threads"
@@ -83,7 +83,7 @@ export function SidebarContextMenu({ position, items, onClose }: SidebarContextM
         top: coords ? coords.top : position.y,
         zIndex: 120,
       }}
-      className="min-w-[11.5rem] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl select-none"
+      className="min-w-[11.5rem] select-none rounded-lg border bg-popover p-1 text-popover-foreground border-[#363636] shadow-none"
       onContextMenu={(e) => e.preventDefault()}
     >
       {items.map((item) => (
@@ -98,7 +98,7 @@ export function SidebarContextMenu({ position, items, onClose }: SidebarContextM
               item.onSelect()
             }}
             className={cn(
-              "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors disabled:pointer-events-none disabled:opacity-40",
+              "flex min-h-7 w-full items-center gap-2.5 rounded-[5px] px-[9px] py-1.5 text-left text-xs transition-colors disabled:pointer-events-none disabled:opacity-40",
               item.destructive
                 ? "text-error-foreground hover:bg-destructive/12"
                 : "text-popover-foreground hover:bg-accent"
@@ -142,7 +142,7 @@ function LastModelLogo({ logoSrc }: { logoSrc: string | null }) {
       src={logoSrc}
       alt=""
       aria-hidden="true"
-      className="h-3.5 w-3.5 shrink-0 object-contain opacity-65 transition-opacity group-hover/sidebar-row:opacity-90"
+      className="h-3.5 w-3.5 shrink-0 object-contain transition-opacity group-hover/sidebar-row:opacity-90 brightness-0 invert opacity-90"
     />
   )
 }
@@ -249,9 +249,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
         onContextMenu(e, thread)
       }}
       className={cn(
-        "group/sidebar-row relative flex w-full cursor-pointer flex-col rounded-md px-2 py-1.5 text-left outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/sidebar-row relative flex min-h-[32px] w-full cursor-pointer flex-col rounded-[6px] px-[9px] py-1.5 text-left outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         isSelected
-          ? "bg-sidebar-row-active text-sidebar-foreground font-medium shadow-[0_0_0_1px_hsl(var(--sidebar-border)/0.75)]"
+          ? "bg-sidebar-row-active text-sidebar-foreground font-medium shadow-none"
           : isSettled
             ? "text-secondary-label hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             : "text-sidebar-foreground/85 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
@@ -260,7 +260,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
       {/* Settled / Archive rows show top-left project text */}
       {isSettled && projectName && (
         <div className="mb-0.5 flex items-center gap-1 min-w-0">
-          <span className="truncate text-3xs font-medium text-sidebar-muted-foreground">{projectName}</span>
+          <span className="truncate text-[10.5px] font-medium text-[#969696]">{projectName}</span>
         </div>
       )}
 
@@ -274,6 +274,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
           )
         ) : thread.pinned && !isSettled ? (
           <Pin className="h-3 w-3 shrink-0 text-sidebar-muted-foreground/75" />
+        ) : variant === "chat" ? (
+          <MessageCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#818181]" />
         ) : null}
 
         <div className="min-w-0 flex-1">
@@ -293,12 +295,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
                   onCancelRename()
                 }
               }}
-              className="w-full rounded bg-background px-1.5 py-0.5 text-xs text-foreground outline-none ring-1 ring-ring"
+              className="w-full rounded bg-background px-1.5 py-0.5 text-[13px] tracking-[-0.013em] text-foreground outline-none ring-1 ring-ring"
             />
           ) : (
             <span
               className={cn(
-                "block truncate text-[13px] leading-snug",
+                "block truncate text-[13px] leading-snug tracking-[-0.013em]",
                 isSelected && "text-sidebar-foreground"
               )}
             >
@@ -327,7 +329,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
         {/* Right slot: relative time swaps on hover to T3 Code's single Settle / Un-settle button */}
         {!isRenaming && (
           <div className="relative ml-auto flex h-5 min-w-[1.75rem] shrink-0 items-center justify-end">
-            <span className="text-2xs tabular-nums text-sidebar-muted-foreground/80 transition-opacity group-hover/sidebar-row:opacity-0">
+            <span className="text-[10px] tabular-nums transition-opacity group-hover/sidebar-row:opacity-0 text-[#818181]">
               {ageLabel}
             </span>
 
@@ -362,9 +364,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
 
       {/* Second metadata line (Code space): last edited branch (left) + last model logo (right) */}
       {showSecondLine && (
-        <div className="mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 text-2xs text-secondary-label">
+        <div className="mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 text-[10.5px] text-[#969696]">
           {branch ? (
-            <span className="inline-flex min-w-0 flex-1 items-center gap-1 truncate font-mono text-3xs text-secondary-label">
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1 truncate font-mono">
               <GitBranch className="h-2.5 w-2.5 shrink-0 text-icon-muted" />
               <span className="truncate">{branch}</span>
             </span>
@@ -394,7 +396,7 @@ export function SettledSectionHeader({ count, expanded, onToggle }: SettledSecti
       type="button"
       aria-expanded={expanded}
       onClick={onToggle}
-      className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[5px] px-[9px] text-left text-[11px] font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
       <span className="min-w-0 truncate">Settled</span>
       <span aria-hidden="true" className="h-px min-w-2 flex-1 invisible" />

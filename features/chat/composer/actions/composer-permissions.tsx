@@ -74,13 +74,13 @@ export function ComposerPermissionsSection({
   }
 
   return (
-    <div data-composer-permissions="" className="grid w-72 gap-1.5 px-2.5 py-2">
+    <div data-composer-permissions="" className="grid w-72 max-w-[calc(100vw-2rem)] gap-1.5 px-2.5 py-2">
       <div className="text-xs font-medium text-muted-foreground">Permissions</div>
       <div
         role="radiogroup"
         aria-label="Permissions"
         onKeyDown={handleKeyDown}
-        className="flex rounded-lg bg-input/50 p-0.5"
+        className="flex p-0.5 rounded-md bg-muted"
       >
         {PERMISSION_MODE_OPTIONS.map((option) => {
           const OptionIcon = option.icon
@@ -104,10 +104,10 @@ export function ComposerPermissionsSection({
                 onSelectComplete?.()
               }}
               className={cn(
-                "flex h-6 flex-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors",
+                "flex flex-1 cursor-pointer items-center justify-center outline-none transition-colors h-[29px] rounded-[5px] text-[#aeaeae]",
                 "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 checked
-                  ? "bg-background/90 text-foreground shadow-xs dark:bg-accent"
+                  ? "bg-[#303030] text-[#f4f4f4] shadow-none"
                   : "hover:bg-accent/60 hover:text-foreground"
               )}
             >
@@ -177,7 +177,7 @@ export function ComposerPermissionsTab({
                 data-composer-permissions-trigger="true"
                 aria-label={`Permissions: ${current.label}`}
                 aria-expanded={isOpen}
-                className={cn("ps-1.5", isOpen && "bg-accent text-foreground", className)}
+                className={cn("ps-1.5", isOpen && "bg-[#303030] text-[#f4f4f4]", className)}
               >
                 <ComposerControlIcon
                   icon={current.icon}
@@ -198,7 +198,7 @@ export function ComposerPermissionsTab({
         side="top"
         align={align}
         sideOffset={8}
-        className="w-auto rounded-xl border border-border bg-popover p-0 shadow-xl"
+        className="w-auto border bg-popover p-0 rounded-[8px] border-[#363636] shadow-none"
       >
         <ComposerPermissionsSection
           policy={policy}

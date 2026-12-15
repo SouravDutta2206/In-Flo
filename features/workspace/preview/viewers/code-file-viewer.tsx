@@ -371,7 +371,7 @@ export const CodeFileViewer = memo(function CodeFileViewer({
 
       {/* Docked In-File Find bar */}
       {findOpen && (
-        <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-border/70 bg-background shrink-0">
+        <div className="flex items-center gap-1.5 px-3 py-1.5 border-b shrink-0 border-[#292929] bg-[#141414]">
           <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
           <input
             ref={findInputRef}
@@ -558,7 +558,7 @@ export const CodeFileViewer = memo(function CodeFileViewer({
         </div>
 
         {hasMoreLines && (
-          <div className="sticky left-0 flex items-center justify-between gap-2 px-3 py-2 border-t border-border/60 bg-background/95 text-2xs">
+          <div className="sticky left-0 flex items-center justify-between gap-2 px-3 py-2 border-t text-2xs border-[#292929] bg-[#141414]">
             <span className="text-muted-foreground tabular-nums">
               Showing {visibleCount.toLocaleString()} of {totalLines.toLocaleString()} lines
             </span>

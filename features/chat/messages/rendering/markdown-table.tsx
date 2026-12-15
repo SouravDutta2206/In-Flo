@@ -136,7 +136,7 @@ export function MarkdownTable({ children, className, ...props }: MarkdownTablePr
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           title="Copy table"
-          className="inline-flex h-6 items-center gap-1 rounded-md border border-border/70 bg-popover/95 px-1.5 text-2xs font-medium text-muted-foreground shadow-xs backdrop-blur-sm transition-colors hover:bg-accent hover:text-foreground"
+          className="inline-flex h-6 items-center gap-1 rounded-md border px-1.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground border-[#363636] bg-popover shadow-none backdrop-blur-none"
         >
           {copiedFormat ? <Check className="h-3 w-3 text-primary" /> : <Copy className="h-3 w-3" />}
           <ChevronDown className="h-2.5 w-2.5 opacity-70" />
@@ -145,7 +145,7 @@ export function MarkdownTable({ children, className, ...props }: MarkdownTablePr
         {menuOpen && (
           <div
             role="menu"
-            className="absolute right-0 top-7 z-20 min-w-[10.5rem] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
+            className="absolute right-0 top-7 z-20 min-w-[10.5rem] rounded-lg border bg-popover p-1 text-popover-foreground border-[#363636] shadow-none"
           >
             <button
               type="button"

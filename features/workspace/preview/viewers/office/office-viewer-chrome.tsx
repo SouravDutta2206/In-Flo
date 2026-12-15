@@ -13,7 +13,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react"
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
-import { formatFileSize } from "../../../explorer/file-path"
+import { formatFileSize } from "../../../explorer/explorer-model"
 import {
   ViewerEmpty,
   ViewerError,

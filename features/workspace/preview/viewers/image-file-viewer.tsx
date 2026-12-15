@@ -3,7 +3,7 @@
 import { memo, useLayoutEffect, useRef, useState } from "react"
 import { Grid2x2, Maximize2, Minus, Plus, Scan, X } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { formatFileSize } from "@/features/workspace/explorer/file-path"
+import { formatFileSize } from "@/features/workspace/explorer/explorer-model"
 import { cn } from "@/lib/utils"
 
 interface ImageFileViewerProps {
@@ -60,7 +60,7 @@ export const ImageFileViewer = memo(function ImageFileViewer({ src, name, size }
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {/* T3 Code PreviewImageContent control strip */}
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1 text-2xs text-muted-foreground select-none">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1 text-2xs text-muted-foreground select-none border-[#292929] bg-[#141414]">
         <div className="flex items-center gap-2 tabular-nums">
           <span>
             {natural.width > 0
@@ -177,7 +177,7 @@ export const ImageFileViewer = memo(function ImageFileViewer({ src, name, size }
 
       {/* Lightbox Dialog */}
       <Dialog open={expanded} onOpenChange={setExpanded}>
-        <DialogContent className="max-w-[92vw] max-h-[92vh] w-auto p-2 bg-background/95 backdrop-blur border-border [&>button:last-of-type]:hidden">
+        <DialogContent className="max-w-[92vw] max-h-[92vh] w-auto p-2 border-[#292929] bg-[#141414] shadow-none backdrop-blur-none [&>button:last-of-type]:hidden">
           <DialogTitle className="sr-only">{name}</DialogTitle>
           <div className="relative flex flex-col items-center">
             <button

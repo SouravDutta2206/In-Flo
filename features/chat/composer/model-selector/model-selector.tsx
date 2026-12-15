@@ -375,19 +375,20 @@ export const ModelSelector = React.memo(function ModelSelector({
                 aria-expanded={open}
                 className={cn(
                   "group/model-trigger min-w-0 max-w-[230px] shrink justify-between whitespace-nowrap",
-                  open && "bg-accent text-foreground"
+                  open && "bg-[#303030] text-[#f4f4f4]"
                 )}
               >
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   {resolvedProviderLogo && (
-                    <ProviderLogo provider={resolvedProviderLogo} size={16} className="h-4 w-4 shrink-0" />
+                    <ProviderLogo
+                      provider={resolvedProviderLogo}
+                      size={16}
+                      className="h-4 w-4 shrink-0 grayscale brightness-[1.6]"
+                    />
                   )}
                   <span className="min-w-0 flex-1 truncate text-left">{displayName}</span>
                   {needsAuth && (
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
-                      title="Sign-in required"
-                    />
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" title="Sign-in required" />
                   )}
                   {effortState.glyph && (
                     <span className="flex shrink-0 items-center gap-1 text-muted-foreground group-hover/model-trigger:text-foreground">
@@ -416,12 +417,12 @@ export const ModelSelector = React.memo(function ModelSelector({
           e.preventDefault()
           searchInputRef.current?.focus({ preventScroll: true })
         }}
-        className="w-[min(calc(100vw-2rem),480px)] overflow-hidden rounded-xl border border-border/80 bg-popover p-0 shadow-xl"
+        className="w-[min(calc(100vw-2rem),480px)] overflow-hidden border bg-popover p-0 rounded-[8px] border-[#363636] shadow-none"
       >
         <div
           ref={pickerContentRef}
           data-model-picker-content="true"
-          className="flex flex-col overflow-hidden"
+          className="flex max-h-[var(--radix-popover-content-available-height)] flex-col overflow-hidden"
         >
           {/* Main split body: Left Icon Rail (w-11) + Right Search & Model List */}
           <div className="flex h-[346px] min-h-0 flex-row overflow-hidden">
@@ -438,7 +439,7 @@ export const ModelSelector = React.memo(function ModelSelector({
 
             <div
               className={cn(
-                "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
+                "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-popover",
                 showSidebar && "border-l border-border/70"
               )}
             >
@@ -482,7 +483,7 @@ export const ModelSelector = React.memo(function ModelSelector({
                       className={cn(
                         "h-6 shrink-0 rounded-md border px-2 text-2xs font-medium transition-colors",
                         freeOnly
-                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                          ? "border-success/40 bg-success/15 text-success-foreground"
                           : "border-transparent text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
                       )}
                     >
@@ -573,7 +574,7 @@ export const ModelSelector = React.memo(function ModelSelector({
                                         .getState()
                                         .openSettings("providers", section.acpAgent!.id)
                                     }}
-                                    className="rounded px-1.5 py-0.5 text-3xs font-medium text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
+                                    className="rounded px-1.5 py-0.5 text-3xs font-medium text-warning-foreground hover:bg-warning/15"
                                   >
                                     Sign in
                                   </button>
@@ -612,7 +613,7 @@ export const ModelSelector = React.memo(function ModelSelector({
 
           {/* Bottom Thinking Effort row (shared by both built-in models and external ACP agents) */}
           {effortState.supported && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3 py-2 bg-popover">
               <div className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <Brain className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 <span>Thinking Effort</span>
@@ -620,7 +621,7 @@ export const ModelSelector = React.memo(function ModelSelector({
               <div
                 role="radiogroup"
                 aria-label="Thinking Effort"
-                className="flex flex-wrap items-center rounded-lg bg-input/45 p-0.5"
+                className="flex flex-wrap items-center p-0.5 rounded-md bg-muted"
               >
                 {effortState.options.map((opt) => {
                   const checked = effortState.activeValue === opt.value
@@ -635,7 +636,7 @@ export const ModelSelector = React.memo(function ModelSelector({
                         "flex h-6 cursor-pointer items-center justify-center rounded-md px-2 text-xs outline-none transition-colors",
                         "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         checked
-                          ? "bg-background/90 font-medium text-foreground shadow-xs dark:bg-accent"
+                          ? "font-medium bg-[#303030] text-[#f4f4f4] shadow-none"
                           : "text-muted-foreground hover:text-foreground"
                       )}
                     >

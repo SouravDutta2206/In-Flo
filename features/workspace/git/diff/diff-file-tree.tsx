@@ -1,18 +1,16 @@
 "use client"
 
-import { memo, useMemo, useState, useCallback, useRef } from "react"
-import {
-  ChevronRight,
-  ChevronDown,
-  Folder,
-  FolderOpen,
-  Focus,
-  ChevronsDownUp,
-  ChevronsUpDown,
-} from "lucide-react"
-import { FileEntryIcon } from "@/components/files/file-entry-icon"
+import { memo, useMemo, useState, useCallback, useRef, useEffect } from "react"
+import { Focus } from "lucide-react"
 import { FileBrowserPanel } from "@/features/workspace/explorer/file-browser-panel"
+import { ExplorerTreeView, FileExplorerPane } from "@/features/workspace/explorer/explorer-tree"
+import {
+  expandDirectoryChainPaths,
+  useVisibleRows,
+  type TreeEntry,
+} from "@/features/workspace/explorer/explorer-model"
 import { useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
+import { scoreWorkspaceEntryMatch } from "@/shared/workspace/workspace-file-search"
 import { cn } from "@/lib/utils"
 
 export interface DiffTreeFile {
@@ -20,147 +18,98 @@ export interface DiffTreeFile {
   status: "modified" | "added" | "deleted" | "renamed" | "untracked"
 }
 
-interface TreeNode {
-  name: string
-  fullPath: string
-  type: "dir" | "file"
-  status?: DiffTreeFile["status"]
-  children: TreeNode[]
+const STORAGE_WIDTH_KEY = "inflo:diff-file-tree-width"
+
+function fileExtensionOf(name: string): string | undefined {
+  const dot = name.lastIndexOf(".")
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : undefined
 }
 
-function buildCompactFileTree(files: readonly DiffTreeFile[]): {
-  roots: TreeNode[]
+function buildDiffChildrenByDir(files: readonly DiffTreeFile[]): {
+  childrenByDir: Record<string, TreeEntry[]>
   allDirPaths: string[]
+  allEntries: TreeEntry[]
 } {
-  const rootMap = new Map<string, TreeNode>()
-
-  const getOrCreateDir = (
-    parentChildren: Map<string, TreeNode>,
-    name: string,
-    fullPath: string
-  ): TreeNode => {
-    const key = `dir:${name}`
-    let existing = parentChildren.get(key)
-    if (!existing) {
-      existing = {
-        name,
-        fullPath,
-        type: "dir",
-        children: [],
-      }
-      parentChildren.set(key, existing)
+  const dirMaps = new Map<string, Map<string, TreeEntry>>()
+  const ensureDirMap = (dirPath: string) => {
+    let map = dirMaps.get(dirPath)
+    if (!map) {
+      map = new Map()
+      dirMaps.set(dirPath, map)
     }
-    return existing
+    return map
   }
+  ensureDirMap("")
 
-  // Helper map to avoid O(n) scans while building
-  const dirChildrenMaps = new Map<TreeNode, Map<string, TreeNode>>()
+  const allEntries: TreeEntry[] = []
+  const seenDirs = new Set<string>()
 
   for (const file of files) {
-    const segments = file.path.split("/").filter(Boolean)
+    const normalized = file.path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+    const segments = normalized.split("/").filter(Boolean)
     if (segments.length === 0) continue
 
-    let currentMap = rootMap
-    let accPath = ""
-
+    let parentPath = ""
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i]
-      accPath = accPath ? `${accPath}/${seg}` : seg
-      const isFile = i === segments.length - 1
+      const relPath = parentPath ? `${parentPath}/${seg}` : seg
+      const parentMap = ensureDirMap(parentPath)
 
-      if (isFile) {
-        currentMap.set(`file:${seg}`, {
+      if (i === segments.length - 1) {
+        const entry: TreeEntry = {
           name: seg,
-          fullPath: file.path,
+          relativePath: file.path,
           type: "file",
-          status: file.status,
-          children: [],
-        })
-      } else {
-        const dirNode = getOrCreateDir(currentMap, seg, accPath)
-        let childMap = dirChildrenMaps.get(dirNode)
-        if (!childMap) {
-          childMap = new Map()
-          dirChildrenMaps.set(dirNode, childMap)
+          ext: fileExtensionOf(seg),
         }
-        currentMap = childMap
+        parentMap.set(`file:${seg}`, entry)
+        allEntries.push(entry)
+      } else {
+        if (!parentMap.has(`dir:${seg}`)) {
+          const dirEntry: TreeEntry = { name: seg, relativePath: relPath, type: "dir" }
+          parentMap.set(`dir:${seg}`, dirEntry)
+          if (!seenDirs.has(relPath)) {
+            seenDirs.add(relPath)
+            allEntries.push(dirEntry)
+          }
+        }
+        ensureDirMap(relPath)
       }
+      parentPath = relPath
     }
   }
 
+  const childrenByDir: Record<string, TreeEntry[]> = {}
   const allDirPaths: string[] = []
-
-  // Convert maps to sorted arrays and flatten single-child directory chains (like Pierre's flattenEmptyDirectories)
-  const finalize = (map: Map<string, TreeNode>): TreeNode[] => {
-    const nodes: TreeNode[] = []
-    for (const node of map.values()) {
-      if (node.type === "dir") {
-        const childMap = dirChildrenMaps.get(node)
-        let children = childMap ? finalize(childMap) : []
-        let displayName = node.name
-        let displayPath = node.fullPath
-
-        while (children.length === 1 && children[0].type === "dir") {
-          displayName = `${displayName}/${children[0].name}`
-          displayPath = children[0].fullPath
-          children = children[0].children
-        }
-
-        const dir: TreeNode = {
-          name: displayName,
-          fullPath: displayPath,
-          type: "dir",
-          children,
-        }
-        allDirPaths.push(displayPath)
-        nodes.push(dir)
-      } else {
-        nodes.push(node)
-      }
-    }
-
-    nodes.sort((a, b) => {
-      if (a.type !== b.type) return a.type === "dir" ? -1 : 1
-      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-    })
-    return nodes
+  for (const [dirPath, entryMap] of dirMaps.entries()) {
+    childrenByDir[dirPath] = Array.from(entryMap.values()).sort((a, b) =>
+      a.type !== b.type
+        ? a.type === "dir"
+          ? -1
+          : 1
+        : a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+    )
+    if (dirPath) allDirPaths.push(dirPath)
   }
 
-  return { roots: finalize(rootMap), allDirPaths }
+  return { childrenByDir, allDirPaths, allEntries }
 }
 
-function statusTextColor(status?: DiffTreeFile["status"]): string {
-  switch (status) {
-    case "added":
-    case "untracked":
-      return "text-diff-addition"
-    case "deleted":
-      return "text-diff-deletion line-through opacity-80"
-    case "renamed":
-      return "text-info"
-    default:
-      return "text-foreground/90"
-  }
-}
-
-function statusLetter(status: DiffTreeFile["status"]): { letter: string; cls: string } {
-  switch (status) {
-    case "added":
-      return { letter: "A", cls: "text-diff-addition" }
-    case "untracked":
-      return { letter: "U", cls: "text-diff-addition" }
-    case "deleted":
-      return { letter: "D", cls: "text-diff-deletion" }
-    case "renamed":
-      return { letter: "R", cls: "text-info" }
-    default:
-      return { letter: "M", cls: "text-info" }
-  }
+const STATUS_META: Record<DiffTreeFile["status"], { letter: string; cls: string; textCls?: string }> = {
+  added: { letter: "A", cls: "text-diff-addition", textCls: "text-diff-addition" },
+  untracked: { letter: "U", cls: "text-diff-addition", textCls: "text-diff-addition" },
+  deleted: {
+    letter: "D",
+    cls: "text-diff-deletion",
+    textCls: "text-diff-deletion line-through opacity-80",
+  },
+  renamed: { letter: "R", cls: "text-info", textCls: "text-info" },
+  modified: { letter: "M", cls: "text-info" },
 }
 
 function statusMarker(status?: DiffTreeFile["status"]) {
   if (!status) return null
-  const { letter, cls } = statusLetter(status)
+  const { letter, cls } = STATUS_META[status]
   return (
     <span title={status} className={cn("text-3xs font-mono font-semibold shrink-0", cls)}>
       {letter}
@@ -177,8 +126,6 @@ interface DiffFileTreeProps {
   onSelectFile: (filePath: string) => void
 }
 
-const STORAGE_WIDTH_KEY = "inflo:diff-file-tree-width"
-
 export const DiffFileTree = memo(function DiffFileTree({
   workspaceRoot,
   onOpenFile,
@@ -190,125 +137,116 @@ export const DiffFileTree = memo(function DiffFileTree({
   const focused = useRightPanelStore((state) => state.diffFocused)
   const toggleFocus = useRightPanelStore((state) => state.toggleDiffFocus)
   const statuses = useMemo(() => new Map(files.map((file) => [file.path, file.status])), [files])
-  const { roots, allDirPaths } = useMemo(() => buildCompactFileTree(files), [files])
+
+  const { childrenByDir, allDirPaths, allEntries } = useMemo(() => buildDiffChildrenByDir(files), [files])
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({})
-  const paneRef = useRef<HTMLDivElement>(null)
-  const initialWidth = useMemo(() => {
-    if (typeof window === "undefined") return 230
-    const saved = Number.parseInt(window.localStorage.getItem(STORAGE_WIDTH_KEY) || "", 10)
-    return Number.isFinite(saved) ? Math.min(Math.max(saved, 160), 420) : 230
+  const [query, setQuery] = useState("")
+  const [focusedPath, setFocusedPath] = useState<string | null>(selectedPath)
+  const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+
+  const expandedDirs = useMemo(() => {
+    const map: Record<string, boolean> = {}
+    for (const dirPath of allDirPaths) {
+      if (!collapsedDirs[dirPath]) map[dirPath] = true
+    }
+    return map
+  }, [allDirPaths, collapsedDirs])
+
+  const { expandableDirPaths, rows } = useVisibleRows({ childrenByDir, expandedDirs })
+
+  const allExpanded = useMemo(
+    () => expandableDirPaths.length > 0 && expandableDirPaths.every((p) => Boolean(expandedDirs[p])),
+    [expandableDirPaths, expandedDirs]
+  )
+
+  const toggleDirectory = useCallback((chainPaths: string[]) => {
+    const leafPath = chainPaths[chainPaths.length - 1]
+    setCollapsedDirs((prev) => {
+      const next = { ...prev }
+      const willCollapse = !prev[leafPath]
+      for (const p of chainPaths) {
+        if (willCollapse) next[p] = true
+        else delete next[p]
+      }
+      return next
+    })
   }, [])
 
-  const allExpanded = useMemo(() => allDirPaths.every((p) => !collapsedDirs[p]), [allDirPaths, collapsedDirs])
-
-  const toggleAllDirs = useCallback(() => {
+  const handleToggleAll = useCallback(() => {
     if (allExpanded) {
       const next: Record<string, boolean> = {}
-      for (const p of allDirPaths) next[p] = true
+      for (const dirPath of allDirPaths) next[dirPath] = true
       setCollapsedDirs(next)
     } else {
       setCollapsedDirs({})
     }
   }, [allDirPaths, allExpanded])
 
-  const toggleDir = useCallback((dirPath: string) => {
-    setCollapsedDirs((prev) => ({ ...prev, [dirPath]: !prev[dirPath] }))
-  }, [])
+  useEffect(() => {
+    if (!focused || !selectedPath) return
+    const normalized = selectedPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+    if (!normalized) return
+    setFocusedPath(selectedPath)
 
-  const handleResizeDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    const el = paneRef.current
-    if (!el) return
-    const startX = e.clientX
-    const startW = el.getBoundingClientRect().width
-    let latestW = startW
-    let rafId: number | null = null
-
-    document.body.style.cursor = "col-resize"
-    document.body.style.userSelect = "none"
-
-    const onMove = (ev: PointerEvent) => {
-      latestW = Math.min(Math.max(Math.round(startW + (startX - ev.clientX)), 160), 420)
-      if (rafId === null) {
-        rafId = requestAnimationFrame(() => {
-          rafId = null
-          if (paneRef.current) paneRef.current.style.width = `${latestW}px`
-        })
-      }
+    const segments = normalized.split("/")
+    if (segments.length > 1) {
+      setCollapsedDirs((prev) => {
+        let changed = false
+        const next = { ...prev }
+        for (let i = 0; i < segments.length - 1; i++) {
+          const ancestor = segments.slice(0, i + 1).join("/")
+          if (next[ancestor]) {
+            delete next[ancestor]
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
     }
 
-    const onUp = () => {
-      if (rafId !== null) cancelAnimationFrame(rafId)
-      document.body.style.cursor = ""
-      document.body.style.userSelect = ""
-      try {
-        window.localStorage.setItem(STORAGE_WIDTH_KEY, String(latestW))
-      } catch {
-        // ignore
-      }
-      window.removeEventListener("pointermove", onMove)
-      window.removeEventListener("pointerup", onUp)
-    }
-
-    window.addEventListener("pointermove", onMove, { passive: true })
-    window.addEventListener("pointerup", onUp)
-  }, [])
-
-  const renderNodes = (nodes: TreeNode[], depth: number): React.ReactNode => {
-    return nodes.map((node) => {
-      const padLeft = 8 + depth * 12
-      if (node.type === "dir") {
-        const isCollapsed = Boolean(collapsedDirs[node.fullPath])
-        return (
-          <div key={`dir:${node.fullPath}`}>
-            <button
-              type="button"
-              onClick={() => toggleDir(node.fullPath)}
-              style={{ paddingLeft: `${padLeft}px` }}
-              title={node.fullPath}
-              className="w-full flex items-center gap-1.5 pr-2 h-6 text-xs text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors text-left"
-            >
-              {isCollapsed ? (
-                <ChevronRight className="h-3 w-3 shrink-0 opacity-70" />
-              ) : (
-                <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
-              )}
-              {isCollapsed ? (
-                <Folder className="h-3.5 w-3.5 shrink-0 opacity-75" />
-              ) : (
-                <FolderOpen className="h-3.5 w-3.5 shrink-0 opacity-75" />
-              )}
-              <span className="truncate">{node.name}</span>
-            </button>
-            {!isCollapsed && renderNodes(node.children, depth + 1)}
-          </div>
-        )
-      }
-
-      const isSelected = selectedPath === node.fullPath
-      return (
-        <button
-          key={`file:${node.fullPath}`}
-          type="button"
-          onClick={() => onSelectFile(node.fullPath)}
-          style={{ paddingLeft: `${padLeft + 14}px` }}
-          title={node.fullPath}
-          className={cn(
-            "w-full flex items-center justify-between gap-1.5 pr-2 h-6 text-xs transition-colors text-left",
-            isSelected
-              ? "bg-accent text-foreground font-medium"
-              : "hover:bg-accent/50 text-muted-foreground hover:text-foreground"
-          )}
-        >
-          <span className="flex items-center gap-1.5 min-w-0 flex-1">
-            <FileEntryIcon pathValue={node.fullPath} kind="file" className="h-3.5 w-3.5 shrink-0" />
-            <span className={cn("truncate", statusTextColor(node.status))}>{node.name}</span>
-          </span>
-          {statusMarker(node.status)}
-        </button>
-      )
+    requestAnimationFrame(() => {
+      rowRefs.current.get(selectedPath)?.scrollIntoView({ block: "nearest" })
     })
-  }
+  }, [focused, selectedPath])
+
+  const trimmedQuery = query.trim()
+
+  const searchResults = useMemo(() => {
+    if (!trimmedQuery) return []
+    const scored: Array<{ entry: TreeEntry; score: number }> = []
+    for (const entry of allEntries) {
+      const score = scoreWorkspaceEntryMatch(
+        {
+          lowerName: entry.name.toLowerCase(),
+          lowerPath: entry.relativePath.toLowerCase(),
+          type: entry.type,
+          ext: entry.ext,
+        },
+        trimmedQuery
+      )
+      if (score !== null) scored.push({ entry, score })
+    }
+    scored.sort((a, b) => a.score - b.score || a.entry.relativePath.localeCompare(b.entry.relativePath))
+    return scored.map((s) => s.entry)
+  }, [allEntries, trimmedQuery])
+
+  const handleSelectSearchDir = useCallback(
+    (relativePath: string) => {
+      const chainPaths = expandDirectoryChainPaths(relativePath, childrenByDir)
+      const leafPath = chainPaths[chainPaths.length - 1] ?? relativePath
+      setQuery("")
+      setFocusedPath(leafPath)
+      setCollapsedDirs((prev) => {
+        const next = { ...prev }
+        for (const p of chainPaths) delete next[p]
+        return next
+      })
+      requestAnimationFrame(() => {
+        rowRefs.current.get(leafPath)?.scrollIntoView({ block: "nearest" })
+      })
+    },
+    [childrenByDir]
+  )
 
   const handleBrowserOpenFile = useCallback(
     (path: string) => (statuses.has(path) ? onSelectFile(path) : onOpenFile(path)),
@@ -318,63 +256,73 @@ export const DiffFileTree = memo(function DiffFileTree({
     (path: string, type: "file" | "dir") => (type === "file" ? statusMarker(statuses.get(path)) : null),
     [statuses]
   )
+  const renderBrowserLabelClassName = useCallback(
+    (path: string, type: "file" | "dir") => {
+      if (type !== "file") return undefined
+      const st = statuses.get(path)
+      return st ? STATUS_META[st].textCls : undefined
+    },
+    [statuses]
+  )
+
+  const focusToggleButton = (
+    <button
+      type="button"
+      aria-label="Focus on changed files"
+      aria-pressed={focused}
+      title={
+        focused
+          ? `Showing ${files.length} changed file${files.length === 1 ? "" : "s"} — click to show all workspace files`
+          : "Focus on changed files"
+      }
+      onClick={toggleFocus}
+      className={cn(
+        "h-7 inline-flex items-center justify-center gap-1 rounded-md px-1.5 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors shrink-0",
+        focused && "bg-accent text-foreground"
+      )}
+    >
+      <Focus className="h-3.5 w-3.5" />
+      {focused && <span className="tabular-nums font-mono text-2xs">{files.length}</span>}
+    </button>
+  )
 
   return (
-    <div
-      ref={paneRef}
-      style={{ width: `${initialWidth}px` }}
-      className="relative flex flex-col h-full shrink-0 border-l border-border/70 bg-background select-none [contain:layout_style]"
+    <FileExplorerPane
+      resizable
+      storageKey={STORAGE_WIDTH_KEY}
+      ariaLabel={focused ? "Changed files" : "File explorer"}
+      resizeLabel="Resize Changes files"
+      className="select-none [contain:layout_style]"
     >
-      {/* Left resize handle for the file tree */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize Changes files"
-        onPointerDown={handleResizeDown}
-        className="absolute inset-y-0 -left-1 w-2 cursor-col-resize z-20 hover:bg-primary/30"
-      />
-
-      {/* Subheader matching T3 Code DiffFileTree */}
-      <div className="flex h-9 min-h-9 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2.5 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">{focused ? "Files" : "All files"}</span>
-        <span className="ml-auto tabular-nums font-mono text-2xs">{focused && files.length}</span>
-        <button
-          type="button"
-          aria-label="Focus on changed files"
-          aria-pressed={focused}
-          title={focused ? "Show all workspace files" : "Focus on changed files"}
-          onClick={toggleFocus}
-          className={cn(
-            "inline-flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-accent hover:text-foreground",
-            focused && "bg-accent text-foreground"
-          )}
-        >
-          <Focus className="h-3.5 w-3.5" />
-        </button>
-        {focused && allDirPaths.length > 0 && (
-          <button
-            type="button"
-            onClick={toggleAllDirs}
-            title={allExpanded ? "Collapse all folders" : "Expand all folders"}
-            className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-accent hover:text-foreground transition-colors"
-          >
-            {allExpanded ? (
-              <ChevronsDownUp className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronsUpDown className="h-3.5 w-3.5" />
-            )}
-          </button>
-        )}
-      </div>
-
       {focused ? (
-        <div className="flex-1 min-h-0 overflow-y-auto py-1">
-          {roots.length ? (
-            renderNodes(roots, 0)
-          ) : (
-            <p className="px-2 py-4 text-center text-xs text-muted-foreground">No changed files</p>
-          )}
-        </div>
+        <ExplorerTreeView
+          workspaceRoot={workspaceRoot}
+          treeLabel="Changed files"
+          searchLabel="Search changed files"
+          refreshLabel="Refresh changed files"
+          emptyLabel="No changed files"
+          query={query}
+          activeQuery={trimmedQuery}
+          onQueryChange={setQuery}
+          rows={rows}
+          expandedDirs={expandedDirs}
+          searchResults={searchResults}
+          selectedPath={selectedPath}
+          focusedPath={focusedPath}
+          setFocusedPath={setFocusedPath}
+          rowRefs={rowRefs}
+          showToggleAll={expandableDirPaths.length > 0 && !trimmedQuery}
+          allExpanded={allExpanded}
+          onToggleAll={handleToggleAll}
+          onRefresh={onRefresh}
+          onToggleDirectory={toggleDirectory}
+          onSelectFile={onSelectFile}
+          onSelectSearchDir={handleSelectSearchDir}
+          onOpenFileInTab={onOpenFile}
+          renderMarker={renderBrowserMarker}
+          renderLabelClassName={renderBrowserLabelClassName}
+          toolbarActions={focusToggleButton}
+        />
       ) : (
         <FileBrowserPanel
           key={workspaceRoot}
@@ -383,9 +331,12 @@ export const DiffFileTree = memo(function DiffFileTree({
           selectedPath={selectedPath}
           onRefreshSelectedFile={onRefresh}
           onOpenFile={handleBrowserOpenFile}
+          onOpenFileInTab={onOpenFile}
           renderMarker={renderBrowserMarker}
+          renderLabelClassName={renderBrowserLabelClassName}
+          toolbarActions={focusToggleButton}
         />
       )}
-    </div>
+    </FileExplorerPane>
   )
 })

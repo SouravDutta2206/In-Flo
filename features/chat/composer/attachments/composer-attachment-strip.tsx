@@ -35,7 +35,7 @@ export function ComposerAttachButton({
             onClick={onClick}
             aria-label="Attach files"
             className={cn(
-              "inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--control-radius)] text-muted-foreground outline-none transition-colors",
+              "inline-flex shrink-0 cursor-pointer items-center justify-center outline-none transition-colors h-[29px] w-[29px] rounded-[5px] text-[#aeaeae] hover:text-foreground",
               "hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               "disabled:pointer-events-none disabled:opacity-50"
             )}
@@ -133,7 +133,7 @@ export function ComposerAttachmentFileList({
           key={`uploading-${name}-${idx}`}
           className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-xs text-muted-foreground"
         >
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" />
           <span className="min-w-0 flex-1 truncate">{name}</span>
           <span className="shrink-0 text-2xs text-secondary-label">Indexing…</span>
         </div>
@@ -148,7 +148,7 @@ export function ComposerAttachmentFileList({
         onOpenChange={setIsExpanded}
         data-composer-attachment-list="true"
         data-composer-attachment-collapsible="true"
-        className="mb-2.5 flex flex-col border-b border-border/50 pb-2"
+        className="mb-2.5 flex flex-col border-b pb-2 border-[#323232]"
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <CollapsibleTrigger
@@ -164,7 +164,7 @@ export function ComposerAttachmentFileList({
               aria-hidden="true"
             />
             {uploadingNames.length > 0 ? (
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" aria-hidden="true" />
             ) : (
               <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             )}
@@ -198,7 +198,7 @@ export function ComposerAttachmentFileList({
   return (
     <div
       data-composer-attachment-list="true"
-      className="mb-2.5 flex flex-col gap-1 border-b border-border/50 pb-2"
+      className="mb-2.5 flex flex-col gap-1 border-b pb-2 border-[#323232]"
     >
       {rows}
 

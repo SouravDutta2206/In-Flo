@@ -71,7 +71,7 @@ function renderMimeBundle(data: Data) {
 
   const html = text(data["text/html"])
   if (html) {
-    const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><style>body{font:13px system-ui;margin:12px}table{border-collapse:collapse}td,th{border:1px solid GrayText;padding:4px 8px}</style></head><body>${html}</body></html>`
+    const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><style>body{font:13px system-ui;margin:12px}table{border-collapse:collapse}td,th{border:1px solid GrayText;padding:4px 8px}</style></head><body>${html}</body></html>`
     return (
       <iframe
         loading="lazy"
@@ -127,7 +127,7 @@ function Cell({ cell, language, index }: { cell: NotebookCell; language: string;
       aria-label={`Cell ${index + 1}, ${cell.type}`}
     >
       {cell.type === "markdown" ? (
-        <div className="prose prose-sm max-w-none px-4 py-3 dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
+        <div className="prose prose-sm max-w-none px-4 py-3 prose-invert prose-pre:bg-transparent prose-pre:p-0">
           <ReactMarkdown
             remarkPlugins={[remarkGfm, remarkMath]}
             rehypePlugins={[rehypeKatex]}
@@ -140,7 +140,7 @@ function Cell({ cell, language, index }: { cell: NotebookCell; language: string;
         <pre className={OUTPUT_CLASS}>{cell.source}</pre>
       ) : (
         <>
-          <div className="flex items-start bg-secondary/50 dark:bg-code">
+          <div className="flex items-start bg-code">
             <span
               title={cell.executionCount === null ? "Unexecuted cell" : `Execution ${cell.executionCount}`}
               className="ml-2 mt-2 shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"

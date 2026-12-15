@@ -41,7 +41,7 @@ export function WorkLogBlock({
 }
 
 export function WorkLogList({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cn("space-y-1", className)}>{children}</div>
+  return <div className={cn("space-y-0.5", className)}>{children}</div>
 }
 
 interface WorkLogRowProps {
@@ -138,7 +138,7 @@ export function WorkLogDetails({
         ref={scrollRef}
         onScroll={followLive ? handleScroll : undefined}
         className={cn(
-          "ms-[1.375rem] mt-1 mb-1.5 border-l border-border/70 pl-3 py-0.5 text-sm text-foreground/85",
+          "ms-[1.375rem] mt-1 mb-1.5 border-l pl-3 py-0.5 text-sm text-foreground/85 border-[#4aaacb]",
           followLive && "max-h-72 overflow-y-auto",
           className
         )}
@@ -153,7 +153,7 @@ export function WorkLogDetails({
       ref={scrollRef}
       onScroll={followLive ? handleScroll : undefined}
       className={cn(
-        "ms-[1.375rem] mt-1 mb-1.5 overflow-hidden rounded-lg border border-border/70 bg-secondary/50 dark:bg-code",
+        "ms-[1.375rem] mt-1 mb-1.5 overflow-hidden border rounded-[7px] border-border bg-code",
         kind === "compact-panel" ? "p-0" : "px-3 py-2",
         className
       )}

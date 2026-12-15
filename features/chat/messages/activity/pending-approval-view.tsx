@@ -25,13 +25,13 @@ export function PendingApprovalBanner({
   }
 
   return (
-    <div className="my-2 rounded-xl border border-warning/40 bg-warning/8 p-3 text-sm">
+    <div className="my-2 border p-3 text-sm rounded-[8px] border-warning/30 bg-card">
       <div className="flex items-start gap-2.5">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning-foreground" />
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-baseline gap-1.5">
             <span className="font-medium text-foreground">Approval required</span>
-            <span className="text-xs text-muted-foreground">
+            <span className="min-w-0 break-words text-xs text-muted-foreground">
               {verb} {target}
             </span>
           </div>

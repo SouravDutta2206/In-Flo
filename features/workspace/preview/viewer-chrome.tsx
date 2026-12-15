@@ -47,7 +47,7 @@ export function ToolbarIconButton({
       className={cn(
         "h-7 w-7 inline-flex items-center justify-center rounded-md transition-colors shrink-0 disabled:opacity-35 disabled:pointer-events-none",
         pressed
-          ? "bg-accent text-foreground"
+          ? "text-foreground bg-[#252525]"
           : "text-muted-foreground hover:text-foreground hover:bg-accent/70"
       )}
     >
@@ -107,7 +107,7 @@ export function ViewerError({
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs text-foreground transition-colors hover:bg-accent"
+            className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs text-foreground transition-colors border-[#303030] bg-[#141414] hover:bg-[#252525]"
           >
             Try again
           </button>
@@ -116,7 +116,7 @@ export function ViewerError({
           <a
             href={downloadUrl}
             download={fileName}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs text-foreground transition-colors hover:bg-accent"
+            className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs text-foreground transition-colors border-[#303030] bg-[#141414] hover:bg-[#252525]"
           >
             <Download className="h-3.5 w-3.5" />
             Download
@@ -133,7 +133,7 @@ export function ViewerNotice({ children, className }: { children: ReactNode; cla
     <div
       role="status"
       className={cn(
-        "shrink-0 border-b border-border/60 bg-muted/35 px-3 py-1.5 text-2xs text-muted-foreground",
+        "shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground border-[#292929] bg-[#191919]",
         className
       )}
     >
@@ -154,7 +154,7 @@ export function ViewerSubheader({
   return (
     <div
       className={cn(
-        "flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1 text-2xs text-muted-foreground select-none",
+        "flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1 text-2xs text-muted-foreground select-none border-[#292929] bg-[#141414]",
         className
       )}
     >
@@ -184,7 +184,7 @@ export function ViewerSearchInput({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="h-6 w-full rounded border border-border/60 bg-muted/40 pl-6 pr-6 text-xs text-foreground placeholder:text-muted-foreground/70 outline-none focus:ring-1 focus:ring-ring"
+        className="h-6 w-full border pl-6 pr-6 text-xs text-foreground placeholder:text-muted-foreground/70 outline-none focus:ring-1 focus:ring-ring rounded-[5px] border-[#303030] bg-[#1d1d1d]"
       />
       {value && (
         <button

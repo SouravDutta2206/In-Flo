@@ -35,18 +35,18 @@ interface FileIconSpec {
 }
 
 const C = {
-  red: "text-[#d52c36] dark:text-[#ff6762]",
-  orange: "text-[#d47628] dark:text-[#ffa359]",
-  yellow: "text-[#d5a910] dark:text-[#ffd452]",
-  green: "text-[#199f43] dark:text-[#5ecc71]",
-  cyan: "text-[#1ca1c7] dark:text-[#68cdf2]",
-  teal: "text-[#17a5af] dark:text-[#64d1db]",
-  blue: "text-[#1a85d4] dark:text-[#69b1ff]",
-  purple: "text-[#693acf] dark:text-[#9d6afb]",
-  magenta: "text-[#a631be] dark:text-[#d568ea]",
-  pink: "text-[#d32a61] dark:text-[#ff678d]",
-  rust: "text-[#d5512f] dark:text-[#ff8c5b]",
-  gray: "text-[#84848a] dark:text-[#adadb1]",
+  red: "text-[#ff6762]",
+  orange: "text-[#ffa359]",
+  yellow: "text-[#ffd452]",
+  green: "text-[#5ecc71]",
+  cyan: "text-[#68cdf2]",
+  teal: "text-[#64d1db]",
+  blue: "text-[#69b1ff]",
+  purple: "text-[#9d6afb]",
+  magenta: "text-[#d568ea]",
+  pink: "text-[#ff678d]",
+  rust: "text-[#ff8c5b]",
+  gray: "text-[#adadb1]",
   fg: "text-foreground/80",
 } as const
 

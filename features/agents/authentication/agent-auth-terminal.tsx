@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 interface AgentAuthTerminalProps {
   output: string
   outputOffset: number
+  visible: boolean
   onSendInput: (data: string) => Promise<void>
 }
 
@@ -19,17 +20,17 @@ function stripAnsiForDisplay(raw: string): string {
     .replace(/\x1b[@-Z\\-_]/g, "")
 }
 
-export function AgentAuthTerminal({ output, outputOffset, onSendInput }: AgentAuthTerminalProps) {
+export function AgentAuthTerminal({ output, outputOffset, visible, onSendInput }: AgentAuthTerminalProps) {
   const [lineInput, setLineInput] = useState("")
   const [sending, setSending] = useState(false)
   const preRef = useRef<HTMLPreElement>(null)
 
   useEffect(() => {
     const el = preRef.current
-    if (el) {
+    if (visible && el) {
       el.scrollTop = el.scrollHeight
     }
-  }, [output, outputOffset])
+  }, [output, outputOffset, visible])
 
   const sendChunked = async (data: string) => {
     setSending(true)
@@ -46,15 +47,15 @@ export function AgentAuthTerminal({ output, outputOffset, onSendInput }: AgentAu
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-zinc-950 p-3 text-zinc-100">
-      <div className="flex items-center justify-between text-[11px] text-zinc-400">
+    <div className="min-w-0 space-y-2 rounded-[7px] border p-3 text-foreground border-[#303030] bg-[#161616]">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
         <span className="flex items-center gap-1.5 font-medium">
           <TerminalIcon className="h-3.5 w-3.5" />
           Interactive Sign-In Terminal
         </span>
         <button
           type="button"
-          className="rounded px-1.5 py-0.5 text-[10px] hover:bg-zinc-800 hover:text-zinc-200"
+          className="rounded-[5px] px-1.5 py-0.5 text-[11px] hover:text-foreground hover:bg-[#282828]"
           onClick={() => void sendChunked("\u0003")}
         >
           Send Ctrl+C
@@ -62,7 +63,7 @@ export function AgentAuthTerminal({ output, outputOffset, onSendInput }: AgentAu
       </div>
       <pre
         ref={preRef}
-        className="max-h-56 min-h-[120px] overflow-auto whitespace-pre-wrap break-words rounded bg-black/50 p-2 font-mono text-xs leading-relaxed text-zinc-200"
+        className="max-h-56 min-h-[120px] overflow-auto rounded-[5px] border p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] border-[#292929] bg-[#111111]"
       >
         {stripAnsiForDisplay(output) || "Starting sign-in process..."}
       </pre>
@@ -76,13 +77,21 @@ export function AgentAuthTerminal({ output, outputOffset, onSendInput }: AgentAu
         }}
       >
         <Input
+          aria-label="Sign-in terminal response"
           value={lineInput}
           onChange={(e) => setLineInput(e.target.value)}
           placeholder="Type response and press Enter..."
           disabled={sending}
-          className="h-8 border-zinc-800 bg-zinc-900 font-mono text-xs text-zinc-100 placeholder:text-zinc-500"
+          className="h-8 min-w-0 flex-1 font-mono text-xs border-[#333333] bg-[#1e1e1e]"
         />
-        <Button type="submit" size="sm" variant="secondary" disabled={sending} className="h-8 px-2.5">
+        <Button
+          type="submit"
+          size="sm"
+          variant="secondary"
+          aria-label="Send terminal response"
+          disabled={sending}
+          className="h-8 shrink-0 px-2.5"
+        >
           <Send className="h-3.5 w-3.5" />
         </Button>
       </form>

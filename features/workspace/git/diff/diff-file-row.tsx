@@ -152,8 +152,8 @@ export const DiffFileRow = memo(function DiffFileRow({
       <div
         className={cn(
           "group flex items-center justify-between gap-2 h-8 px-3 transition-colors select-none",
-          !isCollapsed && "sticky top-0 z-10 bg-background/95 backdrop-blur-xs border-y border-border/60",
-          isSelected && "bg-accent/50",
+          !isCollapsed && "sticky top-0 z-10 border-y border-[#292929] bg-[#141414] backdrop-blur-none",
+          isSelected && "bg-[#252525]",
           isCollapsed && "hover:bg-accent/40"
         )}
       >
@@ -180,7 +180,7 @@ export const DiffFileRow = memo(function DiffFileRow({
               type="button"
               onClick={() => onOpenFile(file.path)}
               title="Open file in tab"
-              className="opacity-0 group-hover:opacity-100 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-opacity"
+              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-opacity"
             >
               <ExternalLink className="h-3 w-3" />
             </button>
@@ -196,7 +196,7 @@ export const DiffFileRow = memo(function DiffFileRow({
 
       {/* Expanded Diff Code View */}
       {!isCollapsed && (
-        <div className="border-b border-border/60 bg-card/30 overflow-x-auto font-mono text-[11px] leading-5">
+        <div className="border-b bg-card/30 overflow-x-auto font-mono text-[11px] leading-5 border-[#292929]">
           {file.binary || cached?.binary ? (
             <div className="px-4 py-3 text-muted-foreground">Binary file changed</div>
           ) : error ? (
@@ -300,7 +300,7 @@ export const DiffFileRow = memo(function DiffFileRow({
           )}
 
           {!file.binary && cached && (hasMoreLines || cached.truncated) && (
-            <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-t border-border/60 bg-muted/20 font-sans text-2xs">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-t font-sans text-2xs border-[#292929] bg-[#141414]">
               <span className="text-muted-foreground">
                 Showing {Math.min(visibleLineCap, totalLines).toLocaleString()} of{" "}
                 {totalLines.toLocaleString()}
