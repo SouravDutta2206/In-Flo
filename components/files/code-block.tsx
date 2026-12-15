@@ -222,7 +222,7 @@ export const MarkdownPre = memo(function MarkdownPre({ children }: MarkdownPrePr
           </div>
         }
       >
-        <LazyMermaidDiagram code={trimmed} title={title} compact showSourceToggle />
+        <LazyMermaidDiagram code={trimmed} title={title} compact />
       </Suspense>
     )
   }

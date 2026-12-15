@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react"
 import { useTheme } from "next-themes"
-import { Check, Code2, Copy, Download, Maximize2, Minus, Plus, RotateCcw } from "lucide-react"
+import { Check, Copy, Download, Maximize2, Minus, Plus, RotateCcw } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 
@@ -11,7 +11,6 @@ interface MermaidDiagramProps {
   title?: string
   compact?: boolean
   className?: string
-  showSourceToggle?: boolean
 }
 
 type RenderResult = { code: string; theme: string; svg?: string; error?: string }
@@ -25,23 +24,20 @@ function ToolButton({
   children,
   onClick,
   disabled,
-  pressed,
 }: {
   label: string
   children: ReactNode
   onClick: () => void
   disabled?: boolean
-  pressed?: boolean
 }) {
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
-      aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-accent aria-pressed:text-foreground"
+      className="inline-flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
     >
       {children}
     </button>
@@ -53,14 +49,12 @@ export function MermaidDiagram({
   title = "Mermaid diagram",
   compact = false,
   className,
-  showSourceToggle = true,
 }: MermaidDiagramProps) {
   const { resolvedTheme } = useTheme()
   const theme = resolvedTheme === "dark" ? "dark" : "default"
   const [result, setResult] = useState<RenderResult>()
   const [zoom, setZoom] = useState(1)
   const [position, setPosition] = useState(origin)
-  const [showSource, setShowSource] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [copyStatus, setCopyStatus] = useState("")
   const drag = useRef<{ x: number; y: number; pointerId: number } | null>(null)
@@ -147,7 +141,6 @@ export function MermaidDiagram({
   }
 
   function renderToolbar(inDialog = false) {
-    const diagramVisible = Boolean(svgUrl) && (!showSource || inDialog)
     return (
       <div
         className={cn(
@@ -158,7 +151,7 @@ export function MermaidDiagram({
         {!compact && !inDialog && <span className="mr-auto truncate px-1 text-xs font-medium">{title}</span>}
         <ToolButton
           label="Zoom out"
-          disabled={!diagramVisible || zoom <= 0.25}
+          disabled={!svgUrl || zoom <= 0.25}
           onClick={() => setZoom((value) => Math.max(0.25, value / 1.25))}
         >
           <Minus className="h-3.5 w-3.5" />
@@ -168,26 +161,17 @@ export function MermaidDiagram({
         </span>
         <ToolButton
           label="Zoom in"
-          disabled={!diagramVisible || zoom >= 4}
+          disabled={!svgUrl || zoom >= 4}
           onClick={() => setZoom((value) => Math.min(4, value * 1.25))}
         >
           <Plus className="h-3.5 w-3.5" />
         </ToolButton>
-        <ToolButton label="Reset view" disabled={!diagramVisible} onClick={resetView}>
+        <ToolButton label="Reset view" disabled={!svgUrl} onClick={resetView}>
           <RotateCcw className="h-3.5 w-3.5" />
         </ToolButton>
         {!inDialog && (
           <ToolButton label="Fullscreen" disabled={!svgUrl} onClick={() => setFullscreen(true)}>
             <Maximize2 className="h-3.5 w-3.5" />
-          </ToolButton>
-        )}
-        {showSourceToggle && !inDialog && (
-          <ToolButton
-            label="Show source"
-            pressed={showSource}
-            onClick={() => setShowSource((value) => !value)}
-          >
-            <Code2 className="h-3.5 w-3.5" />
           </ToolButton>
         )}
         <ToolButton
@@ -211,13 +195,6 @@ export function MermaidDiagram({
   }
 
   function renderCanvas(inDialog = false) {
-    if (!inDialog && showSource) {
-      return (
-        <pre className="inflo-code-view min-h-0 flex-1 overflow-auto">
-          <code>{code}</code>
-        </pre>
-      )
-    }
     if (!svgUrl) {
       return (
         <div className="flex min-h-28 flex-1 flex-col items-center justify-center gap-2 overflow-auto p-4 text-xs text-muted-foreground">
