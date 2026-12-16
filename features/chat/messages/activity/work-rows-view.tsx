@@ -5,6 +5,7 @@ import { WorkLogDetails, WorkLogRow } from "@/features/chat/messages/activity/wo
 import { MessageContent } from "@/features/chat/messages/rendering/message-content"
 import {
   classifyToolAction,
+  extractCommandFromArgs,
   type ThinkingPart,
   type ToolCallPart,
 } from "@/features/chat/messages/activity/work-summary"
@@ -101,7 +102,8 @@ export const ToolWorkRow = memo(function ToolWorkRow({
     [expanded, part.diff]
   )
   const durationLabel = part.durationMs ? formatDurationCompact(part.durationMs) : ""
-  const cat = classifyToolAction(part.name)
+  const cat = classifyToolAction(part)
+  const commandText = extractCommandFromArgs(part.args)
 
   const hasExpandableDetail = Boolean(
     part.diff ||
@@ -236,9 +238,9 @@ export const ToolWorkRow = memo(function ToolWorkRow({
           ) : (
             <div className="space-y-2">
               {/* Show command or args header if helpful */}
-              {cat === "command" && typeof part.args?.command === "string" ? (
+              {cat === "command" && commandText ? (
                 <div className="flex items-center justify-between gap-2 border-b border-border/45 pb-1.5">
-                  <code className="truncate font-mono text-xs text-foreground">$ {part.args.command}</code>
+                  <code className="truncate font-mono text-xs text-foreground">$ {commandText}</code>
                   {part.output ? (
                     <button
                       type="button"

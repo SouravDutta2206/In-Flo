@@ -81,7 +81,28 @@ function buildAutoHeightScript(frameId: string): string {
   function measure() {
     var html = document.documentElement, body = document.body;
     if (!html || !body) return;
-    var h = Math.ceil(Math.max(body.getBoundingClientRect().height + 16, body.scrollHeight + 16, html.scrollHeight));
+    var hcs = getComputedStyle(html);
+    var bcs = getComputedStyle(body);
+    var padBottom = parseFloat(hcs.paddingBottom) || 0;
+    var bodyPadB = parseFloat(bcs.paddingBottom) || 0;
+    var bodyMarginB = parseFloat(bcs.marginBottom) || 0;
+    var htmlTop = html.getBoundingClientRect().top;
+    var contentBottom = 0;
+    var children = body.children;
+    for (var i = 0; i < children.length; i++) {
+      var el = children[i];
+      var tag = el.tagName;
+      if (tag === "SCRIPT" || tag === "STYLE" || tag === "LINK" || tag === "META" || tag === "TEMPLATE") continue;
+      var r = el.getBoundingClientRect();
+      if (r.height === 0 && r.width === 0) continue;
+      var ecs = getComputedStyle(el);
+      var mb = parseFloat(ecs.marginBottom) || 0;
+      var bottom = r.bottom - htmlTop + mb;
+      if (bottom > contentBottom) contentBottom = bottom;
+    }
+    var h = contentBottom > 0
+      ? Math.ceil(contentBottom + bodyPadB + bodyMarginB + padBottom)
+      : Math.ceil(body.getBoundingClientRect().bottom - htmlTop + bodyMarginB + padBottom);
     if (h > 0 && Math.abs(h - last) >= 2) {
       last = h;
       try { window.parent.postMessage({ type: "inflo:html-render-height", frameId: frameId, height: h }, "*"); } catch (e) {}
@@ -93,6 +114,7 @@ function buildAutoHeightScript(frameId: string): string {
     ro.observe(document.documentElement);
   }
   window.addEventListener("load", measure);
+  window.addEventListener("resize", measure);
   setTimeout(measure, 0); setTimeout(measure, 80); setTimeout(measure, 250);
 })();
 </script>`

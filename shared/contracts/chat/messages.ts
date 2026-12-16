@@ -45,6 +45,7 @@ export type MessagePart =
       type: "tool_call"
       callId: string
       name: string
+      kind?: string
       args: Record<string, unknown>
       status: "running" | "awaiting_approval" | "done" | "error" | "denied"
       output?: string

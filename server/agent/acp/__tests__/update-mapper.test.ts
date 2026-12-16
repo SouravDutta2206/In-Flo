@@ -106,3 +106,23 @@ test("interleaved terminal streams send deltas live and retain one snapshot per 
   bus.pushEvent(run, { type: "tool_update", callId: "git", append: true, output: "!" })
   assert.deepEqual(run.events.at(-1)?.event, { type: "tool_update", callId: "git", output: "complete!" })
 })
+
+test("ACP tool_call preserves structured kind alongside display title", () => {
+  const { send, part, events } = toolSession()
+  send({
+    sessionUpdate: "tool_call",
+    title: "File ../t3code/apps/web/src/components/DiffPanel.tsx",
+    kind: "read",
+    rawInput: { Path: "D:\\Projects\\t3code\\apps\\web\\src\\components\\DiffPanel.tsx" },
+    status: "in_progress",
+  })
+  send({
+    sessionUpdate: "tool_call_update",
+    status: "completed",
+    content: [{ type: "content", content: { type: "text", text: "export function DiffPanel() {}" } }],
+  })
+  assert.equal(part()?.kind, "read")
+  assert.equal(part()?.name, "File ../t3code/apps/web/src/components/DiffPanel.tsx")
+  const startEvent = events.find((e) => e.type === "tool_start")
+  assert.equal(startEvent?.kind, "read")
+})

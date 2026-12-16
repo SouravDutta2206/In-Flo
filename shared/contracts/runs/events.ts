@@ -41,6 +41,7 @@ export type RunEvent =
       type: "tool_start"
       callId: string
       name: string
+      kind?: string
       args: Record<string, unknown>
       summary?: string
     }
@@ -49,6 +50,7 @@ export type RunEvent =
       callId: string
       approvalId: string
       name: string
+      kind?: string
       args: Record<string, unknown>
       diff?: string
       summary?: string

@@ -1,5 +1,6 @@
 import {
   classifyToolAction,
+  extractCommandFromArgs,
   extractFilePathFromArgs,
   type ToolCallPart,
 } from "@/features/chat/messages/activity/work-summary"
@@ -50,7 +51,7 @@ export function formatToolActionLabel(
   target: string
   filePath: string | null
 } {
-  const cat = classifyToolAction(part.name)
+  const cat = classifyToolAction(part)
   const filePath = extractFilePathFromArgs(part.args || {})
   const failed = part.status === "error" || part.status === "denied"
 
@@ -59,7 +60,12 @@ export function formatToolActionLabel(
     return { verb, target: filePath ? getBasename(filePath) : part.name, filePath }
   }
   if (cat === "edit") {
-    const isWrite = part.name.toLowerCase().includes("write") || part.name.toLowerCase().includes("create")
+    const isWrite =
+      part.name.toLowerCase().includes("write") ||
+      part.name.toLowerCase().includes("create") ||
+      (typeof part.args?.Content === "string" &&
+        part.args.Target === undefined &&
+        part.args.Edits === undefined)
     const verb = inProgress
       ? isWrite
         ? "Writing"
@@ -74,12 +80,7 @@ export function formatToolActionLabel(
     return { verb, target: filePath ? getBasename(filePath) : part.name, filePath }
   }
   if (cat === "command") {
-    const cmd =
-      typeof part.args?.command === "string"
-        ? part.args.command
-        : typeof part.args?.cmd === "string"
-          ? part.args.cmd
-          : ""
+    const cmd = extractCommandFromArgs(part.args)
     const verb = inProgress ? "Running" : failed ? "Command failed" : "Ran"
     return { verb, target: cmd.trim().replace(/\s+/g, " ") || part.name, filePath: null }
   }

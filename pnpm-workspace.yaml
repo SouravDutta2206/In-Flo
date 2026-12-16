@@ -1,0 +1,6 @@
+allowBuilds:
+  canvas: false
+  esbuild: true
+  onnxruntime-node: true
+  protobufjs: false
+  sharp: true

@@ -54,7 +54,7 @@ const SETTLED_INITIAL_COUNT = 5
 const SETTLED_PAGE_COUNT = 10
 
 const workspaceTabClass =
-  "flex h-8 items-center justify-start gap-2.5 rounded-[5px] px-[9px] text-[13px] text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground hover:bg-[#1c1c1c]"
+  "flex h-8 items-center justify-center gap-2 rounded-[5px] px-[9px] text-[13px] text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground hover:bg-[#1c1c1c]"
 const activeWorkspaceTabClass = "font-medium bg-transparent text-[#fafafa]"
 
 export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
@@ -541,7 +541,7 @@ export function WorkspaceSidebar({ onClose }: WorkspaceSidebarProps) {
           <div
             role="tablist"
             aria-label="Workspace space"
-            className="flex flex-col gap-0.5 border-0 bg-transparent p-0"
+            className="grid grid-cols-2 gap-0.5 border-0 bg-transparent p-0"
           >
             <button
               type="button"

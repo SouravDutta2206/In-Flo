@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Check, ShieldAlert, X } from "lucide-react"
 import type { ApprovalDecision } from "@/shared/contracts/agents/configuration"
-import { type ToolCallPart } from "@/features/chat/messages/activity/work-summary"
+import { extractCommandFromArgs, type ToolCallPart } from "@/features/chat/messages/activity/work-summary"
 import { formatToolActionLabel } from "@/features/chat/messages/activity/tool-labels"
 
 export function PendingApprovalBanner({
@@ -38,7 +38,7 @@ export function PendingApprovalBanner({
 
           {part.args && Object.keys(part.args).length > 0 && (
             <pre className="max-h-36 overflow-auto rounded-md border border-border/60 bg-background/80 p-2 font-mono text-xs text-foreground/90 whitespace-pre-wrap break-words">
-              {typeof part.args.command === "string" ? part.args.command : JSON.stringify(part.args, null, 2)}
+              {extractCommandFromArgs(part.args) || JSON.stringify(part.args, null, 2)}
             </pre>
           )}
 

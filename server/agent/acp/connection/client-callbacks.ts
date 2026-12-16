@@ -199,6 +199,10 @@ export class AcpClientCallbackManager {
     const approvalId = uuidv4()
     const callId = params.toolCall?.toolCallId || approvalId
     const toolName = params.toolCall?.title || params.toolCall?.kind || "tool"
+    const toolKind =
+      typeof params.toolCall?.kind === "string" && params.toolCall.kind.trim().length > 0
+        ? params.toolCall.kind.trim()
+        : undefined
     const args =
       params.toolCall?.rawInput && typeof params.toolCall.rawInput === "object"
         ? (params.toolCall.rawInput as Record<string, unknown>)
@@ -212,6 +216,7 @@ export class AcpClientCallbackManager {
       callId,
       approvalId,
       name: toolName,
+      ...(toolKind ? { kind: toolKind } : {}),
       args,
       summary: params.toolCall?.title,
     })

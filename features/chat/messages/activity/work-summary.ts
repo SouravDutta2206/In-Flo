@@ -25,18 +25,94 @@ const TOOL_ACTION_RULES: ReadonlyArray<readonly [ToolGroupAction, RegExp]> = [
   ["code-search", /search|grep|find/],
 ]
 
-export function classifyToolAction(name: string): ToolGroupAction {
+const EDIT_ARG_KEYS = [
+  "content",
+  "Content",
+  "replacement",
+  "Replacement",
+  "edits",
+  "Edits",
+  "target",
+  "Target",
+  "codeContent",
+  "CodeContent",
+  "replacementContent",
+  "ReplacementContent",
+  "replacementChunks",
+  "ReplacementChunks",
+] as const
+
+const COMMAND_ARG_KEYS = ["command", "cmd", "CommandLine", "commandLine"] as const
+
+export function extractCommandFromArgs(args?: Record<string, unknown>): string {
+  if (!args) return ""
+  for (const key of COMMAND_ARG_KEYS) {
+    const candidate = args[key]
+    if (typeof candidate === "string" && candidate.trim().length > 0) return candidate
+  }
+  return ""
+}
+
+function classifyByAcpKind(kind: string, lowerName: string): ToolGroupAction | null {
+  switch (kind.trim().toLowerCase()) {
+    case "read":
+      return "read"
+    case "edit":
+    case "write":
+    case "delete":
+    case "move":
+      return "edit"
+    case "execute":
+      return "command"
+    case "fetch":
+      return "web-search"
+    case "search":
+      if (/browser|preview_|playwright|puppeteer/.test(lowerName)) return "browser"
+      if (/web|fetch|url|browse/.test(lowerName)) return "web-search"
+      if (/doc|bank|rag|knowledge/.test(lowerName)) return "docs"
+      if (/list|tree|ls|dir|glob|find_by_name/.test(lowerName)) return "file-search"
+      return "code-search"
+    default:
+      return null
+  }
+}
+
+export function classifyToolAction(
+  input: string | Pick<ToolCallPart, "name" | "kind" | "args">
+): ToolGroupAction {
+  const name = typeof input === "string" ? input : input.name
+  const kind = typeof input === "string" ? undefined : input.kind
+  const args = typeof input === "string" ? undefined : input.args
   const n = name.toLowerCase()
-  for (const [action, re] of TOOL_ACTION_RULES) if (re.test(n)) return action
+
+  if (kind) {
+    const byKind = classifyByAcpKind(kind, n)
+    if (byKind) return byKind
+  }
+
+  // External ACP harnesses (e.g. Antigravity) format file operations as "File <path>",
+  // which would otherwise match path segments like /web/, /docs/, /editor/, /shell/, etc.
+  if (/^file\s+/i.test(name)) {
+    const hasEditArg = Boolean(args && EDIT_ARG_KEYS.some((key) => args[key] !== undefined))
+    return hasEditArg ? "edit" : "read"
+  }
+
+  if (args && extractCommandFromArgs(args)) return "command"
+
+  const targetName = n.replace(/^mcp\s+tool\s+/i, "")
+  for (const [action, re] of TOOL_ACTION_RULES) if (re.test(targetName)) return action
   return "other"
 }
 
 export const TOOL_FILE_PATH_KEYS = [
   "path",
+  "Path",
   "filePath",
+  "FilePath",
   "file_path",
   "file",
   "targetPath",
+  "TargetPath",
   "relativePath",
   "filename",
 ] as const
@@ -115,7 +191,7 @@ export function summarizeWorkParts(parts: readonly WorkSectionPart[]): WorkSumma
 
   const groups = new Map<ToolGroupAction, ToolCallPart[]>()
   for (const part of toolParts) {
-    const action = classifyToolAction(part.name)
+    const action = classifyToolAction(part)
     const bucket = groups.get(action)
     if (bucket) bucket.push(part)
     else groups.set(action, [part])

@@ -2,11 +2,15 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import type { MessagePart } from "@/shared/contracts/chat/messages"
 import {
+  classifyToolAction,
+  extractCommandFromArgs,
+  extractFilePathFromArgs,
   groupAssistantParts,
   splitExpandedWorkParts,
   summarizeWorkParts,
   type ToolCallPart,
 } from "@/features/chat/messages/activity/work-summary"
+import { formatToolActionLabel } from "@/features/chat/messages/activity/tool-labels"
 
 function tool(
   callId: string,
@@ -164,5 +168,79 @@ describe("groupAssistantParts (T3 Code turn-fold grouping)", () => {
       segments.map((s) => (s.kind === "work" ? "work" : s.part.type)),
       ["work", "text", "work", "text"]
     )
+  })
+})
+
+describe("ACP tool classification and labels", () => {
+  it("classifies ACP 'File <path>' reads as read even when path segments contain web/docs/edit/shell/browser", () => {
+    const paths = [
+      [
+        "File ../t3code/apps/web/src/components/DiffPanel.tsx",
+        "D:\\Projects\\t3code\\apps\\web\\src\\components\\DiffPanel.tsx",
+      ],
+      ["File ../t3code/docs/internals/10_web-ui.md", "D:\\Projects\\t3code\\docs\\internals\\10_web-ui.md"],
+      [
+        "File ../t3code/apps/web/src/components/FileEditor.tsx",
+        "D:\\Projects\\t3code\\apps\\web\\src\\components\\FileEditor.tsx",
+      ],
+      [
+        "File ../t3code/patches/@pierre__diffs@1.7.0-beta.4.patch",
+        "D:\\Projects\\t3code\\patches\\@pierre__diffs@1.7.0-beta.4.patch",
+      ],
+      [
+        "File features/workspace/workspace-shell.tsx",
+        "D:\\projects\\In-Flo\\features\\workspace\\workspace-shell.tsx",
+      ],
+      [
+        "File features/workspace/explorer/file-browser-panel.tsx",
+        "D:\\projects\\In-Flo\\features\\workspace\\explorer\\file-browser-panel.tsx",
+      ],
+      [
+        "File server/tools/coding/coding-tools.ts",
+        "D:\\projects\\In-Flo\\server\\tools\\coding\\coding-tools.ts",
+      ],
+    ] as const
+
+    for (const [name, fullPath] of paths) {
+      const part = tool("id", name, { Path: fullPath })
+      assert.equal(classifyToolAction(part), "read", `expected read for ${name}`)
+      assert.equal(extractFilePathFromArgs(part.args), fullPath.replace(/\\/g, "/"))
+      const label = formatToolActionLabel(part, false)
+      assert.equal(label.verb, "Read")
+      assert.equal(label.filePath, fullPath.replace(/\\/g, "/"))
+    }
+  })
+
+  it("classifies ACP 'File <path>' with edit/write args as edit and prefers structured ACP kind", () => {
+    const editPart = tool("e1", "File ../t3code/apps/web/src/App.tsx", {
+      Path: "D:\\Projects\\t3code\\apps\\web\\src\\App.tsx",
+      Target: "old",
+      Replacement: "new",
+    })
+    assert.equal(classifyToolAction(editPart), "edit")
+    assert.equal(formatToolActionLabel(editPart, false).verb, "Edited")
+
+    const writePart = tool("w1", "File ../t3code/apps/web/src/New.tsx", {
+      Path: "D:\\Projects\\t3code\\apps\\web\\src\\New.tsx",
+      Content: "export {}",
+    })
+    assert.equal(classifyToolAction(writePart), "edit")
+    assert.equal(formatToolActionLabel(writePart, false).verb, "Wrote")
+
+    const kindReadPart: ToolCallPart = {
+      ...tool("k1", "apps/web/src/index.ts", { Path: "D:\\Projects\\t3code\\apps\\web\\src\\index.ts" }),
+      kind: "read",
+    }
+    assert.equal(classifyToolAction(kindReadPart), "read")
+  })
+
+  it("classifies ACP shell calls using CommandLine even when command text contains 'tools'", () => {
+    const cmd = "git status --short; Get-ChildItem server/tools"
+    const part = tool("c1", cmd, { CommandLine: cmd, WaitMsBeforeAsync: 5000 })
+    assert.equal(classifyToolAction(part), "command")
+    assert.equal(extractCommandFromArgs(part.args), cmd)
+    const label = formatToolActionLabel(part, false)
+    assert.equal(label.verb, "Ran")
+    assert.equal(label.target, cmd)
   })
 })

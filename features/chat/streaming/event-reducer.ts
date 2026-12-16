@@ -100,6 +100,7 @@ export function reduceAssistantEvent(
         type: "tool_call",
         callId: event.callId,
         name: event.name,
+        ...((event.kind ?? prevTool?.kind) ? { kind: event.kind ?? prevTool?.kind } : {}),
         args: event.args,
         status: preservedStatus,
         approvalId: preservedStatus === "awaiting_approval" ? prevTool?.approvalId : undefined,
@@ -115,10 +116,15 @@ export function reduceAssistantEvent(
     case "tool_approval_required": {
       const parts = [...message.parts]
       const idx = parts.findIndex((p) => p.type === "tool_call" && p.callId === event.callId)
+      const prevTool =
+        idx >= 0 && parts[idx].type === "tool_call"
+          ? (parts[idx] as Extract<MessagePart, { type: "tool_call" }>)
+          : null
       const nextPart: MessagePart = {
         type: "tool_call",
         callId: event.callId,
         name: event.name,
+        ...((event.kind ?? prevTool?.kind) ? { kind: event.kind ?? prevTool?.kind } : {}),
         args: event.args,
         status: "awaiting_approval",
         diff: event.diff,

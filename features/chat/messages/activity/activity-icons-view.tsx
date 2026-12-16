@@ -57,7 +57,7 @@ export function getToolIcon(part: ToolCallPart, isRunning: boolean): React.React
   if (part.status === "error" || part.status === "denied") {
     return <AlertCircle className="h-3.5 w-3.5 text-tool-error-icon" />
   }
-  const cat = classifyToolAction(part.name)
+  const cat = classifyToolAction(part)
   const filePath = extractFilePathFromArgs(part.args || {})
   if ((cat === "read" || cat === "edit") && filePath) {
     return <FileEntryIcon pathValue={filePath} kind="file" className="h-3.5 w-3.5 shrink-0" />

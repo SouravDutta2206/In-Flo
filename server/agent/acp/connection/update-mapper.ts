@@ -102,6 +102,8 @@ export function createAcpSessionUpdateHandler(
 
     const existing = accumulator.getToolPart(callId)
     const name = existing?.name || String(update.title || update.kind || "tool")
+    const toolKind =
+      typeof update.kind === "string" && update.kind.trim().length > 0 ? update.kind.trim() : existing?.kind
     const incomingArgs =
       update.rawInput && typeof update.rawInput === "object"
         ? (update.rawInput as Record<string, unknown>)
@@ -134,6 +136,7 @@ export function createAcpSessionUpdateHandler(
         type: "tool_call",
         callId,
         name,
+        ...(toolKind ? { kind: toolKind } : {}),
         args,
         status: finalStatus,
         approvalId: undefined,
@@ -142,7 +145,8 @@ export function createAcpSessionUpdateHandler(
         summary,
         durationMs,
       })
-      if (!existing) emit({ type: "tool_start", callId, name, args, summary })
+      if (!existing)
+        emit({ type: "tool_start", callId, name, ...(toolKind ? { kind: toolKind } : {}), args, summary })
       emit({ type: "tool_end", callId, status: finalStatus, output: finalOutput, durationMs })
       return
     }
@@ -158,6 +162,7 @@ export function createAcpSessionUpdateHandler(
         type: "tool_call",
         callId,
         name,
+        ...(toolKind ? { kind: toolKind } : {}),
         args,
         status: nextStatus,
         approvalId: nextStatus === "awaiting_approval" ? existing?.approvalId : undefined,
@@ -174,13 +179,15 @@ export function createAcpSessionUpdateHandler(
       type: "tool_call",
       callId,
       name,
+      ...(toolKind ? { kind: toolKind } : {}),
       args,
       status: "running",
       output: outputText || existing?.output,
       diff: existing?.diff,
       summary,
     })
-    if (isInitial || !existing) emit({ type: "tool_start", callId, name, args, summary })
+    if (isInitial || !existing)
+      emit({ type: "tool_start", callId, name, ...(toolKind ? { kind: toolKind } : {}), args, summary })
     emitOutput()
   }
 
