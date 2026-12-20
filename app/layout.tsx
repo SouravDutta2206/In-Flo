@@ -11,6 +11,7 @@ const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mon
 export const metadata: Metadata = {
   title: "In-Flo — Agentic AI Workspace",
   description: "Local agentic coding, RAG document indexing, and deep research workspace",
+  icons: { icon: { url: "/inflo.svg", type: "image/svg+xml", sizes: "any" } },
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

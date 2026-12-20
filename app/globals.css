@@ -74,7 +74,6 @@
     --glass-blur: 0px;
     --shadow-composer: none;
     --context-chip-mention: #c5dce9;
-    --inflo-brand-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ed5357'%3E%3Cpath d='M11 11H7a4 4 0 1 1 4-4zM13 11V7a4 4 0 1 1 4 4zM13 13h4a4 4 0 1 1-4 4zM11 13v4a4 4 0 1 1-4-4z'/%3E%3C/svg%3E");
   }
 
   @media (min-width: 640px) {
@@ -997,7 +996,7 @@
 
 /* Brand mark utility */
 .inflo-brand-mark {
-  background: #2c191a var(--inflo-brand-mark) center / 17px no-repeat;
+  background: url("/inflo.svg") center / contain no-repeat;
 }
 
 /* Conversation & composer refinements */
