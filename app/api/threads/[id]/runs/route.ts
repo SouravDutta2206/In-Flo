@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { BUILTIN_AGENT_ID } from "@/server/agent/backend"
 import { getRunManager } from "@/server/agent/runs/run-manager"
-import { getClientSettings, getThreadById } from "@/server/db"
+import {
+  chatDocumentMetaToAttachment,
+  getClientSettings,
+  getThreadById,
+  resolveThreadAttachments,
+} from "@/server/db"
 import { isValidThinkingLevel, jsonError } from "@/server/http/route-helpers"
 import { streamLiveRunSse } from "@/server/http/sse"
 import type { ApprovalPolicy } from "@/shared/contracts/agents/configuration"
@@ -81,13 +86,29 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   const selectedDocumentBanks: SelectedDocumentBank[] = Array.isArray(body.documentBanks)
     ? body.documentBanks
     : []
-  const attachedFiles: UploadedFileContext[] = Array.isArray(body.files) ? body.files : []
+  const draftId = typeof body.draftId === "string" && body.draftId.trim() ? body.draftId.trim() : null
+  const requestedFileIds: string[] = Array.isArray(body.files)
+    ? body.files
+        .map((f: unknown) =>
+          f && typeof f === "object" && typeof (f as { id?: unknown }).id === "string"
+            ? (f as { id: string }).id
+            : ""
+        )
+        .filter(Boolean)
+    : []
+  const attachedFiles: UploadedFileContext[] = resolveThreadAttachments({
+    threadId: ephemeral ? null : threadId,
+    draftId,
+    fileIds: requestedFileIds,
+    allowAnyUnownedDraft: ephemeral,
+  }).map(chatDocumentMetaToAttachment)
   const configOverrides: Record<string, string> | undefined =
     body.configOverrides && typeof body.configOverrides === "object" ? body.configOverrides : undefined
 
   try {
     const dispatchResult = await getRunManager().dispatchTurn({
       threadId,
+      draftId,
       ephemeral,
       ephemeralHistory: Array.isArray(body.history) ? body.history : undefined,
       userContent: body.content.trim(),
@@ -98,6 +119,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       deepResearch,
       thinkingLevel,
       cacheRetention: settings.cacheRetention,
+      attachmentReadMode: settings.attachmentReadMode,
       webSearch: Boolean(body.webSearch),
       enabledToolGroups,
       approvalPolicy,

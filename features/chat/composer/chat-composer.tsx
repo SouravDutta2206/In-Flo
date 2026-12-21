@@ -68,6 +68,8 @@ import { cn } from "@/lib/utils"
 import { ACCEPTED_ATTACHMENT_TYPES } from "@/shared/documents/supported-formats"
 import {
   EMPTY_FILES,
+  promoteDraftFiles,
+  updateDraftFiles,
   useAttachments,
   useFileDrop,
   type ComposerFiles,
@@ -138,6 +140,8 @@ export function ChatComposer({
     setApprovalPolicy,
     selectedDocumentBanks,
     setSelectedDocumentBanks,
+    activeThreadAttachments,
+    releaseThreadAttachment,
     submitApproval,
     submitAnswers,
   } = useChat((state) => ({
@@ -177,6 +181,8 @@ export function ChatComposer({
     setApprovalPolicy: state.setApprovalPolicy,
     selectedDocumentBanks: state.selectedDocumentBanks,
     setSelectedDocumentBanks: state.setSelectedDocumentBanks,
+    activeThreadAttachments: state.activeThreadAttachments,
+    releaseThreadAttachment: state.releaseThreadAttachment,
     submitApproval: state.submitApproval,
     submitAnswers: state.submitAnswers,
   }))
@@ -188,7 +194,9 @@ export function ChatComposer({
   const promptEditorRef = useRef<ComposerPromptEditorHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const draftsByKeyRef = useRef<Map<string, string>>(new Map())
-  const activeDraftKey = currentThread?.id ?? `draft:${activeSpace}`
+  const [draftKeys, setDraftKeys] = useState({ chat: "draft:chat", code: "draft:code" })
+  const activeDraftKey = currentThread?.id ?? draftKeys[activeSpace]
+  const promotedDraftKeysRef = useRef(new Map<string, string>())
   const activeDraftKeyRef = useRef(activeDraftKey)
   activeDraftKeyRef.current = activeDraftKey
   const prevDraftKeyRef = useRef<string>(activeDraftKey)
@@ -204,11 +212,20 @@ export function ChatComposer({
   // File attachment state
   const [filesByDraft, setFilesByDraft] = useState<Record<string, ComposerFiles>>({})
   const { files, uploadingNames } = filesByDraft[activeDraftKey] ?? EMPTY_FILES
+  const activeAttachmentIds = useMemo(
+    () => new Set(activeThreadAttachments.map((f) => f.id)),
+    [activeThreadAttachments]
+  )
+  const displayedFiles = useMemo(() => {
+    if (activeThreadAttachments.length === 0) return files
+    if (files.length === 0) return activeThreadAttachments
+    return [...activeThreadAttachments, ...files.filter((f) => !activeAttachmentIds.has(f.id))]
+  }, [activeAttachmentIds, activeThreadAttachments, files])
   const draftIds = useRef(new Map<string, string>())
   // Async upload and removal callbacks always update the originating composer.
   const updateFiles = useCallback(
     (update: (prev: ComposerFiles) => ComposerFiles) => {
-      setFilesByDraft((prev) => ({ ...prev, [activeDraftKey]: update(prev[activeDraftKey] ?? EMPTY_FILES) }))
+      setFilesByDraft((prev) => updateDraftFiles(prev, activeDraftKey, promotedDraftKeysRef.current, update))
     },
     [activeDraftKey]
   )
@@ -261,20 +278,29 @@ export function ChatComposer({
 
   // Per-thread draft persistence when switching threads/spaces
   useEffect(() => {
-    if (prevDraftKeyRef.current === activeDraftKey) return
+    const prevDraftKey = prevDraftKeyRef.current
+    if (prevDraftKey === activeDraftKey) return
     const wasPromotedDraft =
-      prevDraftKeyRef.current.startsWith("draft:") && promotedThreadIdRef.current === activeDraftKey
+      prevDraftKey.startsWith("draft:") && promotedThreadIdRef.current === activeDraftKey
     promotedThreadIdRef.current = null
-    draftsByKeyRef.current.set(prevDraftKeyRef.current, inputRef.current)
+    draftsByKeyRef.current.set(prevDraftKey, inputRef.current)
     prevDraftKeyRef.current = activeDraftKey
-    if (!wasPromotedDraft) setEditorSessionKey((n) => n + 1)
+    if (wasPromotedDraft) {
+      setDraftKeys((prev) =>
+        prev[activeSpace] === prevDraftKey
+          ? { ...prev, [activeSpace]: `draft:${activeSpace}:${activeDraftKey}` }
+          : prev
+      )
+    } else {
+      setEditorSessionKey((n) => n + 1)
+    }
     const restored = draftsByKeyRef.current.get(activeDraftKey) ?? ""
     setInput(restored)
     setHistoryIndex(-1)
     setOriginalInput(null)
     setValidationMessage(null)
     setMenuDismissedKey(null)
-  }, [activeDraftKey, setInput])
+  }, [activeDraftKey, activeSpace, setInput])
 
   // Active project & workspace git summary (Code space ContextStrip)
   const { workspaceRoot } = useActiveWorkspace()
@@ -438,15 +464,27 @@ export function ChatComposer({
     draftIds,
   })
 
-  const handleExecuteClear = useCallback(() => {
-    const hadFiles = files.length > 0 || uploadingNames.length > 0
-    if (hadFiles) void handleClearAllFiles()
+  const handleExecuteClear = useCallback(async () => {
+    const staged = files.length > 0 ? handleClearAllFiles() : null
     if (!currentThread || currentThread.ephemeral) {
-      toast.info(hadFiles ? "Cleared attached files." : "Nothing to clear in this conversation yet.")
+      const releases = activeThreadAttachments.map((file) => releaseThreadAttachment(file.id))
+      if (!staged && !releases.length) {
+        toast.info("Nothing to clear in this conversation yet.")
+        return
+      }
+      const results = await Promise.all(staged ? [staged, ...releases] : releases)
+      if (results.every(Boolean)) toast.info("Cleared attached files.")
       return
     }
     void sendMessage("/clear", [])
-  }, [currentThread, files.length, handleClearAllFiles, sendMessage, uploadingNames.length])
+  }, [
+    activeThreadAttachments,
+    currentThread,
+    files.length,
+    handleClearAllFiles,
+    releaseThreadAttachment,
+    sendMessage,
+  ])
 
   const handleExecuteExport = useCallback(() => {
     if (!currentThread?.messages?.length) {
@@ -590,7 +628,7 @@ export function ChatComposer({
     setWebSearch,
     setDeepResearch,
     onBankIndicatorClick,
-    onExecuteClear: handleExecuteClear,
+    onExecuteClear: () => void handleExecuteClear(),
     onExecuteExport: handleExecuteExport,
     onExecuteRewind: handleExecuteRewind,
     onExecuteThink: handleExecuteThink,
@@ -599,8 +637,16 @@ export function ChatComposer({
   const handleRecallQueuedSteer = useCallback(
     async (steerId: string) => {
       const originDraftKey = activeDraftKeyRef.current
-      const recalled = await removeQueuedSteer(steerId)
-      if (!recalled) return
+      const steer = await removeQueuedSteer(steerId)
+      if (!steer) return
+      const recalled = steer.content
+      const recalledFiles = steer.files ?? []
+      if (recalledFiles.length) {
+        updateFiles((prev) => {
+          const ids = new Set(prev.files.map((f) => f.id))
+          return { ...prev, files: [...recalledFiles.filter((f) => !ids.has(f.id)), ...prev.files] }
+        })
+      }
       if (activeDraftKeyRef.current !== originDraftKey) {
         const existingDraft = draftsByKeyRef.current.get(originDraftKey) || ""
         draftsByKeyRef.current.set(
@@ -614,7 +660,7 @@ export function ChatComposer({
       setInput(nextValue)
       movePromptCursor(nextValue.length)
     },
-    [movePromptCursor, removeQueuedSteer, setInput]
+    [movePromptCursor, removeQueuedSteer, setInput, updateFiles]
   )
 
   const handleSubmit = async (e?: FormEvent) => {
@@ -679,24 +725,67 @@ export function ChatComposer({
       }
     }
 
+    const clearSubmittedFilesFromDraft = (draftKey: string, ids: Set<string>) => {
+      if (ids.size === 0) return
+      setFilesByDraft((prev) => {
+        const entry = prev[draftKey]
+        if (!entry) return prev
+        return {
+          ...prev,
+          [draftKey]: {
+            ...entry,
+            files: entry.files.filter((f) => !ids.has(f.id)),
+          },
+        }
+      })
+    }
+
+    const restoreSubmittedFilesToDraft = (draftKey: string, originalFiles: typeof files) => {
+      if (originalFiles.length === 0) return
+      setFilesByDraft((prev) => {
+        const entry = prev[draftKey] ?? EMPTY_FILES
+        const existingIds = new Set(entry.files.map((f) => f.id))
+        const toRestore = originalFiles.filter((f) => !existingIds.has(f.id))
+        if (toRestore.length === 0) return prev
+        return {
+          ...prev,
+          [draftKey]: {
+            ...entry,
+            files: [...toRestore, ...entry.files],
+          },
+        }
+      })
+    }
+
     if (canSteer || willQueue) {
       if (isSteering) return
       const originDraftKey = activeDraftKey
+      const originDraftId = draftIds.current.get(originDraftKey)
       const submittedText = input
+      const submittedFiles = files
+      const submittedFileIds = new Set(submittedFiles.map((f) => f.id))
       setValidationMessage(null)
       setInput("")
       draftsByKeyRef.current.set(originDraftKey, "")
+      clearSubmittedFilesFromDraft(originDraftKey, submittedFileIds)
       setCursorPos(0)
       setHistoryIndex(-1)
       setOriginalInput(null)
       setStashMenuOpen(false)
       setIsSteering(true)
       try {
-        const accepted = await sendMessage(trimmed, files, willQueue ? { forceQueue: true } : undefined)
-        if (!accepted) restoreDraftIfEmpty(originDraftKey, submittedText)
+        const accepted = await sendMessage(trimmed, submittedFiles, {
+          ...(willQueue ? { forceQueue: true } : {}),
+          ...(originDraftId ? { draftId: originDraftId } : {}),
+        })
+        if (!accepted) {
+          restoreDraftIfEmpty(originDraftKey, submittedText)
+          restoreSubmittedFilesToDraft(originDraftKey, submittedFiles)
+        }
       } catch (error) {
         console.error("Error steering/queueing message:", error)
         restoreDraftIfEmpty(originDraftKey, submittedText)
+        restoreSubmittedFilesToDraft(originDraftKey, submittedFiles)
       } finally {
         setIsSteering(false)
         requestAnimationFrame(() => promptEditorRef.current?.focus())
@@ -712,11 +801,15 @@ export function ChatComposer({
     }
 
     const originDraftKey = activeDraftKey
+    const originDraftId = draftIds.current.get(originDraftKey)
     let restoreKey = originDraftKey
     const submittedText = input
+    const submittedFiles = files
+    const submittedFileIds = new Set(submittedFiles.map((f) => f.id))
     setValidationMessage(null)
     setInput("")
     draftsByKeyRef.current.set(originDraftKey, "")
+    clearSubmittedFilesFromDraft(originDraftKey, submittedFileIds)
     setCursorPos(0)
     setIsSubmitting(true)
     setHistoryIndex(-1)
@@ -724,23 +817,27 @@ export function ChatComposer({
     setStashMenuOpen(false)
 
     try {
-      const accepted = await sendMessage(trimmed, files, {
+      const accepted = await sendMessage(trimmed, submittedFiles, {
+        ...(originDraftId ? { draftId: originDraftId } : {}),
         onThreadCreated(threadId) {
           promotedThreadIdRef.current = threadId
           restoreKey = threadId
+          promotedDraftKeysRef.current.set(originDraftKey, threadId)
+          const draftId = draftIds.current.get(originDraftKey)
+          if (draftId) draftIds.current.set(threadId, draftId)
           draftIds.current.delete(originDraftKey)
-          setFilesByDraft((prev) => {
-            if (!prev[originDraftKey]) return prev
-            const next = { ...prev, [threadId]: prev[originDraftKey] }
-            delete next[originDraftKey]
-            return next
-          })
+          setFilesByDraft((prev) => promoteDraftFiles(prev, originDraftKey, threadId))
         },
       })
-      if (!accepted) restoreDraftIfEmpty(restoreKey, submittedText)
+      // Late uploads can still be draft-owned after the first send succeeds.
+      if (!accepted) {
+        restoreDraftIfEmpty(restoreKey, submittedText)
+        restoreSubmittedFilesToDraft(restoreKey, submittedFiles)
+      }
     } catch (error) {
       console.error("Error sending message:", error)
       restoreDraftIfEmpty(restoreKey, submittedText)
+      restoreSubmittedFilesToDraft(restoreKey, submittedFiles)
     } finally {
       setIsSubmitting(false)
     }
@@ -945,11 +1042,22 @@ export function ChatComposer({
               {/* Prompt Editor Body */}
               <div data-chat-composer-body="true" className="relative px-4 pt-3.5 pb-2 sm:pt-4">
                 <ComposerAttachmentFileList
-                  files={files}
+                  files={displayedFiles}
                   uploadingNames={uploadingNames}
                   onOpen={(file) => openFile(threadKey, file.name, { source: "indexed", fileId: file.id })}
-                  onRemove={(file) => void handleRemoveFile(file)}
-                  onClearAll={() => void handleClearAllFiles()}
+                  onRemove={(file) => {
+                    if (activeAttachmentIds.has(file.id)) {
+                      void releaseThreadAttachment(file.id)
+                    } else {
+                      void handleRemoveFile(file)
+                    }
+                  }}
+                  onClearAll={() => {
+                    if (files.length > 0) void handleClearAllFiles()
+                    for (const active of activeThreadAttachments) {
+                      void releaseThreadAttachment(active.id)
+                    }
+                  }}
                 />
 
                 <ComposerPromptEditor

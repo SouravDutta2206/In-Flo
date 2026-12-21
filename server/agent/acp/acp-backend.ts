@@ -2,12 +2,19 @@ import { v4 as uuidv4 } from "uuid"
 import { isAcpMaintenanceCommand, resolveAcpWirePrompt } from "@/shared/chat/slash-commands"
 import {
   addMessage,
+  buildAttachmentMessageParts,
+  chatDocumentMetaToAttachment,
   deleteMessageById,
   getAgentSession,
   getExternalAgent,
   getOrCreateAgentSession,
+  promoteChatAttachments,
   updateAgentSession,
 } from "@/server/db"
+import {
+  prepareAcpPromptDocuments,
+  snapshotAcpAttachmentSessionState,
+} from "@/server/agent/acp/attachments/acp-document-delivery"
 import { CitationRegistry } from "@/server/agent/turns/citation-registry"
 import { registerRun, unregisterRun } from "@/server/agent/runs/run-state"
 import { registerRunSteerHandlers } from "@/server/agent/interactions/run-interactions"
@@ -45,6 +52,7 @@ import { TurnMessageAccumulator } from "@/server/agent/turns/turn-accumulator"
 import type { AgentBackend, TurnExecutionResult, TurnStartInput } from "@/server/agent/backend"
 import type { AgentCapabilities, ExternalAgentConfig } from "@/shared/contracts/agents/configuration"
 import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
+import type { UploadedFileContext } from "@/shared/contracts/documents"
 import type { AgentStartupPhase } from "@/shared/contracts/runs/status"
 
 const CANCEL_ESCALATE_MS = 10_000
@@ -61,9 +69,11 @@ const DEFAULT_ACP_CAPABILITIES: AgentCapabilities = {
 }
 
 interface QueuedAcpSteer {
+  draftId?: string | null
   id: string
   displayContent: string
   promptContent: string
+  files: UploadedFileContext[]
   createdAt: string
 }
 
@@ -161,15 +171,18 @@ export class AcpBackend implements AgentBackend {
             throw new Error("Run is no longer accepting steer messages")
           }
           const displayContent = steerInput.content.trim()
-          const fileNames = Array.isArray(steerInput.files)
-            ? steerInput.files.map((f) => f.name).filter(Boolean)
-            : []
-          const prompt = expandComposerCitations(displayContent)
-          const promptContent =
-            fileNames.length > 0 ? `[Attached files: ${fileNames.join(", ")}]\n\n${prompt}` : prompt
+          const steerFiles = Array.isArray(steerInput.files) ? steerInput.files : []
+          const promptContent = expandComposerCitations(displayContent)
           const steerId = steerInput.steerId?.trim() || uuidv4()
           const createdAt = new Date().toISOString()
-          queuedSteers.push({ id: steerId, displayContent, promptContent, createdAt })
+          queuedSteers.push({
+            id: steerId,
+            displayContent,
+            promptContent,
+            files: steerFiles,
+            draftId: steerInput.draftId,
+            createdAt,
+          })
           input.emit({ type: "steer_queued", steerId, content: displayContent, createdAt })
 
           if (isPromptInFlight() && !steerCancelPending) {
@@ -192,6 +205,7 @@ export class AcpBackend implements AgentBackend {
           acceptingSteers = false
           queuedSteers.length = 0
         },
+        getPendingFileIds: () => queuedSteers.flatMap((item) => item.files.map((f) => f.id)),
       })
     }
 
@@ -235,13 +249,27 @@ export class AcpBackend implements AgentBackend {
       }
 
       drained.forEach((steerItem, i) => {
+        let promotedFiles = steerItem.files
+        if (steerItem.files.length > 0) {
+          const promoted = promoteChatAttachments({
+            threadId: input.threadId,
+            draftId: steerItem.draftId,
+            fileIds: steerItem.files.map((f) => f.id),
+          })
+          if (promoted.length > 0) {
+            promotedFiles = promoted.map(chatDocumentMetaToAttachment)
+          }
+        }
         steerItem.promptContent =
           registerPdfSources(steerItem.displayContent, citations) + steerItem.promptContent
         const persistedUserMsg = addMessage(input.threadId, {
           id: steerItem.id,
           role: "user",
           content: steerItem.displayContent,
-          parts: [{ type: "text", text: steerItem.displayContent }],
+          parts: [
+            { type: "text", text: steerItem.displayContent },
+            ...buildAttachmentMessageParts(promotedFiles),
+          ],
           runId: input.runId,
           agentId: this.id,
           createdAt: new Date().toISOString(),
@@ -364,10 +392,12 @@ export class AcpBackend implements AgentBackend {
       }
 
       let promptTextToSend = input.promptText
+      let effectiveInlineContextLength = input.inlineContextLength ?? 0
       if (openedNewAfterFailedResume && input.buildResumeFallbackPrompt && pooled.nativeSessionId) {
         const fallback = await input.buildResumeFallbackPrompt(pooled.nativeSessionId)
         if (fallback) {
           promptTextToSend = fallback.promptText
+          effectiveInlineContextLength = fallback.inlineContextLength
           fallbackHandoffId = fallback.handoffId
           acc.appendPart({ type: "handoff_divider", ...fallback.divider })
           input.emit({ type: "handoff_applied", ...fallback.divider })
@@ -419,14 +449,34 @@ export class AcpBackend implements AgentBackend {
 
       await input.onPromptAccepted?.(pooled.nativeSessionId, fallbackHandoffId)
 
-      if (!input.inlineContextLength) {
+      if (!effectiveInlineContextLength) {
         const commands = pooled.availableCommands.length
           ? pooled.availableCommands
           : (agent.advertisedSlashCommands ?? [])
         promptTextToSend = resolveAcpWirePrompt(promptTextToSend, commands)
       }
 
-      promptTextToSend = registerPdfSources(input.userContent, citations) + promptTextToSend
+      const hasEarlySteers = queuedSteers.length > 0 && !cancelRequested
+      if (hasEarlySteers) {
+        const earlyDrained = queuedSteers.splice(0, queuedSteers.length)
+        deliverSteersAndRotateSegment(earlyDrained, {
+          isBeforeFirstPrompt: true,
+          wasInterruptedForSteer: false,
+        })
+        promptTextToSend = `${promptTextToSend}\n\n[User follow-up]:\n${earlyDrained.map((s) => s.promptContent).join("\n\n")}`
+      }
+
+      const initial = prepareAcpPromptDocuments(
+        pooled,
+        input.threadId,
+        promptTextToSend,
+        effectiveInlineContextLength,
+        hasEarlySteers
+      )
+      let delivery = initial.delivery
+      promptTextToSend = delivery
+        ? registerPdfSources(input.userContent, citations) + initial.prompt
+        : initial.prompt
       if (!pooled.nativeInstructionsDelivered) {
         const wrapped = wrapAcpPromptWithInstructions({
           prompt: promptTextToSend,
@@ -443,17 +493,9 @@ export class AcpBackend implements AgentBackend {
       }
 
       let nextPromptText: string | null = promptTextToSend
-      if (queuedSteers.length > 0 && !cancelRequested) {
-        const earlyDrained = queuedSteers.splice(0, queuedSteers.length)
-        deliverSteersAndRotateSegment(earlyDrained, {
-          isBeforeFirstPrompt: true,
-          wasInterruptedForSteer: false,
-        })
-        nextPromptText = `${promptTextToSend}\n\n[User follow-up]:\n${earlyDrained.map((s) => s.promptContent).join("\n\n")}`
-      }
-
       let lastPromptRes: { stopReason?: string; escalated?: boolean } = {}
       while (nextPromptText !== null && !cancelRequested) {
+        let steerCancelRejectedBeforeStart = false
         steerCancelPending = false
         turnState = "prompt_sent"
         const promptPromise = raceWithChildError(
@@ -490,6 +532,7 @@ export class AcpBackend implements AgentBackend {
           const errMsg = String(errRec?.message || promptErr || "").toLowerCase()
           const isCancelErr = errRec?.code === -32800 || errMsg.includes("cancel") || errMsg.includes("abort")
           if (steerCancelPending && !cancelRequested && isCancelErr && isPooledSessionAlive(pooled)) {
+            steerCancelRejectedBeforeStart = turnState === "prompt_sent"
             lastPromptRes = { stopReason: "cancelled" }
           } else {
             throw promptErr
@@ -507,7 +550,25 @@ export class AcpBackend implements AgentBackend {
           updateAgentSession(dbSession.id, { status: "broken" })
           const partialMsg = persistSegment()
           input.emit({ type: "run_interrupted", message: partialMsg })
-          return { status: "interrupted", assistantMessage: partialMsg, nativeSessionId: null, contextUsage }
+          return {
+            status: "interrupted",
+            assistantMessage: partialMsg,
+            nativeSessionId: null,
+            contextUsage,
+          }
+        }
+        // Record delivered attachments only when the prompt was accepted/processed by the ACP session.
+        if (
+          delivery &&
+          !steerCancelRejectedBeforeStart &&
+          !(cancelRequested && turnState === "prompt_sent")
+        ) {
+          delivery.commitDelivery()
+          if (delivery.toDeliverIds.length || delivery.newlyReleasedIds.length) {
+            updateAgentSession(dbSession.id, {
+              deliveredAttachments: snapshotAcpAttachmentSessionState(pooled),
+            })
+          }
         }
         if (cancelRequested) break
 
@@ -517,7 +578,15 @@ export class AcpBackend implements AgentBackend {
             isBeforeFirstPrompt: false,
             wasInterruptedForSteer: steerCancelPending,
           })
-          nextPromptText = drained.map((s) => s.promptContent).join("\n\n")
+          const followUp = prepareAcpPromptDocuments(
+            pooled,
+            input.threadId,
+            drained.map((s) => s.promptContent).join("\n\n"),
+            0,
+            true
+          )
+          nextPromptText = followUp.prompt
+          delivery = followUp.delivery
         } else {
           nextPromptText = null
         }
@@ -604,6 +673,7 @@ export class AcpBackend implements AgentBackend {
     if (dbSession) {
       updateAgentSession(dbSession.id, {
         nativeSessionId: null,
+        deliveredAttachments: null,
         status: "idle",
         lastSyncedMessageId: null,
         lastSyncedRunOrdinal: 0,

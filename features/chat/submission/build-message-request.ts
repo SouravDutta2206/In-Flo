@@ -1,3 +1,4 @@
+import { parseSlashCommand } from "@/shared/chat/slash-commands"
 import type { ChatState } from "@/features/chat/use-chat-state"
 import type { Thread } from "@/shared/contracts/threads"
 import { type ExternalAgentConfig, BUILTIN_AGENT_ID } from "@/shared/contracts/agents/configuration"
@@ -18,7 +19,18 @@ interface RequestOptions extends Pick<
   extAgent?: ExternalAgentConfig | null
   trimmed: string
   files?: UploadedFileContext[]
+  draftId?: string
   useDeepResearch: boolean
+}
+
+export function isImmediateServerCommand(content: string, agentId: string, fileCount: number) {
+  if (fileCount) return false
+  const name = parseSlashCommand(content)?.name
+  return (
+    name === "clear" ||
+    name === "logout" ||
+    (agentId === BUILTIN_AGENT_ID && (name === "compact" || name === "context" || name === "usage"))
+  )
 }
 
 export function buildMessageRequest({
@@ -27,6 +39,7 @@ export function buildMessageRequest({
   extAgent,
   trimmed,
   files,
+  draftId,
   useDeepResearch,
   agentConfigOverrides,
   liveConfigOptions,
@@ -78,7 +91,15 @@ export function buildMessageRequest({
         ? targetThread.workspacePath || settings.defaultWorkspace || undefined
         : null,
     documentBanks: targetThread.space === "code" || !isBuiltin ? [] : selectedDocumentBanks,
-    files: files || [],
+    files:
+      isEphemeral && !isImmediateServerCommand(trimmed, agentId, files?.length ?? 0)
+        ? Array.from(
+            new Map(
+              [...(targetThread.activeAttachments ?? []), ...(files ?? [])].map((file) => [file.id, file])
+            ).values()
+          )
+        : (files ?? []),
+    ...(draftId ? { draftId } : {}),
     configOverrides: !isBuiltin ? agentConfigOverrides : undefined,
     sentByPerson: true,
   }

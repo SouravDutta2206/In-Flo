@@ -131,7 +131,7 @@ const OPENROUTER_DEFAULTS: FallbackProviderDefaults = {
   api: "openai-completions",
   provider: "openrouter",
   baseUrl: "https://openrouter.ai/api/v1",
-  defaultInput: ["text", "image"],
+  defaultInput: ["text"],
   contextWindow: 128_000,
   maxTokens: 16_384,
   headers: OPENROUTER_HEADERS,
@@ -141,7 +141,7 @@ const GOOGLE_DEFAULTS: FallbackProviderDefaults = {
   api: "google-generative-ai",
   provider: "google",
   baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-  defaultInput: ["text", "image"],
+  defaultInput: ["text"],
   contextWindow: 1_048_576,
   maxTokens: 65_536,
 }
@@ -153,7 +153,7 @@ const PROVIDER_DEFAULTS: Record<string, FallbackProviderDefaults> = {
     api: "anthropic-messages",
     provider: "anthropic",
     baseUrl: "https://api.anthropic.com",
-    defaultInput: ["text", "image"],
+    defaultInput: ["text"],
     contextWindow: 200_000,
     maxTokens: 16_384,
   },
@@ -185,7 +185,7 @@ const PROVIDER_DEFAULTS: Record<string, FallbackProviderDefaults> = {
     api: (id) => (/^(gpt-5|gpt-6|o[134])/.test(id.toLowerCase()) ? "openai-responses" : "openai-completions"),
     provider: "openai",
     baseUrl: "https://api.openai.com/v1",
-    defaultInput: ["text", "image"],
+    defaultInput: ["text"],
     contextWindow: 128_000,
     maxTokens: 16_384,
   },
@@ -202,6 +202,40 @@ const PROVIDER_DEFAULTS: Record<string, FallbackProviderDefaults> = {
 }
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+
+const globalForLiveInputMods = globalThis as unknown as {
+  __infloLiveModelInputModalities?: Map<string, Array<"text" | "image">>
+}
+
+function normalizeLiveModelKey(providerRaw: string, modelIdRaw: string): string {
+  const provider = providerRaw.trim().toLowerCase()
+  const normProvider = provider === "google" ? "gemini" : provider
+  const cleanId = normProvider === "gemini" ? modelIdRaw.trim().replace(/^models\//, "") : modelIdRaw.trim()
+  return `${normProvider}:${cleanId.toLowerCase()}`
+}
+
+/** Syncs resolved live catalog input modalities (e.g. OpenRouter `architecture.input_modalities`) into `buildPiModel`. */
+export function syncLiveModelInputModalities(
+  models: ReadonlyArray<{ provider: string; model_id: string; capabilities?: { input?: string[] } }>
+): void {
+  const map = new Map<string, Array<"text" | "image">>()
+  for (const m of models) {
+    const mods = (m.capabilities?.input || []).filter(
+      (mod): mod is "text" | "image" => mod === "text" || mod === "image"
+    )
+    if (mods.length > 0) map.set(normalizeLiveModelKey(m.provider, m.model_id), mods)
+  }
+  globalForLiveInputMods.__infloLiveModelInputModalities = map
+}
+
+function lookupLiveModelInputModalities(
+  providerRaw: string,
+  modelIdRaw: string
+): Array<"text" | "image"> | undefined {
+  return globalForLiveInputMods.__infloLiveModelInputModalities?.get(
+    normalizeLiveModelKey(providerRaw, modelIdRaw)
+  )
+}
 
 export function buildPiModel(
   providerRaw: string,
@@ -267,9 +301,15 @@ export function buildPiModel(
       : defaults.provider === "google" && reasoning && /gemini-[3-9]|gemma-?4/.test(cleanId.toLowerCase())
         ? { ...GEMINI_3_THINKING_MAP }
         : undefined
-  const inputMods = (devEntry?.inputModalities.filter((m) => m === "text" || m === "image") || []) as Array<
-    "text" | "image"
-  >
+  const devInputMods = (devEntry?.inputModalities.filter((m) => m === "text" || m === "image") ||
+    []) as Array<"text" | "image">
+  const liveInputMods = lookupLiveModelInputModalities(provider, modelId)
+  const resolvedInputMods =
+    devInputMods.length > 0
+      ? devInputMods
+      : liveInputMods && liveInputMods.length > 0
+        ? liveInputMods
+        : defaults.defaultInput
 
   const model = {
     id: cleanId,
@@ -277,7 +317,7 @@ export function buildPiModel(
     api: typeof defaults.api === "function" ? defaults.api(cleanId) : defaults.api,
     provider: defaults.provider,
     baseUrl: defaults.baseUrl,
-    input: inputMods.length > 0 ? inputMods : defaults.defaultInput,
+    input: resolvedInputMods,
     cost: ZERO_COST,
     reasoning,
     contextWindow: devEntry?.contextWindow || defaults.contextWindow,
@@ -474,6 +514,8 @@ export async function piCompleteText(opts: {
   systemPrompt: string
   userPrompt: string
   thinkingLevel?: ThinkingLevel
+  maxTokens?: number
+  temperature?: number
   signal?: AbortSignal
   onTextDelta?: (delta: string) => void
   onThinkingDelta?: (delta: string) => void
@@ -487,6 +529,8 @@ export async function piCompleteText(opts: {
     apiKey: opts.apiKey,
     signal: opts.signal,
     reasoning: resolvedLevel === "off" ? undefined : resolvedLevel,
+    ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
   })
 
   let text = ""

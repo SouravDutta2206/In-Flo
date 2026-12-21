@@ -129,15 +129,12 @@ export function updateQueuedMessage(threadId: string, queuedId: string, content:
   return row ? mapQueued(row) : null
 }
 
-export function removeQueuedMessage(threadId: string, queuedId: string): boolean {
-  return (
-    Number(
-      stmt(
-        getDb(),
-        "UPDATE queued_messages SET status = 'cancelled' WHERE id = ? AND thread_id = ? AND status = 'queued'"
-      ).run(queuedId, threadId).changes
-    ) > 0
-  )
+export function removeQueuedMessage(threadId: string, queuedId: string): QueuedTurn | null {
+  const row = stmt(
+    getDb(),
+    "UPDATE queued_messages SET status = 'cancelled' WHERE id = ? AND thread_id = ? AND status = 'queued' RETURNING *"
+  ).get(queuedId, threadId) as QueuedRow | undefined
+  return row ? mapQueued(row) : null
 }
 
 export function popNextQueuedMessage(threadId: string): QueuedTurn | null {

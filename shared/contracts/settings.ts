@@ -2,6 +2,7 @@ import type { ThinkingLevel } from "@/shared/contracts/models"
 import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/configuration"
 
 export type ToolGroup = "web" | "documents" | "coding"
+export type AttachmentReadMode = "auto" | "tools" | "direct"
 
 export interface ProviderConfigClient {
   provider: string
@@ -22,4 +23,5 @@ export interface AppSettingsClient {
   enabledToolGroups: ToolGroup[]
   cacheRetention?: CacheRetention
   idleCompactionEnabled?: boolean
+  attachmentReadMode: AttachmentReadMode
 }

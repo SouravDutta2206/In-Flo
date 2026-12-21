@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getRunManager } from "@/server/agent/runs/run-manager"
-import { removeQueuedMessage, updateQueuedMessage } from "@/server/db"
+import { getActiveSteerAttachmentIds } from "@/server/agent/runs/run-state"
+import { deleteAttachmentDirs } from "@/server/attachments/attachment-sidecar"
+import { deleteStagedChatAttachments, removeQueuedMessage, updateQueuedMessage } from "@/server/db"
 import { queueSnapshotResponse } from "@/server/http/route-helpers"
 
 export const runtime = "nodejs"
@@ -33,6 +35,12 @@ export async function DELETE(
   if (!removed) {
     return NextResponse.json({ error: "Queued message not found" }, { status: 404 })
   }
+  const deletedIds = deleteStagedChatAttachments({
+    threadId,
+    fileIds: removed.files.map((file) => file.id),
+    protectedFileIds: getActiveSteerAttachmentIds(),
+  })
+  deleteAttachmentDirs(deletedIds)
   getRunManager().notifyQueueChanged(threadId)
   return queueSnapshotResponse(threadId, { status: "removed" })
 }

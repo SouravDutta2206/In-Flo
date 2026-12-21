@@ -103,7 +103,7 @@ export function initializeDatabase(db: DatabaseSync): void {
     );
     CREATE TABLE IF NOT EXISTS agent_sessions (
       id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-      agent_id TEXT NOT NULL, driver_kind TEXT NOT NULL, native_session_id TEXT, workspace_path TEXT,
+      agent_id TEXT NOT NULL, driver_kind TEXT NOT NULL, native_session_id TEXT, delivered_attachments_json TEXT, workspace_path TEXT,
       status TEXT NOT NULL DEFAULT 'idle', last_synced_message_id TEXT,
       last_synced_run_ordinal INTEGER NOT NULL DEFAULT 0, negotiated_capabilities_json TEXT,
       config_options_json TEXT, context_usage_json TEXT, builtin_transcript_json TEXT,
@@ -165,6 +165,8 @@ export function initializeDatabase(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_thread_compactions_thread_agent ON thread_compactions(thread_id, agent_id, created_at DESC);
   `)
 
+  ensureColumns(db, "agent_sessions", [["delivered_attachments_json", "TEXT"]])
+
   ensureColumns(db, "threads", [
     ["space", "TEXT NOT NULL DEFAULT 'chat'"],
     ["project_id", "TEXT REFERENCES projects(id) ON DELETE SET NULL"],
@@ -185,6 +187,7 @@ export function initializeDatabase(db: DatabaseSync): void {
       AND (context_clear_ordinals_json IS NULL OR context_clear_ordinals_json = '' OR context_clear_ordinals_json = '[]');
   `)
   ensureColumns(db, "queued_messages", [
+    ["files_json", "TEXT NOT NULL DEFAULT '[]'"],
     ["config_overrides_json", "TEXT"],
     ["submission_options_json", "TEXT"],
     ["deep_research", "INTEGER NOT NULL DEFAULT 0"],
@@ -203,7 +206,17 @@ export function initializeDatabase(db: DatabaseSync): void {
     ["draft_id", "TEXT"],
     ["index_version", "INTEGER NOT NULL DEFAULT 0"],
     ["embedding_model", "TEXT"],
+    ["attachment_state", "TEXT NOT NULL DEFAULT 'staged'"],
+    ["storage_ext", "TEXT"],
+    ["page_count", "INTEGER NOT NULL DEFAULT 0"],
+    ["outline_json", "TEXT"],
   ])
+
+  db.exec(`
+    UPDATE document_files
+    SET attachment_state = 'released'
+    WHERE bank_id IS NULL AND storage_ext IS NULL AND attachment_state != 'released';
+  `)
 
   try {
     const chunkCount = (stmt(db, "SELECT COUNT(*) AS count FROM document_chunks").get() as { count: number })
@@ -227,6 +240,7 @@ export function initializeDatabase(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_threads_project ON threads(project_id);
     CREATE INDEX IF NOT EXISTS idx_messages_run ON messages(run_id);
     CREATE INDEX IF NOT EXISTS idx_doc_files_draft_name ON document_files(draft_id, name) WHERE draft_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_document_files_thread_active ON document_files(thread_id, attachment_state) WHERE bank_id IS NULL;
   `)
 
   const projectCount = (stmt(db, "SELECT COUNT(*) AS count FROM projects").get() as { count: number }).count

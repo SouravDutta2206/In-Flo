@@ -1,3 +1,4 @@
+import { reconcileActiveAttachments } from "./thread-store"
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { useCallback } from "react"
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
@@ -41,6 +42,7 @@ interface RunReconnectionOptions extends Pick<
   ChatState,
   | "navigationRef"
   | "currentThreadRef"
+  | "attachmentReleases"
   | "setCurrentThread"
   | "attachedStreamRef"
   | "setAttachedRunId"
@@ -60,6 +62,7 @@ interface RunReconnectionOptions extends Pick<
 export function useRunReconnection({
   navigationRef,
   currentThreadRef,
+  attachmentReleases,
   setCurrentThread,
   attachedStreamRef,
   setAttachedRunId,
@@ -88,6 +91,8 @@ export function useRunReconnection({
       try {
         // Sync thread messages & queue strip first so auto-drained queued turns show their user message
         const initialQueue = currentThreadRef.current?.queuedMessages
+        const initialActiveAttachments = currentThreadRef.current?.activeAttachments
+        const read = attachmentReleases.beginRead(threadId)
         void fetch(`/api/threads/${threadId}`, { signal: controller.signal })
           .then((r) => (r.ok ? r.json() : null))
           .then((fresh: Thread | null) => {
@@ -108,6 +113,12 @@ export function useRunReconnection({
               )
               return {
                 ...prev,
+                activeAttachments: reconcileActiveAttachments(
+                  initialActiveAttachments,
+                  prev.activeAttachments,
+                  fresh.activeAttachments,
+                  read.ids
+                ),
                 ...(prev.queuedMessages === initialQueue
                   ? { queuedMessages: fresh.queuedMessages || [], queueHeld: fresh.queueHeld }
                   : {}),
@@ -116,6 +127,7 @@ export function useRunReconnection({
             })
           })
           .catch(() => {})
+          .finally(read.finish)
 
         const res = await fetch(
           `/api/threads/${threadId}/runs/stream?runId=${encodeURIComponent(runId)}&afterSeq=0`,
@@ -131,6 +143,8 @@ export function useRunReconnection({
             currentThreadRef.current?.id === threadId &&
             !attachedStreamRef.current
           ) {
+            const settledRead = attachmentReleases.beginRead(threadId)
+            const settledInitial = currentThreadRef.current.activeAttachments
             void fetch(`/api/threads/${threadId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((fresh: Thread | null) => {
@@ -144,6 +158,12 @@ export function useRunReconnection({
                     prev?.id === threadId
                       ? {
                           ...fresh,
+                          activeAttachments: reconcileActiveAttachments(
+                            settledInitial,
+                            prev.activeAttachments,
+                            fresh.activeAttachments,
+                            settledRead.ids
+                          ),
                           ...(prev.queuedMessages !== initialQueue
                             ? { queuedMessages: prev.queuedMessages, queueHeld: prev.queueHeld }
                             : {}),
@@ -153,6 +173,7 @@ export function useRunReconnection({
                 }
               })
               .catch(() => {})
+              .finally(settledRead.finish)
           }
           return
         }
@@ -181,6 +202,7 @@ export function useRunReconnection({
       currentThreadRef,
       detachCurrentStream,
       navigationRef,
+      attachmentReleases,
       setAttachedRunId,
       setAttachedThreadId,
       setCurrentThread,

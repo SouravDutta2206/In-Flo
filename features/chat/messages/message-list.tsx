@@ -21,6 +21,7 @@ import { WorkingSection } from "@/features/chat/messages/activity/working-sectio
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UserMessageRow } from "@/features/chat/messages/rows/user-message-row"
 import { AssistantMessageRow } from "@/features/chat/messages/rows/assistant-message-row"
+import { getThreadPanelKey, useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 
 import type { WorkSectionPart } from "@/features/chat/messages/activity/work-summary"
 
@@ -67,6 +68,14 @@ export const MessageList = memo(function MessageList({
   }))
   const isCurrentThreadGenerating =
     isGenerating && (!activeRunThreadId || activeRunThreadId === currentThreadId)
+  const openFile = useRightPanelStore((s) => s.openFile)
+  const handleOpenAttachment = useCallback(
+    (fileId: string, name: string) => {
+      const panelKey = getThreadPanelKey(currentThreadId, currentThreadSpace ?? "chat")
+      openFile(panelKey, name, { source: "indexed", fileId })
+    },
+    [currentThreadId, currentThreadSpace, openFile]
+  )
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
@@ -207,6 +216,7 @@ export const MessageList = memo(function MessageList({
                   onSaveEdit={saveEdit}
                   onCopy={handleCopy}
                   onDelete={deleteMessagePair}
+                  onOpenAttachment={handleOpenAttachment}
                 />
               )
             }

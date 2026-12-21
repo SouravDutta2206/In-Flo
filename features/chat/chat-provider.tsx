@@ -6,7 +6,11 @@ import { ChatContext, ThreadContext } from "./use-chat"
 import { useChatState } from "./use-chat-state"
 import type React from "react"
 import { useLayoutEffect, useState, useCallback } from "react"
+import { toast } from "sonner"
 import type { ChatContextType } from "@/features/chat/chat-contract"
+import type { UploadedFileContext } from "@/shared/contracts/documents"
+
+const EMPTY_ACTIVE_ATTACHMENTS: UploadedFileContext[] = []
 import { useActiveRun } from "@/features/chat/streaming/use-active-run"
 import { useAgentSelection } from "@/features/agents/selection/use-agent-selection"
 import { useStreamLifecycle } from "@/features/chat/streaming/use-stream-lifecycle"
@@ -117,6 +121,59 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const { editAndResendMessage, deleteMessagePair } = useMessageActions({ ...state, sendMessage })
 
+  const { currentThreadRef, setCurrentThread, navigationRef, attachmentReleases } = state
+  const releaseThreadAttachment = useCallback(
+    async (fileId: string) => {
+      const cur = currentThreadRef.current
+      if (!cur) return false
+      const threadId = cur.id
+      const navigation = navigationRef.current
+      const previous = cur.activeAttachments ?? []
+      const releasedItem = previous.find((f) => f.id === fileId)
+      if (!releasedItem) return false
+      const finishRelease = attachmentReleases.beginRelease(threadId, fileId)
+      setCurrentThread((prev) =>
+        prev?.id === threadId
+          ? { ...prev, activeAttachments: (prev.activeAttachments ?? []).filter((f) => f.id !== fileId) }
+          : prev
+      )
+      try {
+        if (cur.ephemeral) {
+          const res = await fetch("/api/files/clear", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fileIds: [fileId] }),
+          })
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          finishRelease(true)
+          return true
+        }
+        const res = await fetch(
+          `/api/threads/${encodeURIComponent(threadId)}/attachments/${encodeURIComponent(fileId)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state: "released" }),
+          }
+        )
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        finishRelease(true)
+        return true
+      } catch {
+        finishRelease(false)
+        setCurrentThread((prev) => {
+          if (navigation !== navigationRef.current || prev?.id !== threadId) return prev
+          const active = prev.activeAttachments ?? []
+          if (active.some((file) => file.id === fileId)) return prev
+          return { ...prev, activeAttachments: [...active, releasedItem] }
+        })
+        toast.error("Failed to release document from thread")
+        return false
+      }
+    },
+    [currentThreadRef, setCurrentThread, navigationRef, attachmentReleases]
+  )
+
   const {
     activeSpace,
     projects,
@@ -183,6 +240,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setApprovalPolicy,
     selectedDocumentBanks,
     setSelectedDocumentBanks,
+    activeThreadAttachments: currentThread?.activeAttachments ?? EMPTY_ACTIVE_ATTACHMENTS,
+    releaseThreadAttachment,
     loadThreads: refreshThreads,
     selectThread,
     createNewThread,

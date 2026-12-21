@@ -8,7 +8,7 @@ import type { AgentMessage } from "@/shared/contracts/chat/messages"
 import type { RunEvent } from "@/shared/contracts/runs/events"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { ThinkingLevel } from "@/shared/contracts/models"
-import type { ToolGroup } from "@/shared/contracts/settings"
+import type { AttachmentReadMode, ToolGroup } from "@/shared/contracts/settings"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
 
 export interface TurnStartInput {
@@ -64,6 +64,7 @@ export interface TurnStartInput {
     enabledToolGroups: ToolGroup[]
     selectedDocumentBanks: SelectedDocumentBank[]
     attachedFiles: UploadedFileContext[]
+    attachmentReadMode?: AttachmentReadMode
     forceCompact?: boolean
     compactInstructions?: string
     planMode?: boolean

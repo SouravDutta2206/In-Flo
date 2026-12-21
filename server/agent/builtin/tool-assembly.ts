@@ -37,6 +37,7 @@ const WEB_TOOLS = new Set(["web_search", "web_fetch"])
 const DOCUMENT_TOOLS = new Set([
   "list_documents",
   "search_documents",
+  "grep_document",
   "get_document_outline",
   "read_document",
   "save_to_document_bank",
@@ -60,6 +61,8 @@ export function summarizeToolArgs(name: string, args: Record<string, unknown>): 
     case "web_search":
     case "search_documents":
       return `"${String(args.query || "").slice(0, 80)}"`
+    case "grep_document":
+      return `"${String(args.pattern || "").slice(0, 60)}"`
     case "read_document":
     case "get_document_outline":
       return String(args.file_id || "")
@@ -89,7 +92,8 @@ export interface AssembleBuiltinToolsOptions {
   workspacePath: string | null
   tavilyKey: string
   selectedBankIds: string[]
-  attachedFiles: UploadedFileContext[]
+  attachedFiles?: UploadedFileContext[]
+  getAttachedFiles?: () => UploadedFileContext[]
   citations: CitationRegistry
   onSourcesUpdated: (sources: Record<string, SourceItem>) => void
   onPlanUpdate: (steps: PlanStep[]) => void
@@ -110,12 +114,13 @@ export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTo
     tavilyKey,
     selectedBankIds,
     attachedFiles,
+    getAttachedFiles,
     citations,
     onSourcesUpdated,
   } = opts
   const tools: AgentTool[] = [
     ...createWebTools({ tavilyApiKey: tavilyKey, citations, onSourcesUpdated }),
-    ...createDocumentTools({ selectedBankIds, attachedFiles, citations, onSourcesUpdated }),
+    ...createDocumentTools({ selectedBankIds, attachedFiles, getAttachedFiles, citations, onSourcesUpdated }),
     ...createMetaTools({
       runId,
       includePlan: space === "code",
@@ -166,7 +171,8 @@ export interface BeforeToolCallGateOptions {
   space: WorkspaceSpace
   webSearch?: boolean
   selectedBankIds: string[]
-  attachedFiles: UploadedFileContext[]
+  attachedFiles?: UploadedFileContext[]
+  getAttachedFiles?: () => UploadedFileContext[]
   approvalPolicy: ApprovalPolicy
   workspacePath: string | null
   planMode?: boolean
@@ -188,6 +194,7 @@ export function createBeforeToolCallGate(
     webSearch,
     selectedBankIds,
     attachedFiles,
+    getAttachedFiles,
     approvalPolicy,
     workspacePath,
     isWrapUpRequested,
@@ -196,6 +203,8 @@ export function createBeforeToolCallGate(
     getToolPart,
     emit,
   } = opts
+  const activeAttachedCount = () =>
+    getAttachedFiles ? getAttachedFiles().length : (attachedFiles?.length ?? 0)
 
   return async ({ toolCall, args }, toolSignal) => {
     const name = toolCall.name
@@ -210,7 +219,7 @@ export function createBeforeToolCallGate(
       if (!webSearch && WEB_TOOLS.has(name)) {
         return { block: true, reason: "Web search is disabled for this turn. Answer using existing context." }
       }
-      if (selectedBankIds.length === 0 && attachedFiles.length === 0 && DOCUMENT_TOOLS.has(name)) {
+      if (selectedBankIds.length === 0 && activeAttachedCount() === 0 && DOCUMENT_TOOLS.has(name)) {
         return { block: true, reason: "No Document Banks or files are attached for this turn." }
       }
     }

@@ -12,6 +12,34 @@ export interface ComposerFiles {
 
 export const EMPTY_FILES: ComposerFiles = { files: [], uploadingNames: [] }
 
+type DraftFiles = Record<string, ComposerFiles>
+
+export function updateDraftFiles(
+  drafts: DraftFiles,
+  originKey: string,
+  promotions: ReadonlyMap<string, string>,
+  update: (prev: ComposerFiles) => ComposerFiles
+): DraftFiles {
+  const targetKey = promotions.get(originKey) ?? originKey
+  return { ...drafts, [targetKey]: update(drafts[targetKey] ?? EMPTY_FILES) }
+}
+
+export function promoteDraftFiles(drafts: DraftFiles, originKey: string, threadId: string): DraftFiles {
+  const incoming = drafts[originKey]
+  if (!incoming) return drafts
+  const existing = drafts[threadId] ?? EMPTY_FILES
+  const ids = new Set(existing.files.map((f) => f.id))
+  const next = {
+    ...drafts,
+    [threadId]: {
+      files: [...existing.files, ...incoming.files.filter((file) => !ids.has(file.id))],
+      uploadingNames: [...new Set([...existing.uploadingNames, ...incoming.uploadingNames])],
+    },
+  }
+  delete next[originKey]
+  return next
+}
+
 export function useFileDrop({
   uploadSelectedFiles,
   dragDepthRef,
@@ -95,19 +123,18 @@ export function useAttachments({
         uploadingNames: [...prev.uploadingNames, ...supported.map((f) => f.name)],
       }))
 
+      // Keep one owner for the entire batch, even if the draft becomes a thread mid-upload.
+      const threadId = currentThread?.ephemeral ? undefined : currentThread?.id
+      const draftId = threadId ? undefined : (draftIds.current.get(activeDraftKey) ?? uuidv4())
+      if (draftId) draftIds.current.set(activeDraftKey, draftId)
       let addedCount = 0
       try {
         for (const file of supported) {
           try {
             const formData = new FormData()
             formData.append("file", file)
-            if (currentThread?.id && !currentThread.ephemeral) {
-              formData.append("threadId", currentThread.id)
-            } else {
-              const draftId = draftIds.current.get(activeDraftKey) ?? uuidv4()
-              draftIds.current.set(activeDraftKey, draftId)
-              formData.append("draftId", draftId)
-            }
+            if (threadId) formData.append("threadId", threadId)
+            else if (draftId) formData.append("draftId", draftId)
 
             const response = await fetch("/api/files/process", {
               method: "POST",
@@ -116,15 +143,16 @@ export function useAttachments({
 
             if (!response.ok) {
               const error = await response.json().catch(() => ({}))
-              toast.error(`Failed to index ${file.name}: ${error.error || response.statusText}`)
+              toast.error(`Failed to process ${file.name}: ${error.error || response.statusText}`)
               continue
             }
 
-            const indexed = (await response.json()) as UploadedFileContext
+            const uploaded = (await response.json()) as UploadedFileContext
+            if (uploaded.warnings?.length) toast.warning(`${file.name}: ${uploaded.warnings.join(" ")}`)
             addedCount += 1
             updateFiles((prev) => ({
               ...prev,
-              files: prev.files.some((f) => f.id === indexed.id) ? prev.files : [...prev.files, indexed],
+              files: prev.files.some((f) => f.id === uploaded.id) ? prev.files : [...prev.files, uploaded],
             }))
           } catch (err) {
             console.error(`Error uploading ${file.name}:`, err)
@@ -133,7 +161,7 @@ export function useAttachments({
         }
 
         if (addedCount > 0) {
-          toast.success(`Indexed ${addedCount} document${addedCount > 1 ? "s" : ""}`)
+          toast.success(`Attached ${addedCount} document${addedCount > 1 ? "s" : ""}`)
         }
       } finally {
         const doneNames = new Set(supported.map((f) => f.name))
@@ -163,10 +191,13 @@ export function useAttachments({
 
   const handleClearAllFiles = useCallback(async () => {
     try {
+      const draftId = draftIds.current.get(activeDraftKey)
       const qs =
         currentThread?.id && !currentThread.ephemeral
           ? `?threadId=${encodeURIComponent(currentThread.id)}`
-          : ""
+          : draftId
+            ? `?draftId=${encodeURIComponent(draftId)}`
+            : ""
       const res = await fetch(`/api/files/clear${qs}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
@@ -175,9 +206,11 @@ export function useAttachments({
       if (!res.ok) throw new Error("Unable to clear attachments")
       const removed = new Set(files.map((f) => f.id))
       updateFiles((prev) => ({ ...prev, files: prev.files.filter((f) => !removed.has(f.id)) }))
+      return true
     } catch {
       toast.error("Unable to clear attachments")
+      return false
     }
-  }, [currentThread?.ephemeral, currentThread?.id, files, updateFiles])
+  }, [activeDraftKey, currentThread?.ephemeral, currentThread?.id, draftIds, files, updateFiles])
   return { uploadSelectedFiles, handleRemoveFile, handleClearAllFiles }
 }

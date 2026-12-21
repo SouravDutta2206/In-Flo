@@ -7,7 +7,7 @@ import type {
   ApprovalPolicy,
 } from "@/shared/contracts/agents/configuration"
 import type { AgentStartupPhase, ThreadRunStatusSummary } from "@/shared/contracts/runs/status"
-import type { AppSettingsClient, ToolGroup } from "@/shared/contracts/settings"
+import type { AppSettingsClient, AttachmentReadMode, ToolGroup } from "@/shared/contracts/settings"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { Project, WorkspaceSpace } from "@/shared/contracts/projects"
 import type { QueuedSteerMessage, QueuedTurn } from "@/shared/contracts/runs/queue"
@@ -21,6 +21,7 @@ export interface ExtendedSettings extends AppSettingsClient {
 
 export interface SendOptions {
   forceQueue?: boolean
+  draftId?: string
   onThreadCreated?: (threadId: string) => void
 }
 
@@ -79,6 +80,8 @@ export interface ChatContextType {
   setApprovalPolicy: (policy: ApprovalPolicy) => void
   selectedDocumentBanks: SelectedDocumentBank[]
   setSelectedDocumentBanks: React.Dispatch<React.SetStateAction<SelectedDocumentBank[]>>
+  activeThreadAttachments: UploadedFileContext[]
+  releaseThreadAttachment: (fileId: string) => Promise<boolean>
   loadThreads: () => Promise<void>
   selectThread: (id: string) => Promise<Thread | null>
   createNewThread: (opts?: { space?: WorkspaceSpace; projectId?: string | null }) => Promise<Thread | null>
@@ -102,11 +105,12 @@ export interface ChatContextType {
     enabledToolGroups?: ToolGroup[]
     cacheRetention?: CacheRetention
     idleCompactionEnabled?: boolean
+    attachmentReadMode?: AttachmentReadMode
     ollamaBaseUrl?: string
     ollamaNumCtx?: number
   }) => Promise<boolean>
   sendMessage: (content: string, files?: UploadedFileContext[], opts?: SendOptions) => Promise<boolean>
-  removeQueuedSteer: (steerId: string) => Promise<string | null>
+  removeQueuedSteer: (steerId: string) => Promise<QueuedSteerMessage | null>
   removeQueuedMessage: (queuedId: string) => Promise<void>
   editQueuedMessage: (queuedId: string, content: string) => Promise<void>
   resumeQueue: () => Promise<void>

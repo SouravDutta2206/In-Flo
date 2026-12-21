@@ -2,7 +2,7 @@ import type { ChatState } from "@/features/chat/use-chat-state"
 import { useCallback, useRef } from "react"
 import { toast } from "sonner"
 import type { CacheRetention, ApprovalPolicy } from "@/shared/contracts/agents/configuration"
-import type { ToolGroup } from "@/shared/contracts/settings"
+import type { AttachmentReadMode, ToolGroup } from "@/shared/contracts/settings"
 import type { ThinkingLevel } from "@/shared/contracts/models"
 import type { ExtendedSettings } from "@/features/chat/chat-contract"
 
@@ -36,6 +36,7 @@ export function usePreferences({
       enabledToolGroups?: ToolGroup[]
       cacheRetention?: CacheRetention
       idleCompactionEnabled?: boolean
+      attachmentReadMode?: AttachmentReadMode
       ollamaBaseUrl?: string
       ollamaNumCtx?: number
     }): Promise<boolean> => {

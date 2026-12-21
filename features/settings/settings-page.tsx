@@ -6,6 +6,7 @@ import {
   Clock,
   Cpu,
   Download,
+  FileText,
   FolderOpen,
   HardDrive,
   KeyRound,
@@ -26,6 +27,7 @@ import { useChat } from "@/features/chat/use-chat"
 import { ProvidersTab } from "@/features/settings/providers/providers-tab"
 import { useSettingsModalStore, type SettingsTabId } from "@/features/settings/settings-modal-store"
 import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/configuration"
+import type { AttachmentReadMode } from "@/shared/contracts/settings"
 import { cn } from "@/lib/utils"
 
 const NAV_ITEMS: Array<{
@@ -83,6 +85,24 @@ const CACHE_CHOICES: SettingsChoice<CacheRetention>[] = [
     id: "none",
     title: "Disabled",
     description: "Don't request extended retention (provider caching may still apply).",
+  },
+]
+
+const ATTACHMENT_READ_MODE_CHOICES: SettingsChoice<AttachmentReadMode>[] = [
+  {
+    id: "auto",
+    title: "Auto (Recommended)",
+    description: "Direct retrieval for Ollama; document tools for all other providers.",
+  },
+  {
+    id: "tools",
+    title: "Tools",
+    description: "Always use document tools (including Ollama).",
+  },
+  {
+    id: "direct",
+    title: "Direct",
+    description: "Always pre-fetch matching pages into the prompt.",
   },
 ]
 
@@ -605,6 +625,24 @@ function SettingsSurface({
                     choices={APPROVAL_CHOICES}
                     value={settings.approvalPolicy}
                     onSelect={(approvalPolicy) => void updatePreferences({ approvalPolicy })}
+                  />
+                </section>
+
+                <section className={SECTION_CLASS}>
+                  <SettingsFormHeading
+                    icon={FileText}
+                    title="Document reading mode"
+                    description="Controls how the built-in agent reads documents attached to a conversation."
+                  />
+                  <SettingsChoices
+                    label="Document reading mode"
+                    choices={ATTACHMENT_READ_MODE_CHOICES}
+                    value={settings.attachmentReadMode || "auto"}
+                    onSelect={async (attachmentReadMode) => {
+                      if (await updatePreferences({ attachmentReadMode })) {
+                        toast.success(`Document reading mode set to ${attachmentReadMode}`)
+                      }
+                    }}
                   />
                 </section>
 

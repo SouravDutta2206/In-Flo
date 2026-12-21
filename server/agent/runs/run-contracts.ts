@@ -6,11 +6,12 @@ import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/c
 import type { CheckpointSummary } from "@/shared/contracts/runs/status"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { ThinkingLevel } from "@/shared/contracts/models"
-import type { ToolGroup } from "@/shared/contracts/settings"
+import type { AttachmentReadMode, ToolGroup } from "@/shared/contracts/settings"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
 
 export interface DispatchTurnParams {
   threadId: string
+  draftId?: string | null
   ephemeral?: boolean
   ephemeralHistory?: AgentMessage[]
   userContent: string
@@ -21,6 +22,7 @@ export interface DispatchTurnParams {
   deepResearch?: boolean
   thinkingLevel?: ThinkingLevel
   cacheRetention?: CacheRetention
+  attachmentReadMode?: AttachmentReadMode
   webSearch?: boolean
   enabledToolGroups: ToolGroup[]
   approvalPolicy: ApprovalPolicy

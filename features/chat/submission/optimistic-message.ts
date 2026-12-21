@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from "uuid"
-import type { AgentMessage } from "@/shared/contracts/chat/messages"
+import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
+import type { UploadedFileContext } from "@/shared/contracts/documents"
 import type { Thread } from "@/shared/contracts/threads"
 import type { DispatchResponse } from "@/shared/contracts/runs/queue"
 import { threadTitleFromPrompt } from "@/shared/chat/composer-citation"
@@ -10,15 +11,29 @@ export function optimisticMessages(
   trimmed: string,
   assistantId: string,
   provider: string,
-  model?: string
+  model?: string,
+  files?: UploadedFileContext[]
 ) {
   const now = new Date().toISOString()
+  const attachmentParts: MessagePart[] = (files ?? [])
+    .filter((f) => Boolean(f?.id))
+    .map((f) => ({
+      type: "attachment",
+      fileId: f.id,
+      kind: f.kind === "image" ? "image" : "document",
+      name: f.name,
+      ...(f.pageCount !== undefined ? { pageCount: f.pageCount } : {}),
+      ...(f.mimeType !== undefined ? { mimeType: f.mimeType } : {}),
+      ...(f.sizeBytes !== undefined ? { sizeBytes: f.sizeBytes } : {}),
+      ...(f.width !== undefined ? { width: f.width } : {}),
+      ...(f.height !== undefined ? { height: f.height } : {}),
+    }))
   const optimisticUser: AgentMessage = {
     id: uuidv4(),
     threadId,
     role: "user",
     content: trimmed,
-    parts: [{ type: "text", text: trimmed }],
+    parts: [{ type: "text", text: trimmed }, ...attachmentParts],
     agentId,
     createdAt: now,
   }
@@ -38,11 +53,23 @@ export function optimisticMessages(
 }
 type Pair = ReturnType<typeof optimisticMessages>
 
-export function appendOptimistic(thread: Thread, pair: Pair): Thread {
+export function appendOptimistic(thread: Thread, pair: Pair, files?: UploadedFileContext[]): Thread {
+  const existingActive = thread.activeAttachments ?? []
+  let nextActive = existingActive
+  if (files && files.length > 0) {
+    const seen = new Set(existingActive.map((f) => f.id))
+    const added = files.filter(
+      (f) => f.id && f.kind !== "image" && f.attachmentState !== "released" && !seen.has(f.id)
+    )
+    if (added.length > 0) {
+      nextActive = [...existingActive, ...added.map((f) => ({ ...f, attachmentState: "active" as const }))]
+    }
+  }
   return {
     ...thread,
     title: threadTitleFromPrompt(thread.title, pair[0].content),
     messages: [...(thread.messages ?? []), ...pair],
+    activeAttachments: nextActive,
   }
 }
 
@@ -73,6 +100,7 @@ export function reconcileDispatch(
       next = {
         ...thread,
         messages: remaining,
+        activeAttachments: submittedThread.activeAttachments,
         title:
           thread.title === threadTitleFromPrompt(originalTitle, user.content) ? originalTitle : thread.title,
       }

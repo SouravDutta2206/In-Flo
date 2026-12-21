@@ -8,6 +8,7 @@ type MessageQueueOptions = Pick<
   ChatState,
   | "navigationRef"
   | "queuedSteersRef"
+  | "sentFileIdsInRunRef"
   | "currentThreadRef"
   | "activeRunIdRef"
   | "setCurrentThread"
@@ -17,18 +18,19 @@ type MessageQueueOptions = Pick<
 export function useMessageQueue({
   navigationRef,
   queuedSteersRef,
+  sentFileIdsInRunRef,
   currentThreadRef,
   activeRunIdRef,
   setCurrentThread,
   setQueuedSteers,
 }: MessageQueueOptions) {
   const removeQueuedSteer = useCallback(
-    async (steerId: string): Promise<string | null> => {
+    async (steerId: string) => {
       const runId = activeRunIdRef.current
       const existing = queuedSteersRef.current.find((item) => item.id === steerId)
       if (!runId) {
         setQueuedSteers((prev) => prev.filter((item) => item.id !== steerId))
-        return existing?.content ?? null
+        return null
       }
       try {
         const res = await fetch(`/api/runs/${runId}/steer?steerId=${encodeURIComponent(steerId)}`, {
@@ -36,7 +38,10 @@ export function useMessageQueue({
         })
         if (res.ok) {
           setQueuedSteers((prev) => prev.filter((item) => item.id !== steerId))
-          return existing?.content ?? null
+          if (activeRunIdRef.current === runId) {
+            for (const file of existing?.files ?? []) sentFileIdsInRunRef.current.delete(file.id)
+          }
+          return existing ?? null
         }
         if (res.status === 404) {
           setQueuedSteers((prev) => prev.filter((item) => item.id !== steerId))
@@ -47,7 +52,7 @@ export function useMessageQueue({
       }
       return null
     },
-    [activeRunIdRef, queuedSteersRef, setQueuedSteers]
+    [activeRunIdRef, queuedSteersRef, sentFileIdsInRunRef, setQueuedSteers]
   )
 
   const applyQueueAction = useCallback(

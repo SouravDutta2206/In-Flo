@@ -46,6 +46,11 @@ export function commitRollbackTransaction(threadId: string, targetRunOrdinal: nu
       "UPDATE agent_sessions SET builtin_transcript_json = NULL, builtin_system_date = NULL, updated_at = ? WHERE thread_id = ? AND agent_id = 'builtin'"
     ).run(now, threadId)
 
+    stmt(
+      db,
+      "UPDATE agent_sessions SET delivered_attachments_json = NULL, updated_at = ? WHERE thread_id = ? AND delivered_attachments_json IS NOT NULL"
+    ).run(now, threadId)
+
     const threadRow = stmt(
       db,
       "SELECT context_cleared_after_ordinal, context_clear_ordinals_json FROM threads WHERE id = ?"

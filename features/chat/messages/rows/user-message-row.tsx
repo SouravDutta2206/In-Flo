@@ -1,7 +1,8 @@
 import { memo, useLayoutEffect, useRef, useState } from "react"
 import { Check, Copy, Pencil, Trash2 } from "lucide-react"
-import type { AgentMessage } from "@/shared/contracts/chat/messages"
+import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
 import { cn } from "@/lib/utils"
+import { FileEntryIcon } from "@/components/files/file-entry-icon"
 import { MessageContent } from "@/features/chat/messages/rendering/message-content"
 import { EditMessageInput } from "@/features/chat/composer/edit-message-input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -20,6 +21,7 @@ export interface UserMessageRowProps {
   onSaveEdit: (id: string, newContent: string) => void
   onCopy: (id: string, text: string) => void
   onDelete: (id: string) => Promise<void>
+  onOpenAttachment?: (fileId: string, name: string) => void
 }
 
 export const UserMessageRow = memo(function UserMessageRow({
@@ -32,10 +34,14 @@ export const UserMessageRow = memo(function UserMessageRow({
   onSaveEdit,
   onCopy,
   onDelete,
+  onOpenAttachment,
 }: UserMessageRowProps) {
   const contentRef = useRef<HTMLDivElement>(null)
   const [canCollapse, setCanCollapse] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const attachmentParts = (message.parts || []).filter(
+    (part): part is Extract<MessagePart, { type: "attachment" }> => part.type === "attachment"
+  )
 
   useLayoutEffect(() => {
     const el = contentRef.current
@@ -74,6 +80,28 @@ export const UserMessageRow = memo(function UserMessageRow({
           />
         ) : (
           <div>
+            {attachmentParts.length > 0 && (
+              <div data-message-attachments="true" className="mb-2 flex flex-wrap items-center gap-1.5">
+                {attachmentParts.map((part) => (
+                  <button
+                    key={part.fileId}
+                    type="button"
+                    onClick={() => onOpenAttachment?.(part.fileId, part.name)}
+                    title={`Open ${part.name}`}
+                    className="inline-flex max-w-[220px] items-center gap-1.5 rounded-[5px] border border-[#343434] bg-[#2a2a2a] px-2 py-0.5 text-left text-[11.5px] text-foreground transition-colors hover:border-[#4a4a4a] hover:bg-[#323232]"
+                  >
+                    <FileEntryIcon pathValue={part.name} kind="file" className="h-3 w-3 shrink-0" />
+                    <span className="truncate font-medium">{part.name}</span>
+                    {typeof part.pageCount === "number" && part.pageCount > 0 && (
+                      <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
+                        · {part.pageCount}p
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div
               className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
               style={

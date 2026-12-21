@@ -7,6 +7,7 @@ import path from "node:path"
 // Isolate SQLite DB in a temporary directory and avoid network model downloads in unit tests
 const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-rag-test-"))
 process.env.INFLO_DATA_DIR = tmpDataDir
+delete process.env.INFLO_ATTACHMENTS_DIR
 process.env.INFLO_EMBED_OFFLINE = "1"
 
 test.after(async () => {
@@ -151,16 +152,18 @@ test("explicit pages match whole filenames and preserve separately named overlap
   ])
 })
 
-test("document tools search attachments and enabled banks even when an inactive bank ID is supplied", async () => {
+test("document tools search enabled banks only while grep_document searches active attachments", async () => {
   const { createDocumentBank, deleteDocumentBank } = await import("@/server/db")
-  const { indexChatAttachment, indexFileIntoBank, deleteChatAttachment } =
-    await import("@/server/rag/documents")
+  const { indexFileIntoBank } = await import("@/server/rag/documents")
+  const { ingestChatAttachment } = await import("@/server/attachments/ingest-attachment")
+  const { deleteAttachmentDir } = await import("@/server/attachments/attachment-sidecar")
+  const { deleteStagedChatAttachments } = await import("@/server/db")
   const { createDocumentTools } = await import("@/server/tools/documents/document-tools")
   const { CitationRegistry } = await import("@/server/agent/turns/citation-registry")
   const inactive = createDocumentBank("Inactive bank")
   const enabled = createDocumentBank("Enabled bank")
   const query = "Static knowledge cutoff"
-  const attachment = await indexChatAttachment(
+  const attachment = await ingestChatAttachment(
     "proposal.txt",
     Buffer.from(`${query} in the attached proposal.`)
   )
@@ -169,37 +172,46 @@ test("document tools search attachments and enabled banks even when an inactive 
     await indexFileIntoBank(enabled.id, "enabled.txt", Buffer.from(`${query} in the enabled bank.`))
 
     const citations = new CitationRegistry()
-    const [list, search] = createDocumentTools({
+    const tools = createDocumentTools({
       selectedBankIds: [],
-      attachedFiles: [attachment],
+      getAttachedFiles: () => [attachment],
       citations,
     })
+    const list = tools.find((t) => t.name === "list_documents")!
+    const search = tools.find((t) => t.name === "search_documents")!
+    const grep = tools.find((t) => t.name === "grep_document")!
+
     const listing = JSON.stringify(await list.execute("list", {}))
     assert.match(listing, /proposal\.txt/)
     assert.doesNotMatch(listing, /Inactive bank|Enabled bank/)
 
+    // search_documents is scoped strictly to enabled Document Banks (not chat attachments)
     await search.execute("default", { query })
     await search.execute("explicit", { query, bank_ids: [inactive.id] })
+    assert.deepEqual(Object.values(citations.getAll()), [])
+
+    // grep_document searches active chat attachments and cites them
+    await grep.execute("grep", { file_id: attachment.id, pattern: "Static knowledge cutoff" })
     assert.deepEqual(
-      Object.values(citations.getAll()).map((source) => source.title),
-      ["proposal.txt"]
+      Object.values(citations.getAll()).map((source) => source.fileId),
+      [attachment.id]
     )
 
     const enabledCitations = new CitationRegistry()
-    const [, scopedSearch] = createDocumentTools({
+    const scopedTools = createDocumentTools({
       selectedBankIds: [enabled.id],
-      attachedFiles: [attachment],
+      getAttachedFiles: () => [attachment],
       citations: enabledCitations,
     })
+    const scopedSearch = scopedTools.find((t) => t.name === "search_documents")!
     await scopedSearch.execute("mixed", { query, bank_ids: [inactive.id, enabled.id] })
     assert.deepEqual(
-      Object.values(enabledCitations.getAll())
-        .map((source) => source.title)
-        .sort(),
-      ["enabled.txt", "proposal.txt"]
+      Object.values(enabledCitations.getAll()).map((source) => source.title),
+      ["enabled.txt"]
     )
   } finally {
-    deleteChatAttachment(attachment.id)
+    deleteAttachmentDir(attachment.id)
+    deleteStagedChatAttachments({ fileId: attachment.id })
     deleteDocumentBank(inactive.id)
     deleteDocumentBank(enabled.id)
   }
@@ -594,16 +606,16 @@ test("punctuated identifiers outrank token-equivalent distractors even after lon
 test("agent turn shares source IDs across automatic retrieval, optional page reads and persisted replies", async (t) => {
   const { runAgentTurn } = await import("@/server/agent/builtin/run-turn")
   const { createThread, deleteThread, getThreadWithMessages } = await import("@/server/db")
-  const { indexChatAttachment } = await import("@/server/rag/documents")
+  const { ingestChatAttachment } = await import("@/server/attachments/ingest-attachment")
   const { serializeCitation } = await import("@/shared/chat/composer-citation")
   const thread = createThread({ space: "chat" })
   t.after(() => deleteThread(thread.id))
-  const selected = await indexChatAttachment(
+  const selected = await ingestChatAttachment(
     "report.pdf",
     createTestPdf("BT /F1 12 Tf 20 240 Td (Shipping takes five days.) Tj ET\n"),
     thread.id
   )
-  const extra = await indexChatAttachment(
+  const extra = await ingestChatAttachment(
     "exception.txt",
     Buffer.from("Rush orders arrive tomorrow."),
     thread.id
@@ -629,7 +641,7 @@ test("agent turn shares source IDs across automatic retrieval, optional page rea
   })
   const result = await runAgentTurn({
     threadId: thread.id,
-    userContent: "Explain this " + quote,
+    userContent: "Explain shipping timeline " + quote,
     modelId: "test-docs",
     provider: "ollama",
     space: "chat",
@@ -648,49 +660,68 @@ test("agent turn shares source IDs across automatic retrieval, optional page rea
   assert.doesNotMatch(requests[0], /Rush orders/)
   assert.match(requests[1], /\[2\] Source: exception\.txt/)
   const reloaded = getThreadWithMessages(thread.id)
-  assert.equal(reloaded?.title, "Explain this")
-  assert.equal(reloaded?.messages?.[0].content, "Explain this " + quote)
+  assert.equal(reloaded?.title, "Explain shipping timeline")
+  assert.equal(reloaded?.messages?.[0].content, "Explain shipping timeline " + quote)
   const saved = reloaded?.messages?.at(-1)
   assert.equal(saved?.sources?.["1"].pdf?.page, 1)
   assert.equal(saved?.sources?.["1"].selected, true)
   assert.equal(saved?.sources?.["2"].fileId, extra.id)
 })
 
-test("Office attachments retain original bytes, index text and reopen in the same viewer", async (t) => {
+test("Office attachments retain original bytes on disk and reopen in the same viewer without RAG chunks", async (t) => {
   const { default: JSZip } = await import("jszip")
-  const { indexChatAttachment, deleteChatAttachment } = await import("@/server/rag/documents")
+  const { ingestChatAttachment } = await import("@/server/attachments/ingest-attachment")
+  const { deleteAttachmentDir } = await import("@/server/attachments/attachment-sidecar")
+  const { createDocumentBank, deleteDocumentBank, deleteStagedChatAttachments, getDb } =
+    await import("@/server/db")
+  const { indexFileIntoBank } = await import("@/server/rag/documents")
   const { documentFilePreview } = await import("@/server/http/document-file-preview")
-  const { getDb } = await import("@/server/db")
   const zip = new JSZip()
   zip.file(
     "word/document.xml",
     '<w:document xmlns:w="urn:word"><w:body><w:p><w:r><w:t>Golden kiwi</w:t></w:r></w:p></w:body></w:document>'
   )
   const bytes = await zip.generateAsync({ type: "nodebuffer" })
-  const file = await indexChatAttachment("fruit.docx", bytes)
+  const file = await ingestChatAttachment("fruit.docx", bytes)
   t.after(() => {
-    deleteChatAttachment(file.id)
+    deleteStagedChatAttachments({ fileId: file.id })
+    deleteAttachmentDir(file.id)
   })
   assert.equal((await documentFilePreview(file.id, new URLSearchParams()).json()).kind, "docx")
   const raw = documentFilePreview(file.id, new URLSearchParams("raw=1"))
+  assert.equal(raw.headers.get("Cache-Control"), "private, no-store")
   assert.deepEqual(Buffer.from(await raw.arrayBuffer()), bytes)
-  assert.ok(
-    getDb()
-      .prepare("SELECT 1 FROM document_chunks WHERE file_id=? AND content LIKE ?")
-      .get(file.id, "%Golden kiwi%")
+  assert.equal(
+    getDb().prepare("SELECT COUNT(*) AS cnt FROM document_chunks WHERE file_id=?").get(file.id)?.cnt,
+    0
   )
-  const indexed = await indexChatAttachment("fruit.csv", Buffer.from("fruit,count\nkiwi,3\n"))
+
+  const indexed = await ingestChatAttachment("fruit.csv", Buffer.from("fruit,count\nkiwi,3\n"))
   t.after(() => {
-    deleteChatAttachment(indexed.id)
+    deleteStagedChatAttachments({ fileId: indexed.id })
+    deleteAttachmentDir(indexed.id)
   })
   assert.equal((await documentFilePreview(indexed.id, new URLSearchParams()).json()).kind, "csv")
-  const indexedJson = await indexChatAttachment("fruit.json", Buffer.from('{"fruit":"kiwi"}'))
+
+  const indexedJson = await ingestChatAttachment("fruit.json", Buffer.from('{"fruit":"kiwi"}'))
   t.after(() => {
-    deleteChatAttachment(indexedJson.id)
+    deleteStagedChatAttachments({ fileId: indexedJson.id })
+    deleteAttachmentDir(indexedJson.id)
   })
   const jsonPreview = await documentFilePreview(indexedJson.id, new URLSearchParams()).json()
   assert.equal(jsonPreview.kind, "code")
   assert.equal(jsonPreview.language, "json")
+
+  // Document Bank Office files continue indexing into document_chunks and previewing via DB BLOBs.
+  const bank = createDocumentBank("Office Bank")
+  t.after(() => deleteDocumentBank(bank.id))
+  const { file: bankFile } = await indexFileIntoBank(bank.id, "bank-fruit.docx", bytes)
+  assert.equal((await documentFilePreview(bankFile.id, new URLSearchParams()).json()).kind, "docx")
+  assert.ok(
+    getDb()
+      .prepare("SELECT 1 FROM document_chunks WHERE file_id=? AND content LIKE ?")
+      .get(bankFile.id, "%Golden kiwi%")
+  )
 })
 
 test("document package migration preserves prior text and PDF rows on repeated initialization", async () => {

@@ -1,3 +1,4 @@
+import fs from "node:fs"
 import path from "node:path"
 import { v4 as uuidv4 } from "uuid"
 import type { AgentMessage, MessagePart, SourceItem } from "@/shared/contracts/chat/messages"
@@ -5,6 +6,7 @@ import type { WorkspaceSpace } from "@/shared/contracts/projects"
 import type { Thread } from "@/shared/contracts/threads"
 import {
   dynamicUpdate,
+  getDataDir,
   getDefaultWorkspaceFallback,
   nowIso,
   runInTransaction,
@@ -16,6 +18,11 @@ import {
 } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
 import { listCheckpointsForThread } from "@/server/db/recovery/checkpoints"
+import {
+  chatDocumentMetaToAttachment,
+  listActiveThreadAttachments,
+  listThreadAttachmentIds,
+} from "@/server/db/documents/chat-attachments"
 import { listQueuedMessages } from "@/server/db/runs/queue"
 import { computeThreadUsageTelemetry, listRunsForThread } from "@/server/db/runs/runs"
 import { getSettingValue } from "@/server/db/settings/preferences"
@@ -198,6 +205,7 @@ export function getThreadWithMessages(threadId: string): Thread | null {
   return {
     ...mapThread(row),
     messages,
+    activeAttachments: listActiveThreadAttachments(threadId).map(chatDocumentMetaToAttachment),
     queuedMessages: listQueuedMessages(threadId),
     checkpoints: listCheckpointsForThread(threadId),
     runs,
@@ -344,10 +352,23 @@ export function updateThread(threadId: string, updates: ThreadMetadataUpdates): 
 
 export function deleteThread(threadId: string): boolean {
   const db = getDb()
-  return runInTransaction(db, () => {
+  const attachmentIds = listThreadAttachmentIds(threadId)
+  const deleted = runInTransaction(db, () => {
     try {
       stmt(db, "DELETE FROM messages_fts WHERE thread_id = ?").run(threadId)
     } catch {}
     return Number(stmt(db, "DELETE FROM threads WHERE id = ?").run(threadId).changes) > 0
   })
+  if (deleted && attachmentIds.length > 0) {
+    const root = process.env.INFLO_ATTACHMENTS_DIR
+      ? path.resolve(process.env.INFLO_ATTACHMENTS_DIR)
+      : path.join(getDataDir(), "attachments")
+    for (const fileId of attachmentIds) {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(fileId)) continue
+      try {
+        fs.rmSync(path.join(root, fileId), { recursive: true, force: true })
+      } catch {}
+    }
+  }
+  return deleted
 }

@@ -3,6 +3,7 @@ import type { QueuedTurn } from "@/shared/contracts/runs/queue"
 import type { CheckpointSummary, RunSummary, ThreadUsageTelemetry } from "@/shared/contracts/runs/status"
 
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
+import type { UploadedFileContext } from "@/shared/contracts/documents"
 
 export interface ThreadSearchResult {
   threadId: string
@@ -32,6 +33,7 @@ export interface Thread {
   lastEditedBranch?: string | null
   lastMessageAt?: string | null
   messages?: AgentMessage[]
+  activeAttachments?: UploadedFileContext[]
   queuedMessages?: QueuedTurn[]
   checkpoints?: CheckpointSummary[]
   runs?: RunSummary[]

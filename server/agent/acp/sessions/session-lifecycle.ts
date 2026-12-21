@@ -1,5 +1,11 @@
 import { client as acpClient } from "@agentclientprotocol/sdk"
-import { getOrCreateAgentSession, updateAgentSession, updateExternalAgent } from "@/server/db"
+import { hydrateAcpAttachmentSessionState } from "@/server/agent/acp/attachments/acp-document-delivery"
+import {
+  type PersistedSessionAttachments,
+  getOrCreateAgentSession,
+  updateAgentSession,
+  updateExternalAgent,
+} from "@/server/db"
 import {
   enrichAcpErrorWithStderr,
   getAdvertisedAuthMethodIds,
@@ -137,6 +143,10 @@ export async function openOrReusePooledSession(opts: {
     initResponse: initRes,
     nativeInstructionsDelivered: launchSpec.nativeInstructionsInjected,
     lastDeliveredInstructions: null,
+    deliveredAttachmentIds: new Set<string>(),
+    knownActiveAttachmentIds: new Set<string>(),
+    knownActiveAttachmentNames: new Map<string, string>(),
+    trackedNativeSessionId: null,
     advertisedAuthMethods: getAdvertisedAuthMethodIds(initRes),
     configOptions: [],
     availableCommands: agent.advertisedSlashCommands ?? [],
@@ -194,7 +204,12 @@ export async function openNewNativeSession(
 
 export async function attachNativeAcpSession(opts: {
   pooled: PooledAcpSession
-  dbSession: { id: string; nativeSessionId?: string | null; status: string }
+  dbSession: {
+    id: string
+    nativeSessionId?: string | null
+    deliveredAttachments?: PersistedSessionAttachments | null
+    status: string
+  }
   agent: ExternalAgentConfig
   workspacePath: string
   mcpServers: AcpMcpStdioServerConfig[]
@@ -220,6 +235,7 @@ export async function attachNativeAcpSession(opts: {
       agent.name
     ) as unknown as Promise<Record<string, unknown>>
 
+  let openedNew = false
   if (pooled.nativeSessionId && pooled.nativeSessionId === dbSession.nativeSessionId) {
     // Warm reuse
   } else if (dbSession.nativeSessionId && dbSession.status !== "broken") {
@@ -250,12 +266,16 @@ export async function attachNativeAcpSession(opts: {
         pooled.suppressingLoadReplay = false
       }
     }
-    if (!resumed) {
+    if (resumed) {
+      hydrateAcpAttachmentSessionState(pooled, dbSession.deliveredAttachments)
+    } else {
+      openedNew = true
       openedNewAfterFailedResume = true
       sessionMetaResponse = await openNewNativeSession(pooled, agent, workspacePath, mcpServers)
       pooled.nativeSessionId = String(sessionMetaResponse.sessionId || "")
     }
   } else {
+    openedNew = true
     if (!spawnedNew) reportStartupPhase("launch")
     sessionMetaResponse = await openNewNativeSession(pooled, agent, workspacePath, mcpServers)
     pooled.nativeSessionId = String(sessionMetaResponse.sessionId || "")
@@ -263,18 +283,22 @@ export async function attachNativeAcpSession(opts: {
 
   if (!pooled.nativeSessionId) throw new Error(`${agent.name} returned an empty ACP session ID.`)
 
+  const sessionUpdate = {
+    nativeSessionId: pooled.nativeSessionId,
+    status: "active" as const,
+    ...(openedNew ? { deliveredAttachments: null } : {}),
+  }
   const discoveredOptions = normalizeConfigOptions(sessionMetaResponse)
   if (discoveredOptions.length > 0) {
     pooled.configOptions = discoveredOptions
     pooled.usesLegacyModeMethod = hasLegacyModesWithoutConfigOption(sessionMetaResponse)
     updateAgentSession(dbSession.id, {
-      nativeSessionId: pooled.nativeSessionId,
+      ...sessionUpdate,
       configOptions: discoveredOptions,
-      status: "active",
     })
     updateExternalAgent(agent.id, { advertisedConfigOptions: discoveredOptions })
   } else {
-    updateAgentSession(dbSession.id, { nativeSessionId: pooled.nativeSessionId, status: "active" })
+    updateAgentSession(dbSession.id, sessionUpdate)
   }
   return { discoveredOptions, openedNewAfterFailedResume }
 }

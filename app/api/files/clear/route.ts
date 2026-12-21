@@ -1,15 +1,21 @@
 import { NextRequest, NextResponse } from "next/server"
-import { clearChatAttachments, deleteChatAttachment } from "@/server/rag/documents"
+import { deleteAttachmentDirs } from "@/server/attachments/attachment-sidecar"
+import { getActiveSteerAttachmentIds } from "@/server/agent/runs/run-state"
+import { deleteStagedChatAttachments } from "@/server/db"
 
 export const runtime = "nodejs"
 
 export async function DELETE(req: NextRequest) {
   const { searchParams } = req.nextUrl
   const threadId = searchParams.get("threadId")
+  const draftId = searchParams.get("draftId")
   const fileId = searchParams.get("fileId")
+  const protectedFileIds = getActiveSteerAttachmentIds()
 
+  let deletedIds: string[]
+  let fileIds: string[] | undefined
   if (fileId) {
-    deleteChatAttachment(fileId)
+    deletedIds = deleteStagedChatAttachments({ fileId, protectedFileIds })
   } else {
     const body = req.body ? await req.json().catch(() => null) : undefined
     if (
@@ -18,10 +24,17 @@ export async function DELETE(req: NextRequest) {
     ) {
       return NextResponse.json({ error: "Invalid attachment IDs" }, { status: 400 })
     }
-    if (!threadId && !body?.fileIds?.length) {
+    if (!threadId && !draftId && body === undefined) {
       return NextResponse.json({ error: "Specify a thread or attachment IDs" }, { status: 400 })
     }
-    clearChatAttachments(threadId, body?.fileIds)
+    fileIds = body?.fileIds
+    deletedIds = deleteStagedChatAttachments({
+      threadId: threadId || null,
+      draftId: draftId || null,
+      fileIds,
+      protectedFileIds,
+    })
   }
+  deleteAttachmentDirs(deletedIds)
   return NextResponse.json({ status: "cleared" })
 }

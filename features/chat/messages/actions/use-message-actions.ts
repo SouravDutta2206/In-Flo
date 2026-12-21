@@ -1,6 +1,7 @@
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { toast } from "sonner"
 import { useCallback } from "react"
+import type { MessagePart } from "@/shared/contracts/chat/messages"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
 import type { Thread } from "@/shared/contracts/threads"
 import type { SendOptions } from "@/features/chat/chat-contract"
@@ -23,6 +24,24 @@ export function useMessageActions({
       const navigation = navigationRef.current
       const cur = currentThreadRef.current
       if (!cur || !newContent.trim()) return
+      const existingMsg = (cur.messages || []).find((m) => m.id === messageId)
+      const activeIds = new Set(cur.activeAttachments?.map((file) => file.id))
+      const preservedFiles: UploadedFileContext[] = (existingMsg?.parts || [])
+        .filter((p): p is Extract<MessagePart, { type: "attachment" }> => p.type === "attachment")
+        .map((p) => ({
+          id: p.fileId,
+          name: p.name,
+          tokens: 0,
+          chunks: 0,
+          status: "uploaded",
+          kind: p.kind,
+          ...(!activeIds.has(p.fileId) ? { attachmentState: "released" as const } : {}),
+          ...(p.pageCount !== undefined ? { pageCount: p.pageCount } : {}),
+          ...(p.mimeType !== undefined ? { mimeType: p.mimeType } : {}),
+          ...(p.sizeBytes !== undefined ? { sizeBytes: p.sizeBytes } : {}),
+          ...(p.width !== undefined ? { width: p.width } : {}),
+          ...(p.height !== undefined ? { height: p.height } : {}),
+        }))
       if (cur.ephemeral) {
         const msgs = cur.messages || []
         const idx = msgs.findIndex((m) => m.id === messageId)
@@ -30,7 +49,7 @@ export function useMessageActions({
         const truncated = msgs.slice(0, idx)
         const nextThread: Thread = { ...cur, messages: truncated }
         setCurrentThread(nextThread)
-        await sendMessage(newContent)
+        await sendMessage(newContent, preservedFiles)
         return
       }
       const res = await fetch(
@@ -41,7 +60,7 @@ export function useMessageActions({
         const updated = (await res.json()) as Thread
         if (navigation !== navigationRef.current || currentThreadRef.current?.id !== cur.id) return
         setCurrentThread(updated)
-        await sendMessage(newContent)
+        await sendMessage(newContent, preservedFiles)
       } else toast.error("Could not update the message. Refresh the conversation and try again.")
     },
     [navigationRef, currentThreadRef, sendMessage, setCurrentThread]

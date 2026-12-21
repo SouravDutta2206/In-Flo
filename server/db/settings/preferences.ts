@@ -1,5 +1,5 @@
 import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/configuration"
-import type { AppSettingsClient, ToolGroup } from "@/shared/contracts/settings"
+import type { AppSettingsClient, AttachmentReadMode, ToolGroup } from "@/shared/contracts/settings"
 import type { ThinkingLevel } from "@/shared/contracts/models"
 import {
   getDefaultWorkspaceFallback,
@@ -40,6 +40,7 @@ export function getClientSettings(): AppSettingsClient {
   const get = (k: string, fb: string) => settings.get(k) ?? fb
   const parsedTools = safeJsonParse<unknown>(get("enabled_tool_groups", '["web","documents","coding"]'), null)
   const rawRetention = get("cache_retention", "short")
+  const rawAttachmentMode = get("attachment_read_mode", "auto")
 
   return {
     providers,
@@ -55,6 +56,8 @@ export function getClientSettings(): AppSettingsClient {
       : ["web", "documents", "coding"],
     cacheRetention: rawRetention === "long" || rawRetention === "none" ? rawRetention : "short",
     idleCompactionEnabled: get("idle_compaction_enabled", "false") === "true",
+    attachmentReadMode:
+      rawAttachmentMode === "tools" || rawAttachmentMode === "direct" ? rawAttachmentMode : "auto",
   }
 }
 
@@ -69,6 +72,7 @@ export function updateAppPreferences(prefs: {
   enabledToolGroups?: ToolGroup[]
   cacheRetention?: CacheRetention
   idleCompactionEnabled?: boolean
+  attachmentReadMode?: AttachmentReadMode
 }): void {
   const db = getDb()
   const upsert = stmt(db, "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)")
@@ -92,6 +96,7 @@ export function updateAppPreferences(prefs: {
       "idle_compaction_enabled",
       prefs.idleCompactionEnabled !== undefined ? String(prefs.idleCompactionEnabled) : undefined,
     ],
+    ["attachment_read_mode", prefs.attachmentReadMode],
   ]
   runInTransaction(db, () => {
     for (const [k, v] of entries) {

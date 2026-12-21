@@ -13,6 +13,7 @@ interface PendingUserQuestion {
 
 export interface SteerInput {
   steerId?: string
+  draftId?: string | null
   content: string
   files?: UploadedFileContext[]
 }
@@ -26,6 +27,7 @@ export interface RunSteerHandlers {
   steer: (input: SteerInput) => Promise<SteerEnqueueResult>
   removeSteer: (steerId: string) => boolean
   clearSteers: () => void
+  getPendingFileIds?: () => string[]
 }
 
 interface ActiveRun {
@@ -86,6 +88,18 @@ export function unregisterRun(runId: string) {
       store.pendingQuestions.delete(id)
     }
   }
+}
+
+export function getActiveSteerAttachmentIds(): Set<string> {
+  const ids = new Set<string>()
+  for (const active of getStore().activeRuns.values()) {
+    const pending = active.steerHandlers?.getPendingFileIds?.()
+    if (!pending) continue
+    for (const id of pending) {
+      if (id) ids.add(id)
+    }
+  }
+  return ids
 }
 
 export function cancelRun(runId: string): boolean {

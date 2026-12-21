@@ -4,11 +4,16 @@ import type { Message as PiMessage } from "@earendil-works/pi-ai"
 import { citationsForPreview, expandComposerCitations } from "@/shared/chat/composer-citation"
 import {
   addMessage,
+  buildAttachmentMessageParts,
+  chatDocumentMetaToAttachment,
   getAgentSession,
+  getClientSettings,
   getLatestCompaction,
   getOrCreateAgentSession,
   getProviderApiKey,
   getThreadWithMessages,
+  listActiveThreadAttachments,
+  promoteChatAttachments,
   updateAgentSession,
   updateThread,
 } from "@/server/db"
@@ -41,15 +46,34 @@ import {
 import { TurnMessageAccumulator } from "@/server/agent/turns/turn-accumulator"
 import { runGitCommand } from "@/server/workspace/git/git-client"
 import { buildPiModelAsync, piStreamFn, resolveThinkingLevelForModel } from "@/server/llm/adapters/pi-adapter"
+import { retrieveDirectAttachmentContext } from "@/server/documents/retrieval/direct-retrieval"
 import { formatRagContext, queryDocuments, registerPdfSources } from "@/server/rag/documents"
 import { searchAndScrapePages } from "@/server/web/search"
+import { resolveAttachmentReadMode } from "@/shared/documents/attachment-mode"
 import type { CacheRetention, ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 import type { AgentMessage, MessagePart, SourceItem } from "@/shared/contracts/chat/messages"
 import type { RunEvent } from "@/shared/contracts/runs/events"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { ThinkingLevel } from "@/shared/contracts/models"
-import type { ToolGroup } from "@/shared/contracts/settings"
+import type { AttachmentReadMode, ToolGroup } from "@/shared/contracts/settings"
 import type { WorkspaceSpace } from "@/shared/contracts/projects"
+
+function formatAttachedDocumentTag(doc: UploadedFileContext): string {
+  const pages = doc.pageCount ?? 0
+  const outlinePreview = (doc.outline ?? [])
+    .slice(0, 8)
+    .map((entry) => entry.title.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join(" | ")
+  const escapedName = doc.name.replace(/"/g, "&quot;")
+  const attrs = `id="${doc.id}" name="${escapedName}" pages="${pages}" tokens="~${doc.tokens}"`
+  return outlinePreview
+    ? `<attached_document ${attrs}>\n  Outline: ${outlinePreview}\n</attached_document>`
+    : `<attached_document ${attrs} />`
+}
+
+const TOOLS_ATTACHMENT_GUIDANCE =
+  "For short documents (<=8 pages) or summaries, read pages sequentially with read_document. For targeted questions on larger documents, use grep_document (try OR/synonym patterns) or get_document_outline, then read_document. Always cite pages using [N]."
 
 export interface RunAgentParams {
   threadId: string
@@ -77,6 +101,7 @@ export interface RunAgentParams {
   workspacePath: string | null
   selectedDocumentBanks: SelectedDocumentBank[]
   attachedFiles: UploadedFileContext[]
+  attachmentReadMode?: AttachmentReadMode
   emit: (event: RunEvent) => void
   onPromptAccepted?: () => Promise<void>
   signal: AbortSignal
@@ -125,6 +150,30 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     return { status: "failed", errorMessage: "Thread not found", refusedBeforePrompt: true }
   }
 
+  // Promote directly-passed attachments if runAgentTurn was invoked outside RunManager.
+  if (!ephemeral && !precreatedUserMsgId && attachedFiles.length > 0) {
+    const promoted = promoteChatAttachments({
+      threadId,
+      fileIds: attachedFiles.map((f) => f.id),
+    })
+    if (promoted.length > 0) {
+      const byId = new Map(promoted.map((rec) => [rec.id, chatDocumentMetaToAttachment(rec)]))
+      for (let i = 0; i < attachedFiles.length; i++) {
+        const updated = byId.get(attachedFiles[i]!.id)
+        if (updated) attachedFiles[i] = updated
+      }
+    }
+  }
+
+  const getActiveDocs = (): UploadedFileContext[] => {
+    if (ephemeral) return attachedFiles
+    const activeFromDb = listActiveThreadAttachments(threadId).map(chatDocumentMetaToAttachment)
+    if (activeFromDb.length > 0) return activeFromDb
+    return attachedFiles.filter((f) => f.storageExt === undefined)
+  }
+
+  const setting = params.attachmentReadMode ?? getClientSettings().attachmentReadMode
+
   const { model, apiKey } = await buildPiModelAsync(provider, modelId)
   if (signal.aborted) return { status: "cancelled", refusedBeforePrompt: true }
   const effectiveThinkingLevel = resolveThinkingLevelForModel(model, requestedThinkingLevel || "medium")
@@ -171,21 +220,23 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     source.fileId && (source.selected || lastAnswer?.content.includes(`[${id}]`)) ? [source.fileId] : []
   )
   const retrieve = (query: string, context = previous) =>
-    queryDocuments({
-      query,
-      previous: context,
-      priorFileIds,
-      bankIds: selectedBankIds,
-      fileIds: attachedFiles.map((file) => file.id),
-      tokenBudget: Math.min(2500, Math.floor((model.contextWindow || 32768) / 5)),
-    })
+    selectedBankIds.length > 0
+      ? queryDocuments({
+          query,
+          previous: context,
+          priorFileIds,
+          bankIds: selectedBankIds,
+          fileIds: [],
+          tokenBudget: Math.min(2500, Math.floor((model.contextWindow || 32768) / 5)),
+        })
+      : Promise.resolve([])
 
   const assistantMsgId = precreatedAssistantMsgId || uuidv4()
   if (!ephemeral && !precreatedUserMsgId) {
     addMessage(threadId, {
       role: "user",
       content: userContent,
-      parts: [{ type: "text", text: userContent }],
+      parts: [{ type: "text", text: userContent }, ...buildAttachmentMessageParts(attachedFiles)],
       runId,
       agentId: BUILTIN_AGENT_ID,
     })
@@ -208,6 +259,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     id: string
     displayContent: string
     piMessage: PiMessage
+    draftId?: string | null
     files: UploadedFileContext[]
   }
   const queuedSteers: QueuedSteerRecord[] = []
@@ -229,7 +281,13 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
           content: expandComposerCitations(displayContent),
           timestamp: Date.now(),
         }
-        const record: QueuedSteerRecord = { id: steerId, displayContent, piMessage, files: input.files ?? [] }
+        const record: QueuedSteerRecord = {
+          id: steerId,
+          displayContent,
+          piMessage,
+          draftId: input.draftId,
+          files: input.files ?? [],
+        }
         queuedSteers.push(record)
         steerByPiMessage.set(piMessage, record)
         activeAgent?.steer(piMessage)
@@ -252,6 +310,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         queuedSteers.length = 0
         activeAgent?.clearSteeringQueue()
       },
+      getPendingFileIds: () => queuedSteers.flatMap((item) => item.files.map((f) => f.id)),
     })
   }
 
@@ -350,7 +409,8 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         apiKey,
         tavilyKey,
         selectedDocumentBanks,
-        attachedFiles,
+        attachedFiles: getActiveDocs(),
+        getAttachedFiles: getActiveDocs,
         citations,
         messageParts: acc.parts,
         appendText,
@@ -382,11 +442,29 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       return { status: "completed", assistantMessage: finalizeAndEmitComplete(false) }
     }
 
-    // Pre-retrieval: RAG & optional Chat web search
+    // Pre-retrieval: Document Bank RAG, Direct-mode active attachments & optional Chat web search
     let ragContextBlock = pdfSources
     const ragCtx = formatRagContext(await retrieve(userContent), citations)
     runAbort.signal.throwIfAborted()
     if (ragCtx) ragContextBlock += `### Indexed Document Context (RAG)\n${ragCtx}\n`
+
+    const initialActiveDocs = getActiveDocs()
+    const attachmentMode = resolveAttachmentReadMode(setting, provider)
+    if (attachmentMode === "direct" && initialActiveDocs.length > 0) {
+      const directRes = await retrieveDirectAttachmentContext({
+        docs: initialActiveDocs,
+        query: userContent,
+        previousQuery: previous,
+        model,
+        apiKey,
+        citations,
+        signal: runAbort.signal,
+      })
+      runAbort.signal.throwIfAborted()
+      if (directRes.text) {
+        ragContextBlock += `\n### Attached Document Excerpts\n${directRes.text}\n`
+      }
+    }
 
     if (webSearch && space === "chat") {
       const { pages, searchResults } = await searchAndScrapePages({
@@ -424,7 +502,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       workspacePath,
       tavilyKey,
       selectedBankIds,
-      attachedFiles,
+      getAttachedFiles: getActiveDocs,
       citations,
       onSourcesUpdated: (sources) => emit({ type: "sources", sources }),
       onPlanUpdate: (steps) => {
@@ -503,12 +581,19 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         `Active Document Banks: ${selectedDocumentBanks.map((b) => `${b.name} (id: ${b.id})`).join(", ")}`
       )
     }
-    if (attachedFiles.length > 0)
-      dynamicTurnMeta.push(`Attached files: ${attachedFiles.map((f) => f.name).join(", ")}`)
+    if (initialActiveDocs.length > 0) {
+      if (attachmentMode === "tools") {
+        dynamicTurnMeta.push(...initialActiveDocs.map(formatAttachedDocumentTag), TOOLS_ATTACHMENT_GUIDANCE)
+      } else {
+        dynamicTurnMeta.push(
+          `Active attached documents: ${initialActiveDocs.map((f) => `${f.name} (id: ${f.id})`).join(", ")}`
+        )
+      }
+    }
     if (space !== "code") {
       if (!webSearch)
         dynamicTurnMeta.push("Web search is disabled for this turn (do not call web_search or web_fetch).")
-      if (selectedBankIds.length === 0 && attachedFiles.length === 0) {
+      if (selectedBankIds.length === 0 && initialActiveDocs.length === 0) {
         dynamicTurnMeta.push(
           "No Document Banks or files are attached for this turn (do not call document tools)."
         )
@@ -558,7 +643,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         planMode,
         webSearch,
         selectedBankIds,
-        attachedFiles,
+        getAttachedFiles: getActiveDocs,
         approvalPolicy,
         workspacePath,
         isWrapUpRequested: () => wrapUpRequested,
@@ -647,12 +732,36 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         )
         streamedThinkingInTurn = false
 
+        // Promote steered files ONLY on delivery so cancelled steers never expose files.
+        let promotedSteerFiles = steerRecord.files
+        if (!ephemeral && steerRecord.files.length > 0) {
+          const promoted = promoteChatAttachments({
+            threadId,
+            draftId: steerRecord.draftId,
+            fileIds: steerRecord.files.map((f) => f.id),
+          })
+          if (promoted.length > 0) {
+            promotedSteerFiles = promoted.map(chatDocumentMetaToAttachment)
+          }
+        }
+        const addedDocs: UploadedFileContext[] = []
+        for (const file of promotedSteerFiles) {
+          if (!file.id) continue
+          if (!attachedFiles.some((existing) => existing.id === file.id)) {
+            attachedFiles.push(file)
+            addedDocs.push(file)
+          }
+        }
+
         const deliveredAt = new Date().toISOString()
         const userBase = {
           id: steerRecord.id,
           role: "user" as const,
           content: steerRecord.displayContent,
-          parts: [{ type: "text" as const, text: steerRecord.displayContent }],
+          parts: [
+            { type: "text" as const, text: steerRecord.displayContent },
+            ...buildAttachmentMessageParts(promotedSteerFiles),
+          ],
           runId,
           agentId: BUILTIN_AGENT_ID,
           createdAt: deliveredAt,
@@ -671,24 +780,35 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
           discardEmptyAssistantId,
         })
 
-        // Update the shared tool scope only on delivery, so removed steers cannot expose files.
-        const added: string[] = []
-        for (const file of steerRecord.files) {
-          if (!file.id || attachedFiles.some((existing) => existing.id === file.id)) continue
-          attachedFiles.push(file)
-          added.push(file.name)
-        }
         const selected = registerPdfSources(steerRecord.displayContent, citations)
-        return retrieve(steerRecord.displayContent, userContent).then((chunks) => {
+        return (async () => {
+          const [chunks, directRes] = await Promise.all([
+            retrieve(steerRecord.displayContent, userContent),
+            attachmentMode === "direct" && getActiveDocs().length > 0
+              ? retrieveDirectAttachmentContext({
+                  docs: getActiveDocs(),
+                  query: steerRecord.displayContent,
+                  previousQuery: userContent,
+                  model,
+                  apiKey,
+                  citations,
+                  signal: runAbort.signal,
+                })
+              : Promise.resolve({ text: "", selectedPages: [] }),
+          ])
           runAbort.signal.throwIfAborted()
           const rag = formatRagContext(chunks, citations)
-          const files = added.length
-            ? `New attachments available to document tools: ${added.join(", ")}\n`
-            : ""
-          if (files || selected || rag) {
-            event.message.content = `${files}${selected}${rag}\n---\nUser steering message:\n${event.message.content}`
+          const directBlock = directRes.text ? `### Attached Document Excerpts\n${directRes.text}\n` : ""
+          const toolDelta =
+            attachmentMode === "tools" && addedDocs.length > 0
+              ? `${addedDocs.map(formatAttachedDocumentTag).join("\n")}\n${TOOLS_ATTACHMENT_GUIDANCE}\n`
+              : ""
+          if (citations.hasAny()) emit({ type: "sources", sources: citations.getAll() })
+          const prefix = [toolDelta, selected, rag, directBlock].filter(Boolean).join("\n")
+          if (prefix) {
+            event.message.content = `${prefix}\n---\nUser steering message:\n${event.message.content}`
           }
-        })
+        })()
       } else if (event.type === "message_start" && event.message.role === "assistant") {
         acc.ensureAssistantMessage()
       } else if (event.type === "message_end" && event.message.role === "assistant") {

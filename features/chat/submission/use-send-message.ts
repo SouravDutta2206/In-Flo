@@ -1,9 +1,9 @@
-import { isSkillReloadSlashCommand, parseSlashCommand } from "@/shared/chat/slash-commands"
+import { isSkillReloadSlashCommand } from "@/shared/chat/slash-commands"
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { useCallback } from "react"
 import { v4 as uuidv4 } from "uuid"
 import { toast } from "sonner"
-import { buildMessageRequest } from "./build-message-request"
+import { buildMessageRequest, isImmediateServerCommand } from "./build-message-request"
 import { optimisticMessages, appendOptimistic, reconcileDispatch } from "./optimistic-message"
 import type { DispatchResponse } from "@/shared/contracts/runs/queue"
 import type { UploadedFileContext } from "@/shared/contracts/documents"
@@ -135,9 +135,15 @@ export function useSendMessage({
         setQueuedSteers((prev) =>
           prev.some((q) => q.id === steerId)
             ? prev
-            : [...prev, { id: steerId, content: trimmed, createdAt: optimisticCreatedAt }]
+            : [
+                ...prev,
+                { id: steerId, content: trimmed, createdAt: optimisticCreatedAt, files: newlyAttachedFiles },
+              ]
         )
 
+        // Reserve before POST so a recall racing the acknowledgement cannot be undone by it.
+        const sent = sentFileIdsInRunRef.current
+        if (!isBuiltin) for (const file of newlyAttachedFiles) sent.add(file.id)
         try {
           const steerRes = await fetch(`/api/runs/${activeRunIdNow}/steer`, {
             method: "POST",
@@ -146,22 +152,19 @@ export function useSendMessage({
               steerId,
               content: trimmed,
               files: newlyAttachedFiles,
+              ...(opts?.draftId ? { draftId: opts.draftId } : {}),
             }),
           })
 
-          if (steerRes.ok) {
-            if (navigation !== navigationRef.current || activeRunIdRef.current !== activeRunIdNow) return true
-            for (const f of newlyAttachedFiles) {
-              if (f.id) sentFileIdsInRunRef.current.add(f.id)
-            }
-            return true
-          }
+          if (steerRes.ok) return true
+          if (!isBuiltin) for (const file of newlyAttachedFiles) sent.delete(file.id)
           setQueuedSteers((prev) => prev.filter((q) => q.id !== steerId))
           if (steerRes.status !== 409 && steerRes.status !== 404) {
             toast.error("Failed to steer this run")
             return false
           }
         } catch {
+          if (!isBuiltin) for (const file of newlyAttachedFiles) sent.delete(file.id)
           setQueuedSteers((prev) => prev.filter((q) => q.id !== steerId))
           toast.error("Could not confirm delivery of this message")
           return false
@@ -212,6 +215,7 @@ export function useSendMessage({
         extAgent,
         trimmed,
         files,
+        draftId: opts?.draftId,
         useDeepResearch,
         agentConfigOverrides,
         liveConfigOptions,
@@ -236,8 +240,8 @@ export function useSendMessage({
             )
               setQueuedSteers((prev) =>
                 prev.some((item) => item.id === data.steerId)
-                  ? prev
-                  : [...prev, { id: data.steerId, content: trimmed, createdAt: data.createdAt }]
+                  ? prev.map((item) => (item.id === data.steerId ? { ...item, files } : item))
+                  : [...prev, { id: data.steerId, content: trimmed, createdAt: data.createdAt, files }]
               )
             break
           case "queued":
@@ -303,22 +307,12 @@ export function useSendMessage({
       }
 
       // 3. Start fresh turn on idle thread (NEVER cancels background runs on OTHER threads!)
-      const parsedCmd = parseSlashCommand(trimmed)
-      const hasFiles = Boolean(files && files.length > 0)
-      const isImmediateServerCommand =
-        !hasFiles &&
-        Boolean(
-          parsedCmd &&
-          (parsedCmd.name === "clear" ||
-            parsedCmd.name === "logout" ||
-            (agentId === BUILTIN_AGENT_ID &&
-              (parsedCmd.name === "compact" || parsedCmd.name === "context" || parsedCmd.name === "usage")))
-        )
+      const immediate = isImmediateServerCommand(trimmed, agentId, files?.length ?? 0)
       const shouldRefreshSkillsAfterTurn =
         agentId !== BUILTIN_AGENT_ID && isSkillReloadSlashCommand(trimmed, files?.length ?? 0)
 
       const tempAssistantId = uuidv4()
-      const pair = isImmediateServerCommand
+      const pair = immediate
         ? undefined
         : optimisticMessages(
             threadId,
@@ -326,9 +320,20 @@ export function useSendMessage({
             trimmed,
             tempAssistantId,
             payload.provider,
-            payload.model || extAgent?.name
+            payload.model || extAgent?.name,
+            files
           )
-      if (pair) setCurrentThread((prev) => (prev?.id === threadId ? appendOptimistic(prev, pair) : prev))
+      const optimisticAttachmentIds = new Set<string>()
+      if (pair) {
+        setCurrentThread((prev) => {
+          if (prev?.id !== threadId) return prev
+          const next = appendOptimistic(prev, pair, files)
+          for (const file of next.activeAttachments?.slice(prev.activeAttachments?.length ?? 0) ?? []) {
+            optimisticAttachmentIds.add(file.id)
+          }
+          return next
+        })
+      }
 
       detachCurrentStream()
       const controller = new AbortController()
@@ -341,6 +346,7 @@ export function useSendMessage({
       setQueuedSteers([])
       setAuthRequiredBanner(null)
 
+      let dispatched = false
       try {
         const endpoint = isEphemeral ? "/api/threads/ephemeral/runs" : `/api/threads/${targetThread.id}/runs`
         const res = await fetch(endpoint, {
@@ -354,6 +360,7 @@ export function useSendMessage({
           const errData = await res.json().catch(() => ({}))
           throw new Error(errData.error || `Request failed (${res.status})`)
         }
+        dispatched = true
 
         const contentType = res.headers.get("content-type") || ""
         if (contentType.includes("application/json")) {
@@ -391,6 +398,10 @@ export function useSendMessage({
             if (!prev || prev.id !== threadId) return prev
             return {
               ...prev,
+              activeAttachments:
+                !dispatched && optimisticAttachmentIds.size
+                  ? prev.activeAttachments?.filter((file) => !optimisticAttachmentIds.has(file.id))
+                  : prev.activeAttachments,
               messages: (prev.messages || []).map((m) =>
                 m.id === tempAssistantId
                   ? {

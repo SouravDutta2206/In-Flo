@@ -1,4 +1,4 @@
-import { updateAssistantMessage } from "./thread-store"
+import { reconcileActiveAttachments, updateAssistantMessage } from "./thread-store"
 import type { ChatState } from "@/features/chat/use-chat-state"
 import { beginAssistantTurn, reduceAssistantEvent, settleOpenAssistantParts } from "./event-reducer"
 import { useCallback } from "react"
@@ -30,6 +30,7 @@ const WORKSPACE_MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_comman
 interface RunStreamOptions extends Pick<
   ChatState,
   | "currentThreadRef"
+  | "attachmentReleases"
   | "setLiveConfigOptions"
   | "setExternalAgents"
   | "setAuthRequiredBanner"
@@ -51,6 +52,7 @@ interface RunStreamOptions extends Pick<
 
 export function useRunStream({
   currentThreadRef,
+  attachmentReleases,
   setLiveConfigOptions,
   setExternalAgents,
   setAuthRequiredBanner,
@@ -230,10 +232,33 @@ export function useRunStream({
                     (m) => m.id !== event.discardEmptyAssistantId && m.id !== prevActiveId
                   )
                 }
-                if (!nextMsgs.some((m) => m.id === event.message.id)) {
+                const alreadyHasMessage = nextMsgs.some((m) => m.id === event.message.id)
+                if (!alreadyHasMessage) {
                   nextMsgs.push(event.message)
                 }
-                return { ...prev, messages: nextMsgs }
+                let nextActive = prev.activeAttachments
+                const steerAttachments = (event.message.parts || []).filter(
+                  (p): p is Extract<(typeof event.message.parts)[number], { type: "attachment" }> =>
+                    p.type === "attachment" && p.kind === "document"
+                )
+                if (!alreadyHasMessage && steerAttachments.length > 0) {
+                  const base = prev.activeAttachments ?? []
+                  const seen = new Set(base.map((f) => f.id))
+                  const added = steerAttachments
+                    .filter((p) => !seen.has(p.fileId) && !attachmentReleases.isPending(threadId, p.fileId))
+                    .map((p) => ({
+                      id: p.fileId,
+                      name: p.name,
+                      tokens: 0,
+                      chunks: 0,
+                      status: "uploaded" as const,
+                      kind: "document" as const,
+                      attachmentState: "active" as const,
+                      ...(p.pageCount !== undefined ? { pageCount: p.pageCount } : {}),
+                    }))
+                  if (added.length > 0) nextActive = [...base, ...added]
+                }
+                return { ...prev, messages: nextMsgs, activeAttachments: nextActive }
               })
               break
             }
@@ -330,11 +355,29 @@ export function useRunStream({
             useRightPanelStore.getState().bumpRefreshTick()
           }
           if (currentThreadRef.current?.id === threadId) {
-            const synced = await fetch(`/api/threads/${threadId}`, { signal: controller.signal })
-            if (synced.ok) {
-              const fresh = (await synced.json()) as Thread
-              if (!controller.signal.aborted && attachedStreamRef.current?.controller === controller)
-                setCurrentThread((prev) => (prev?.id === threadId ? fresh : prev))
+            const initial = currentThreadRef.current.activeAttachments
+            const read = attachmentReleases.beginRead(threadId)
+            try {
+              const synced = await fetch(`/api/threads/${threadId}`, { signal: controller.signal })
+              if (synced.ok) {
+                const fresh = (await synced.json()) as Thread
+                if (!controller.signal.aborted && attachedStreamRef.current?.controller === controller)
+                  setCurrentThread((prev) =>
+                    prev?.id === threadId
+                      ? {
+                          ...fresh,
+                          activeAttachments: reconcileActiveAttachments(
+                            initial,
+                            prev.activeAttachments,
+                            fresh.activeAttachments,
+                            read.ids
+                          ),
+                        }
+                      : prev
+                  )
+              }
+            } finally {
+              read.finish()
             }
           }
         }
@@ -370,6 +413,7 @@ export function useRunStream({
       loadProjects,
       loadThreads,
       refreshExternalAgents,
+      attachmentReleases,
       sentFileIdsInRunRef,
       setAttachedRunId,
       setAttachedThreadId,

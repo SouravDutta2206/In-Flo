@@ -57,6 +57,7 @@ export class BuiltinPiBackend implements AgentBackend {
       workspacePath: input.workspacePath,
       selectedDocumentBanks: opts?.selectedDocumentBanks ?? [],
       attachedFiles: opts?.attachedFiles ?? [],
+      attachmentReadMode: opts?.attachmentReadMode,
       emit: input.emit,
       onPromptAccepted: input.onPromptAccepted ? () => input.onPromptAccepted!(null) : undefined,
       signal: input.signal,

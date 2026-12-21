@@ -10,7 +10,7 @@ function invalidateThreadTranscriptAndCompactions(db: ReturnType<typeof getDb>, 
   const now = nowIso()
   stmt(
     db,
-    "UPDATE agent_sessions SET native_session_id = NULL, status = 'idle', builtin_transcript_json = NULL, builtin_system_date = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
+    "UPDATE agent_sessions SET native_session_id = NULL, delivered_attachments_json = NULL, status = 'idle', builtin_transcript_json = NULL, builtin_system_date = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
   ).run(now, threadId)
   stmt(
     db,

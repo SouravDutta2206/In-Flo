@@ -31,6 +31,10 @@ export interface PooledAcpSession {
   initResponse: Record<string, unknown>
   nativeInstructionsDelivered: boolean
   lastDeliveredInstructions: string | null
+  deliveredAttachmentIds: Set<string>
+  knownActiveAttachmentIds: Set<string>
+  knownActiveAttachmentNames: Map<string, string>
+  trackedNativeSessionId: string | null
   advertisedAuthMethods: Set<string>
   configOptions: AcpConfigOption[]
   availableCommands: AgentSlashCommand[]

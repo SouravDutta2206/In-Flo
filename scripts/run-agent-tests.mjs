@@ -39,7 +39,10 @@ try {
     outFiles.push(outFile)
   }
 
+  const env = { ...process.env, INFLO_DATA_DIR: path.join(tmpDir, "data") }
+  delete env.INFLO_ATTACHMENTS_DIR
   const res = spawnSync(process.execPath, ["--test", ...outFiles], {
+    env,
     stdio: "inherit",
     cwd: repoRoot,
   })

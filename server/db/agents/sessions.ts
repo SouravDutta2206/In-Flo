@@ -5,12 +5,18 @@ import { getDb } from "@/server/db/core/connection"
 
 // ── Agent Sessions ───────────────────────────────────────────────────────────
 
+export interface PersistedSessionAttachments {
+  nativeSessionId: string
+  attachments: Array<{ id: string; name: string }>
+}
+
 export interface AgentSessionRecord {
   id: string
   threadId: string
   agentId: string
   driverKind: AgentKind
   nativeSessionId: string | null
+  deliveredAttachments: PersistedSessionAttachments | null
   workspacePath: string | null
   status: "idle" | "active" | "broken" | "closed"
   lastSyncedMessageId: string | null
@@ -30,6 +36,7 @@ type AgentSessionRow = {
   agent_id: string
   driver_kind: string
   native_session_id: string | null
+  delivered_attachments_json: string | null
   workspace_path: string | null
   status: string
   last_synced_message_id: string | null
@@ -43,12 +50,25 @@ type AgentSessionRow = {
   updated_at: string
 }
 
+function parseDeliveredAttachments(json: string | null): PersistedSessionAttachments | null {
+  const value = safeJsonParse<PersistedSessionAttachments | null>(json, null)
+  if (
+    typeof value?.nativeSessionId !== "string" ||
+    !value.nativeSessionId.trim() ||
+    !Array.isArray(value.attachments) ||
+    !value.attachments.every((item) => typeof item?.id === "string" && typeof item.name === "string")
+  )
+    return null
+  return value
+}
+
 const mapSession = (r: AgentSessionRow): AgentSessionRecord => ({
   id: r.id,
   threadId: r.thread_id,
   agentId: r.agent_id,
   driverKind: (r.driver_kind || "builtin") as AgentKind,
   nativeSessionId: r.native_session_id ?? null,
+  deliveredAttachments: parseDeliveredAttachments(r.delivered_attachments_json),
   workspacePath: r.workspace_path ?? null,
   status: (r.status || "idle") as AgentSessionRecord["status"],
   lastSyncedMessageId: r.last_synced_message_id ?? null,
@@ -101,6 +121,7 @@ export function getOrCreateAgentSession(opts: {
     agentId: opts.agentId,
     driverKind: opts.driverKind,
     nativeSessionId: null,
+    deliveredAttachments: null,
     workspacePath: opts.workspacePath,
     status: "idle",
     lastSyncedMessageId: null,
@@ -121,6 +142,7 @@ export function updateAgentSession(
     Pick<
       AgentSessionRecord,
       | "nativeSessionId"
+      | "deliveredAttachments"
       | "workspacePath"
       | "status"
       | "lastSyncedMessageId"
@@ -141,6 +163,7 @@ export function updateAgentSession(
     updates,
     {
       nativeSessionId: "native_session_id",
+      deliveredAttachments: ["delivered_attachments_json", toOptJson],
       workspacePath: "workspace_path",
       status: "status",
       lastSyncedMessageId: "last_synced_message_id",
@@ -161,7 +184,7 @@ export function resetAgentSessionsForThread(threadId: string): void {
   stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
   stmt(
     db,
-    `UPDATE agent_sessions SET native_session_id = NULL, status = 'idle', last_synced_message_id = NULL,
+    `UPDATE agent_sessions SET native_session_id = NULL, delivered_attachments_json = NULL, status = 'idle', last_synced_message_id = NULL,
        last_synced_run_ordinal = 0, builtin_transcript_json = NULL, builtin_system_date = NULL, context_usage_json = NULL, updated_at = ?
      WHERE thread_id = ?`
   ).run(nowIso(), threadId)

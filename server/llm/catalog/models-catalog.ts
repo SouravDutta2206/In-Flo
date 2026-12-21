@@ -6,6 +6,7 @@ import {
   findPiCatalogModel,
   getOllamaBaseUrl,
   inferReasoningSupport,
+  syncLiveModelInputModalities,
 } from "@/server/llm/adapters/pi-adapter"
 import { fetchOllamaModelMetadata, resolveEffectiveOllamaNumCtx } from "@/server/llm/adapters/ollama-stream"
 import {
@@ -263,7 +264,6 @@ const PROVIDER_SPECS: ProviderFetchSpec[] = [
             devProvider: "google",
             modelId: cleanId,
             fallbackName: m.displayName || cleanId,
-            fallbackInput: code.includes("gemma") ? ["text"] : ["text", "image"],
             fallbackContext: m.inputTokenLimit,
             devCatalog,
           })
@@ -292,7 +292,6 @@ const PROVIDER_SPECS: ProviderFetchSpec[] = [
           devProvider: "anthropic",
           modelId: m.id,
           fallbackName: m.display_name || m.id,
-          fallbackInput: ["text", "image"],
           devCatalog,
         })
       ),
@@ -320,7 +319,6 @@ const PROVIDER_SPECS: ProviderFetchSpec[] = [
             devProvider: "openai",
             modelId: m.id,
             fallbackName: m.id,
-            fallbackInput: ["text", "image"],
             devCatalog,
           })
         ),
@@ -487,6 +485,7 @@ export async function listAllAvailableModels(opts?: { forceRefresh?: boolean }):
     }
   }
 
+  syncLiveModelInputModalities(deduped)
   globalForModelCatalog.__infloModelCatalogCache = { key: cacheKey, models: deduped, fetchedAt: Date.now() }
   return deduped
 }

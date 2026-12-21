@@ -56,6 +56,54 @@ export function createThreadStore() {
   return { store, timeline, currentThreadRef, setCurrentThread, updateLiveThread }
 }
 
+// A release can finish before an older GET. Keep it visible to just the reads it overlaps.
+export function createAttachmentReleaseTracker() {
+  const pending = new Map<string, Set<string>>()
+  const reads = new Set<{ threadId: string; ids: Set<string> }>()
+  return {
+    beginRead(threadId: string) {
+      const read = { threadId, ids: new Set(pending.get(threadId)) }
+      reads.add(read)
+      return {
+        ids: read.ids,
+        finish: () => {
+          reads.delete(read)
+        },
+      }
+    },
+    beginRelease(threadId: string, fileId: string) {
+      const ids = pending.get(threadId) ?? new Set<string>()
+      ids.add(fileId)
+      pending.set(threadId, ids)
+      for (const read of reads) if (read.threadId === threadId) read.ids.add(fileId)
+      return (success: boolean) => {
+        ids.delete(fileId)
+        if (!ids.size) pending.delete(threadId)
+        if (!success) {
+          for (const read of reads) if (read.threadId === threadId) read.ids.delete(fileId)
+        }
+      }
+    },
+    isPending: (threadId: string, fileId: string) => pending.get(threadId)?.has(fileId),
+  }
+}
+
+// Prefer server metadata and ordering, retaining only additions made during this GET.
+export function reconcileActiveAttachments(
+  initial: Thread["activeAttachments"],
+  current: Thread["activeAttachments"],
+  fresh: Thread["activeAttachments"],
+  released?: ReadonlySet<string>
+) {
+  const previous = new Set(initial?.map((file) => file.id))
+  const merged = new Map(fresh?.map((file) => [file.id, file]))
+  for (const file of current ?? []) {
+    if (!previous.has(file.id) && !merged.has(file.id)) merged.set(file.id, file)
+  }
+  for (const id of released ?? []) merged.delete(id)
+  return [...merged.values()]
+}
+
 export function updateAssistantMessage(
   thread: Thread | null,
   threadId: string,

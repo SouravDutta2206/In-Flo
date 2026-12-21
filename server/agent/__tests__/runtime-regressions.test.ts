@@ -11,6 +11,7 @@ import type { TurnStartInput } from "@/server/agent/backend"
 // Import the runtime only after directing its SQLite connection and secret store here.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-runtime-test-"))
 process.env.INFLO_DATA_DIR = dir
+delete process.env.INFLO_ATTACHMENTS_DIR
 process.env.INFLO_EMBED_OFFLINE = "1"
 process.env.INFLO_SECRET_KEY = crypto.randomBytes(32).toString("base64")
 
@@ -19,7 +20,9 @@ const { getRunManager } = await import("@/server/agent/runs/run-manager")
 const { registerBackendResolver } = await import("@/server/agent/backend")
 const { BuiltinPiBackend } = await import("@/server/agent/builtin/builtin-backend")
 const { steerRun, removeSteerFromRun } = await import("@/server/agent/interactions/run-interactions")
-const { indexChatAttachment } = await import("@/server/rag/documents")
+const { indexFileIntoBank } = await import("@/server/rag/documents")
+const { ingestChatAttachment } = await import("@/server/attachments/ingest-attachment")
+const { deleteAttachmentDirs } = await import("@/server/attachments/attachment-sidecar")
 const backend = new BuiltinPiBackend()
 registerBackendResolver((id) => (id === backend.id ? backend : null))
 const manager = getRunManager()
@@ -94,27 +97,31 @@ test("opening a pre-migration queue preserves old messages and defaults research
 })
 
 test("draft uploads are isolated and become thread attachments on first send without changing citation IDs", async (t) => {
-  const { clearChatAttachments } = await import("@/server/rag/documents")
-  const content = Buffer.from("First upload")
-  const one = await indexChatAttachment("draft.txt", content, null, "draft-a")
-  const two = await indexChatAttachment("draft.txt", content, null, "draft-b")
+  const content = Buffer.from("First upload details about quarterly revenue.")
+  const one = await ingestChatAttachment("draft.txt", content, null, "draft-a")
+  const two = await ingestChatAttachment("draft.txt", content, null, "draft-b")
   assert.notEqual(one.id, two.id)
   const thread = db.createThread()
   mockChat(t, async () => ({ content: "First upload [1]" }))
-  const run = await start({ ...turn(thread.id, "First upload"), attachedFiles: [one] })
+  const run = await start({
+    ...turn(thread.id, "First upload quarterly revenue"),
+    draftId: "draft-a",
+    attachedFiles: [one],
+  })
   await run.done
-  clearChatAttachments(null, [one.id, two.id])
+  const cleared = db.deleteStagedChatAttachments({ fileIds: [one.id, two.id] })
+  deleteAttachmentDirs(cleared)
   assert.equal(db.getThreadWithMessages(thread.id)?.messages?.at(-1)?.sources?.["1"].fileId, one.id)
-  const row = db
+  const rows = db
     .getDb()
     .prepare(
-      `SELECT f.id, f.thread_id AS owner, c.thread_id AS chunkOwner, f.draft_id AS draft
-    FROM document_files f JOIN document_chunks c ON c.file_id = f.id WHERE f.id IN (?,?)`
+      `SELECT id, thread_id AS owner, draft_id AS draft, attachment_state AS state, chunks
+       FROM document_files WHERE id IN (?,?)`
     )
     .all(one.id, two.id)
   assert.deepEqual(
-    row.map((r) => ({ ...r })),
-    [{ id: one.id, owner: thread.id, chunkOwner: thread.id, draft: null }]
+    rows.map((r) => ({ ...r })),
+    [{ id: one.id, owner: thread.id, draft: null, state: "active", chunks: 0 }]
   )
 })
 
@@ -247,7 +254,9 @@ test("stopping deep research during clarification does not leave a pending quest
 
 test("a late steer is queued before retrieval and delivered exactly once even with a slow embedder", async (t) => {
   const id = db.createThread().id
-  const file = await indexChatAttachment("guide.txt", Buffer.from("Giraffe field guide"), id)
+  const bank = db.createDocumentBank("Field Guides")
+  t.after(() => db.deleteDocumentBank(bank.id))
+  await indexFileIntoBank(bank.id, "guide.txt", Buffer.from("Giraffe field guide"))
   const started = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   const embedding = Promise.withResolvers<null>()
@@ -258,7 +267,7 @@ test("a late steer is queued before retrieval and delivered exactly once even wi
     }
     return { content: "OK" }
   })
-  const run = await start({ ...turn(id), attachedFiles: [file] })
+  const run = await start({ ...turn(id), selectedDocumentBanks: [{ id: bank.id, name: bank.name }] })
   await started.promise
   const g = globalThis as { __infloEmbedderPromise?: Promise<null> }
   process.env.INFLO_EMBED_OFFLINE = "0"
@@ -288,8 +297,14 @@ test("a late steer is queued before retrieval and delivered exactly once even wi
 
 test("delivered steer attachments enable document tools and removed attachments stay out of scope", async (t) => {
   const id = db.createThread().id
-  const extra = await indexChatAttachment("rush.txt", Buffer.from("Rush orders arrive tomorrow."), id)
-  const removed = await indexChatAttachment("other.txt", Buffer.from("Excluded information"), id)
+  const draftId = "late-steer"
+  const extra = await ingestChatAttachment(
+    "rush.txt",
+    Buffer.from("Rush orders arrive tomorrow."),
+    null,
+    draftId
+  )
+  const removed = await ingestChatAttachment("other.txt", Buffer.from("Excluded information"), id)
   const started = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   const requests = mockChat(t, async (n) => {
@@ -306,11 +321,14 @@ test("delivered steer attachments enable document tools and removed attachments 
   await started.promise
   await steerRun(run.runId, { content: "ignore this", files: [removed], steerId: "removed" })
   assert.equal(removeSteerFromRun(run.runId, "removed"), "removed")
-  await steerRun(run.runId, { content: "Read rush orders", files: [extra] })
+  await steerRun(run.runId, { content: "Read rush orders", files: [extra], draftId })
+  assert.equal(db.getChatAttachmentMeta(extra.id)?.attachmentState, "staged")
   finish.resolve()
   await run.done
   assert.equal(run.status, "completed")
   assert.equal(requests.length, 4)
+  assert.equal(db.getChatAttachmentMeta(extra.id)?.threadId, id)
+  assert.equal(db.getChatAttachmentMeta(extra.id)?.attachmentState, "active")
   assert.match(requests[2].messages.at(-1)!.content, /rush\.txt/)
   assert.doesNotMatch(JSON.stringify(requests), /other\.txt|Excluded information/)
   assert.match(requests[3].messages.at(-1)!.content, /Rush orders arrive tomorrow/)
@@ -498,19 +516,26 @@ test("queued messages preserve original approvalPolicy when settings become more
 
   const threadId = db.createThread().id
   const first = await start({ ...turn(threadId, "first"), approvalPolicy: "ask" })
+  const draftId = "queued-draft"
+  const file = await ingestChatAttachment("queued.md", Buffer.from("pending"), null, draftId)
   const queued = await manager.dispatchTurn({
     ...turn(threadId, "queued-safe"),
+    draftId,
+    attachedFiles: [file],
     forceQueue: true,
     approvalPolicy: "ask",
   })
   assert.equal(queued.status, "queued")
 
+  assert.equal(db.getChatAttachmentMeta(file.id)?.threadId, threadId)
+  assert.equal(db.getChatAttachmentMeta(file.id)?.attachmentState, "staged")
   db.updateAppPreferences({ approvalPolicy: "auto-all" })
   release.resolve()
   await first.done
   await nextDone.promise
   await manager.getLiveRun(threadId)?.done
   assert.equal(inputs[1]?.approvalPolicy, "ask")
+  assert.equal(db.getChatAttachmentMeta(file.id)?.attachmentState, "active")
 })
 
 test("deleting messages clears external native_session_id and supersedes pending handoffs", () => {
@@ -1087,4 +1112,16 @@ test("repeated compaction skips redundant runs and preserves long existing summa
   assert.equal(requests.length, 2)
   assert.match(JSON.stringify(requests[1]), /TAIL_MARKER_3400/)
   assert.match(JSON.stringify(requests[1]), /turn-3-u/)
+})
+
+test("context and usage list active saved documents without starting a model turn", async () => {
+  const threadId = db.createThread().id
+  const file = await ingestChatAttachment("active.md", Buffer.from("attached"), threadId)
+  db.promoteChatAttachments({ threadId, fileIds: [file.id] })
+  for (const command of ["/context", "/usage"]) {
+    const result = await manager.dispatchTurn({ ...turn(threadId, command), modelId: "" })
+    assert.equal(result.status, "command_handled")
+    assert.match(result.message, /active\.md/)
+  }
+  assert.deepEqual(db.getThreadWithMessages(threadId)?.messages, [])
 })

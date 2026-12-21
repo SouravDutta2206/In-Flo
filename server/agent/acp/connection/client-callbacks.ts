@@ -6,6 +6,7 @@ import { RequestError } from "@agentclientprotocol/sdk"
 import { createTwoFilesPatch } from "diff"
 import { v4 as uuidv4 } from "uuid"
 import { killChildProcessTree, spawnCrossPlatform } from "@/server/agent/acp/processes/process-utils"
+import { resolveAllowedThreadAttachmentPath } from "@/server/agent/acp/attachments/acp-document-delivery"
 import { isInfloSafeMcpToolPermission } from "@/server/agent/acp/mcp/inflo-mcp-bridge"
 import {
   isThreadAutoApproved,
@@ -130,7 +131,16 @@ export class AcpClientCallbackManager {
     line?: number | null
     limit?: number | null
   }): Promise<{ content: string }> {
-    const safePath = resolveSafeWorkspacePath(this.workspacePath, params.path, this.getRealRoot())
+    let safePath: string
+    try {
+      safePath = resolveSafeWorkspacePath(this.workspacePath, params.path, this.getRealRoot())
+    } catch (workspaceErr) {
+      const allowedAttachment = this.activeTurn?.threadId
+        ? resolveAllowedThreadAttachmentPath(this.activeTurn.threadId, params.path)
+        : null
+      if (!allowedAttachment) throw workspaceErr
+      safePath = allowedAttachment
+    }
     let stat: fs.Stats
     try {
       stat = await fsp.stat(safePath)

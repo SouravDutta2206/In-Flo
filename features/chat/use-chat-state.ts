@@ -12,7 +12,7 @@ import type { DocumentBank, SelectedDocumentBank } from "@/shared/contracts/docu
 import type { Project, WorkspaceSpace } from "@/shared/contracts/projects"
 import type { QueuedSteerMessage } from "@/shared/contracts/runs/queue"
 import { useStore } from "zustand"
-import { createThreadStore } from "./streaming/thread-store"
+import { createAttachmentReleaseTracker, createThreadStore } from "./streaming/thread-store"
 import type { Thread } from "@/shared/contracts/threads"
 import type { ExtendedSettings } from "@/features/chat/chat-contract"
 import { BUILTIN_AGENT_ID, DEFAULT_SETTINGS } from "@/features/chat/chat-defaults"
@@ -68,6 +68,7 @@ export function useChatState() {
   const isRunSteerableRef = useRef(false)
   const queuedSteersRef = useRef<QueuedSteerMessage[]>([])
   queuedSteersRef.current = queuedSteers
+  const [attachmentReleases] = useState(createAttachmentReleaseTracker)
   const sentFileIdsInRunRef = useRef<Set<string>>(new Set())
   const activeSpaceRef = useRef<WorkspaceSpace>(activeSpace)
   activeSpaceRef.current = activeSpace
@@ -138,6 +139,7 @@ export function useChatState() {
     isRunSteerableRef,
     queuedSteersRef,
     sentFileIdsInRunRef,
+    attachmentReleases,
     currentThreadRef,
     activeSpaceRef,
     threadsRef,

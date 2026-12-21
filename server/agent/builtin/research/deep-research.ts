@@ -94,6 +94,7 @@ export async function runDeepResearchFlow(opts: {
   tavilyKey: string
   selectedDocumentBanks: SelectedDocumentBank[]
   attachedFiles: UploadedFileContext[]
+  getAttachedFiles?: () => UploadedFileContext[]
   citations: CitationRegistry
   messageParts: MessagePart[]
   appendText: (delta: string) => void
@@ -108,6 +109,7 @@ export async function runDeepResearchFlow(opts: {
     tavilyKey,
     selectedDocumentBanks,
     attachedFiles,
+    getAttachedFiles,
     citations,
     messageParts,
     appendText,
@@ -156,14 +158,23 @@ export async function runDeepResearchFlow(opts: {
     }
   emit({ type: "ask_user_answered", requestId, answers })
 
+  const resolveAttachedFiles = () => (getAttachedFiles ? getAttachedFiles() : attachedFiles)
+  const activeDocs = resolveAttachedFiles()
+
   // Phase B: Plan
   updateResearchPart({ phase: "planning", statusMessage: "Creating structured research plan..." })
-  const hasDocs = selectedDocumentBanks.length > 0 || attachedFiles.length > 0
+  const hasDocs = selectedDocumentBanks.length > 0 || activeDocs.length > 0
   const qaText = questions.map((q, i) => `Q: ${q.question}\nA: ${answers[i] || "No preference"}`).join("\n")
+  const activeDocSummary =
+    activeDocs.length > 0
+      ? `\n\nAttached thread documents:\n${activeDocs
+          .map((d) => `- ${d.name} (file_id: ${d.id}, ${d.pageCount ?? d.chunks} pages)`)
+          .join("\n")}`
+      : ""
 
   const planRaw = await completePhase(
     `You are a senior research planner. Break the topic into 3 to 5 focused sub-questions.\nReturn ONLY valid JSON: { "title": "Concise title", "sub_questions": [{ "question": "Sub-question text", "source": "web" | "kb" | "both" }] }\n${hasDocs ? 'Use "kb" or "both" when internal documents may be relevant.' : 'Use "web" for all sub-questions.'}`,
-    `Topic: ${userContent}\n\nUser clarifications:\n${qaText}`
+    `Topic: ${userContent}\n\nUser clarifications:\n${qaText}${activeDocSummary}`
   )
   const parsedPlan = extractJsonLoose(planRaw) as {
     title?: string
@@ -192,7 +203,8 @@ export async function runDeepResearchFlow(opts: {
   const webTools = createWebTools({ tavilyApiKey: tavilyKey, citations, onSourcesUpdated })
   const docTools = createDocumentTools({
     selectedBankIds: selectedDocumentBanks.map((b) => b.id),
-    attachedFiles,
+    attachedFiles: activeDocs,
+    getAttachedFiles: resolveAttachedFiles,
     citations,
     onSourcesUpdated,
   })
@@ -225,7 +237,7 @@ export async function runDeepResearchFlow(opts: {
       transformContext: async (messages) => compactTranscriptForContextWindow(messages, model.contextWindow),
       initialState: {
         systemPrompt:
-          "You are a thorough research analyst. Run 1-2 targeted tool calls (`web_search` / `web_fetch` / `search_documents` / `read_document`) to gather evidence for the assigned sub-question, then STOP calling tools and write a thorough, evidence-backed summary with **Sources consulted** and **Findings**, preserving exact numbered citation IDs [N] from the tool results.",
+          "You are a thorough research analyst. Run 1-2 targeted tool calls (`web_search` / `web_fetch` / `search_documents` / `grep_document` / `get_document_outline` / `read_document`) to gather evidence for the assigned sub-question, then STOP calling tools and write a thorough, evidence-backed summary with **Sources consulted** and **Findings**, preserving exact numbered citation IDs [N] from the tool results.",
         model,
         thinkingLevel: resolveThinkingLevelForModel(model, "off"),
         tools: subTools,
@@ -246,7 +258,11 @@ export async function runDeepResearchFlow(opts: {
     })
 
     try {
-      await researcher.prompt(`Investigate this sub-question thoroughly:\n\n${sq.question}`)
+      const subDocHint =
+        (sq.source === "kb" || sq.source === "both") && activeDocs.length > 0
+          ? `\n\nAvailable attached documents:\n${activeDocs.map((d) => `- ${d.name} (file_id: ${d.id})`).join("\n")}`
+          : ""
+      await researcher.prompt(`Investigate this sub-question thoroughly:\n\n${sq.question}${subDocHint}`)
       await researcher.waitForIdle()
       if (!finding.trim()) {
         for (let m = researcher.state.messages.length - 1; m >= 0; m--) {

@@ -1,7 +1,7 @@
 import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/configuration"
 import type { SelectedDocumentBank, UploadedFileContext } from "@/shared/contracts/documents"
 import type { ThinkingLevel } from "@/shared/contracts/models"
-import type { ToolGroup } from "@/shared/contracts/settings"
+import type { AttachmentReadMode, ToolGroup } from "@/shared/contracts/settings"
 
 export interface QueuedSubmissionOptions {
   approvalPolicy?: ApprovalPolicy
@@ -9,6 +9,7 @@ export interface QueuedSubmissionOptions {
   cacheRetention?: CacheRetention
   enabledToolGroups?: ToolGroup[]
   selectedDocumentBanks?: SelectedDocumentBank[]
+  attachmentReadMode?: AttachmentReadMode
 }
 
 export interface QueuedTurn {
@@ -28,6 +29,7 @@ export interface QueuedTurn {
 }
 
 export interface QueuedSteerMessage {
+  files?: UploadedFileContext[]
   id: string
   content: string
   createdAt: string

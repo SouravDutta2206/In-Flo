@@ -2,7 +2,9 @@ import fs from "node:fs"
 import { v4 as uuidv4 } from "uuid"
 import {
   addMessage,
-  attachDraftFiles,
+  bindDraftAttachmentsToThread,
+  buildAttachmentMessageParts,
+  chatDocumentMetaToAttachment,
   countQueuedMessages,
   createRun,
   deleteMessageById,
@@ -20,8 +22,11 @@ import {
   listAgentSessionsForThread,
   markQueuedMessageDispatched,
   popNextQueuedMessage,
+  promoteChatAttachments,
+  releaseAllThreadAttachments,
   requeueDispatchingMessage,
   resetAgentSessionsForThread,
+  resolveThreadAttachments,
   runInTransaction,
   setThreadQueueHeld,
   supersedePendingHandoffs,
@@ -141,23 +146,33 @@ class RunManager {
     targetAgentId: string,
     trimmedContent: string
   ): Extract<DispatchTurnResult, { status: "queued" }> {
-    const queuedTurn = enqueueMessage({
-      threadId: params.threadId,
-      content: trimmedContent,
-      files: params.attachedFiles,
-      deepResearch: params.deepResearch,
-      webSearch: params.webSearch,
-      targetAgentId,
-      targetProvider: params.provider,
-      targetModel: params.modelId,
-      configOverrides: params.configOverrides,
-      submissionOptions: {
-        approvalPolicy: params.approvalPolicy,
-        thinkingLevel: params.thinkingLevel,
-        cacheRetention: params.cacheRetention,
-        enabledToolGroups: params.enabledToolGroups,
-        selectedDocumentBanks: params.selectedDocumentBanks,
-      },
+    const queuedTurn = runInTransaction(getDb(), () => {
+      if (params.draftId && params.attachedFiles.length) {
+        bindDraftAttachmentsToThread({
+          threadId: params.threadId,
+          draftId: params.draftId,
+          fileIds: params.attachedFiles.map((file) => file.id),
+        })
+      }
+      return enqueueMessage({
+        threadId: params.threadId,
+        content: trimmedContent,
+        files: params.attachedFiles,
+        deepResearch: params.deepResearch,
+        webSearch: params.webSearch,
+        targetAgentId,
+        targetProvider: params.provider,
+        targetModel: params.modelId,
+        configOverrides: params.configOverrides,
+        submissionOptions: {
+          approvalPolicy: params.approvalPolicy,
+          thinkingLevel: params.thinkingLevel,
+          cacheRetention: params.cacheRetention,
+          enabledToolGroups: params.enabledToolGroups,
+          selectedDocumentBanks: params.selectedDocumentBanks,
+          attachmentReadMode: params.attachmentReadMode ?? getClientSettings().attachmentReadMode,
+        },
+      })
     })
     this.notifyQueueChanged(params.threadId)
     return { status: "queued", queuedTurn, queuedCount: countQueuedMessages(params.threadId) }
@@ -278,6 +293,7 @@ class RunManager {
           const steerRes = await steerRun(existingActive.runId, {
             content: trimmedContent,
             files: params.attachedFiles,
+            draftId: params.draftId,
           })
           if (steerRes.status === "queued") {
             return {
@@ -358,12 +374,17 @@ class RunManager {
     const userMessageId = uuidv4()
     const assistantMessageId = uuidv4()
 
+    let resolvedAttachedFiles = params.attachedFiles
     if (!ephemeral)
       runInTransaction(getDb(), () => {
-        attachDraftFiles(
+        const promoted = promoteChatAttachments({
           threadId,
-          params.attachedFiles.map((f) => f.id)
-        )
+          draftId: params.draftId,
+          fileIds: params.attachedFiles.map((f) => f.id),
+        })
+        if (promoted.length > 0) {
+          resolvedAttachedFiles = promoted.map(chatDocumentMetaToAttachment)
+        }
         const session = getOrCreateAgentSession({
           threadId,
           agentId: targetAgentId,
@@ -386,7 +407,10 @@ class RunManager {
           id: userMessageId,
           role: "user",
           content: trimmedContent,
-          parts: [{ type: "text", text: trimmedContent }],
+          parts: [
+            { type: "text", text: trimmedContent },
+            ...buildAttachmentMessageParts(resolvedAttachedFiles),
+          ],
           runId,
           agentId: targetAgentId,
         })
@@ -437,6 +461,7 @@ class RunManager {
       liveRun,
       params: {
         ...params,
+        attachedFiles: resolvedAttachedFiles,
         userContent: trimmedContent,
         agentId: targetAgentId,
         provider: resolvedProvider,
@@ -469,6 +494,7 @@ class RunManager {
     runInTransaction(getDb(), () => {
       resetAgentSessionsForThread(threadId)
       supersedePendingHandoffs(threadId)
+      releaseAllThreadAttachments(threadId)
       updateThread(threadId, { contextClearedAfterOrdinal: maxOrd })
       if (queuedId) markQueuedMessageDispatched(queuedId)
     })
@@ -614,6 +640,7 @@ class RunManager {
           enabledToolGroups: params.enabledToolGroups,
           selectedDocumentBanks: params.selectedDocumentBanks,
           attachedFiles: params.attachedFiles,
+          attachmentReadMode: params.attachmentReadMode,
           forceCompact,
           compactInstructions,
           planMode,
@@ -796,11 +823,21 @@ class RunManager {
               space: thread.space,
               thinkingLevel: savedOpts?.thinkingLevel ?? settings.thinkingLevel,
               cacheRetention: savedOpts?.cacheRetention ?? settings.cacheRetention,
+              attachmentReadMode: savedOpts?.attachmentReadMode ?? settings.attachmentReadMode,
               enabledToolGroups: savedOpts?.enabledToolGroups ?? settings.enabledToolGroups,
               approvalPolicy: savedOpts?.approvalPolicy ?? settings.approvalPolicy,
               workspacePath: thread.workspacePath,
               selectedDocumentBanks,
-              attachedFiles: next.files,
+              attachedFiles:
+                next.files.length > 0
+                  ? (() => {
+                      const resolved = resolveThreadAttachments({
+                        threadId,
+                        fileIds: next.files.map((f) => f.id),
+                      })
+                      return resolved.length > 0 ? resolved.map(chatDocumentMetaToAttachment) : next.files
+                    })()
+                  : [],
               deepResearch: next.deepResearch,
               webSearch: next.webSearch,
               configOverrides: next.configOverrides,

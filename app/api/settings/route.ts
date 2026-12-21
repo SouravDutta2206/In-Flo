@@ -79,6 +79,12 @@ export async function PATCH(req: NextRequest) {
           : undefined,
       idleCompactionEnabled:
         typeof body.idleCompactionEnabled === "boolean" ? body.idleCompactionEnabled : undefined,
+      attachmentReadMode:
+        body.attachmentReadMode === "auto" ||
+        body.attachmentReadMode === "tools" ||
+        body.attachmentReadMode === "direct"
+          ? body.attachmentReadMode
+          : undefined,
     })
 
     return buildSettingsResponse()

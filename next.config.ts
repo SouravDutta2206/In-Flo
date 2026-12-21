@@ -43,10 +43,13 @@ const nextConfig: NextConfig = {
   },
   serverExternalPackages: [
     "@agentclientprotocol/sdk",
+    "@betteroffice/pptx",
+    "@betteroffice/xlsx",
     "@earendil-works/pi-agent-core",
     "@earendil-works/pi-ai",
     "@earendil-works/pi-schema",
     "@huggingface/transformers",
+    "@llamaindex/liteparse",
     "onnxruntime-node",
     "sharp",
     "unpdf",

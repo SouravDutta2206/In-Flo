@@ -63,9 +63,26 @@ export {
   renameDocumentBank,
   deleteDocumentBank,
 } from "@/server/db/documents/document-banks"
+export {
+  type ChatDocumentMetaRecord,
+  chatDocumentMetaToAttachment,
+  buildAttachmentMessageParts,
+  saveChatDocumentMeta,
+  getChatAttachmentMeta,
+  resolveThreadAttachments,
+  listActiveThreadAttachments,
+  listThreadAttachmentIds,
+  bindDraftAttachmentsToThread,
+  promoteChatAttachments,
+  setThreadAttachmentState,
+  releaseAllThreadAttachments,
+  deleteStagedChatAttachments,
+  pruneAbandonedStagedAttachments,
+} from "@/server/db/documents/chat-attachments"
 export { listExternalAgents, getExternalAgent, updateExternalAgent } from "@/server/db/agents/external-agents"
 export {
   type AgentSessionRecord,
+  type PersistedSessionAttachments,
   getAgentSession,
   listAgentSessionsForThread,
   getOrCreateAgentSession,

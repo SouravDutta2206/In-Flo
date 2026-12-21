@@ -87,6 +87,17 @@ export type MessagePart =
       coveredTurns: number
       omittedItems: number
     }
+  | {
+      type: "attachment"
+      fileId: string
+      kind: "document" | "image"
+      name: string
+      pageCount?: number
+      mimeType?: string
+      sizeBytes?: number
+      width?: number
+      height?: number
+    }
 
 export interface AgentMessage {
   id: string

@@ -67,8 +67,9 @@ async function buildContextSummary(opts: {
   if (selectedDocumentBanks.length > 0) {
     parts.push(`Banks: ${selectedDocumentBanks.map((b) => b.name).join(", ")}`)
   }
-  if (attachedFiles.length > 0) {
-    parts.push(`Files: ${attachedFiles.map((f) => f.name).join(", ")}`)
+  const activeFiles = thread?.activeAttachments ?? attachedFiles
+  if (activeFiles.length > 0) {
+    parts.push(`Files: ${activeFiles.map((f) => f.name).join(", ")}`)
   }
   return parts.join(" · ")
 }

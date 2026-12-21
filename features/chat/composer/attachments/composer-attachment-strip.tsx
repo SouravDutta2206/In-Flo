@@ -87,14 +87,16 @@ export function ComposerAttachmentFileList({
   if (totalCount === 0) return null
 
   const totalTokens = files.reduce((sum, file) => sum + (file.tokens ?? 0), 0)
+  const totalPages = files.reduce((sum, file) => sum + (file.pageCount ?? 0), 0)
   const totalChunks = files.reduce((sum, file) => sum + (file.chunks ?? 0), 0)
+  const countSummary = totalPages > 0 ? `${totalPages}p` : `${totalChunks} chunks`
 
   const summaryMeta =
     uploadingNames.length > 0
       ? files.length > 0
-        ? `${formatTokens(totalTokens)} tokens · Indexing ${uploadingNames.length}…`
-        : `Indexing ${uploadingNames.length}…`
-      : `${formatTokens(totalTokens)} tokens · ${totalChunks} chunks`
+        ? `${formatTokens(totalTokens)} tokens · Processing ${uploadingNames.length}…`
+        : `Processing ${uploadingNames.length}…`
+      : `${formatTokens(totalTokens)} tokens · ${countSummary}`
 
   const rows = (
     <>
@@ -114,7 +116,10 @@ export function ComposerAttachmentFileList({
               {file.name}
             </span>
             <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
-              {formatTokens(file.tokens)} tokens · {file.chunks} chunks
+              {formatTokens(file.tokens)} tokens ·{" "}
+              {typeof file.pageCount === "number" && file.pageCount > 0
+                ? `${file.pageCount}p`
+                : `${file.chunks} chunks`}
             </span>
           </button>
           <button
@@ -135,7 +140,7 @@ export function ComposerAttachmentFileList({
         >
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" />
           <span className="min-w-0 flex-1 truncate">{name}</span>
-          <span className="shrink-0 text-2xs text-secondary-label">Indexing…</span>
+          <span className="shrink-0 text-2xs text-secondary-label">Processing…</span>
         </div>
       ))}
     </>
