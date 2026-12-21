@@ -1,8 +1,10 @@
 import { memo, useLayoutEffect, useRef, useState } from "react"
-import { Check, Copy, Pencil, Trash2 } from "lucide-react"
+import { Check, Copy, ImageIcon, Pencil, Trash2 } from "lucide-react"
 import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
 import { cn } from "@/lib/utils"
 import { FileEntryIcon } from "@/components/files/file-entry-icon"
+import { formatAttachmentSize } from "@/shared/documents/chat-attachment-policy"
+import { rawAttachmentUrl, type AttachmentScope } from "@/features/chat/composer/attachments/attachment-url"
 import { MessageContent } from "@/features/chat/messages/rendering/message-content"
 import { EditMessageInput } from "@/features/chat/composer/edit-message-input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -10,6 +12,50 @@ import { formatDayAwareTimestamp, formatFullTimestampTooltip } from "@/features/
 export const COLLAPSED_USER_MESSAGE_THRESHOLD_PX = 188
 export const COLLAPSED_USER_MESSAGE_FADE_MASK =
   "linear-gradient(to bottom, black calc(100% - 1.75rem), transparent)"
+
+type AttachmentPart = Extract<MessagePart, { type: "attachment" }>
+const attachmentChipClassName =
+  "inline-flex max-w-[220px] items-center gap-1.5 rounded-[5px] border border-[#343434] bg-[#2a2a2a] px-2 py-0.5 text-left text-[11.5px] text-foreground transition-colors hover:border-[#4a4a4a] hover:bg-[#323232]"
+
+function SavedAttachmentChip({
+  part,
+  rawUrl,
+  onOpen,
+}: {
+  part: AttachmentPart
+  rawUrl?: string
+  onOpen?: (fileId: string, name: string) => void
+}) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <button
+      type="button"
+      disabled={!rawUrl}
+      onClick={() => onOpen?.(part.fileId, part.name)}
+      title={`Open ${part.name}`}
+      className={attachmentChipClassName}
+    >
+      {rawUrl && !failed ? (
+        <img
+          src={rawUrl}
+          alt={part.name}
+          className="h-5 w-5 shrink-0 rounded object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      )}
+      <span className="truncate font-medium">{part.name}</span>
+      {failed ? (
+        <span className="shrink-0 text-[10.5px] text-muted-foreground">Unavailable</span>
+      ) : part.sizeBytes ? (
+        <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
+          · {formatAttachmentSize(part.sizeBytes)}
+        </span>
+      ) : null}
+    </button>
+  )
+}
 
 export interface UserMessageRowProps {
   message: AgentMessage
@@ -22,6 +68,8 @@ export interface UserMessageRowProps {
   onCopy: (id: string, text: string) => void
   onDelete: (id: string) => Promise<void>
   onOpenAttachment?: (fileId: string, name: string) => void
+  attachmentScope?: AttachmentScope
+  attachmentsPending?: boolean
 }
 
 export const UserMessageRow = memo(function UserMessageRow({
@@ -35,12 +83,14 @@ export const UserMessageRow = memo(function UserMessageRow({
   onCopy,
   onDelete,
   onOpenAttachment,
+  attachmentScope,
+  attachmentsPending,
 }: UserMessageRowProps) {
   const contentRef = useRef<HTMLDivElement>(null)
   const [canCollapse, setCanCollapse] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const attachmentParts = (message.parts || []).filter(
-    (part): part is Extract<MessagePart, { type: "attachment" }> => part.type === "attachment"
+    (part): part is AttachmentPart => part.type === "attachment"
   )
 
   useLayoutEffect(() => {
@@ -82,23 +132,38 @@ export const UserMessageRow = memo(function UserMessageRow({
           <div>
             {attachmentParts.length > 0 && (
               <div data-message-attachments="true" className="mb-2 flex flex-wrap items-center gap-1.5">
-                {attachmentParts.map((part) => (
-                  <button
-                    key={part.fileId}
-                    type="button"
-                    onClick={() => onOpenAttachment?.(part.fileId, part.name)}
-                    title={`Open ${part.name}`}
-                    className="inline-flex max-w-[220px] items-center gap-1.5 rounded-[5px] border border-[#343434] bg-[#2a2a2a] px-2 py-0.5 text-left text-[11.5px] text-foreground transition-colors hover:border-[#4a4a4a] hover:bg-[#323232]"
-                  >
-                    <FileEntryIcon pathValue={part.name} kind="file" className="h-3 w-3 shrink-0" />
-                    <span className="truncate font-medium">{part.name}</span>
-                    {typeof part.pageCount === "number" && part.pageCount > 0 && (
-                      <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
-                        · {part.pageCount}p
-                      </span>
-                    )}
-                  </button>
-                ))}
+                {attachmentParts.map((part) => {
+                  if (part.kind === "image") {
+                    const rawUrl = attachmentsPending
+                      ? undefined
+                      : rawAttachmentUrl(part.fileId, attachmentScope)
+                    return (
+                      <SavedAttachmentChip
+                        key={rawUrl ?? part.fileId}
+                        part={part}
+                        rawUrl={rawUrl}
+                        onOpen={onOpenAttachment}
+                      />
+                    )
+                  }
+                  return (
+                    <button
+                      key={part.fileId}
+                      type="button"
+                      onClick={() => onOpenAttachment?.(part.fileId, part.name)}
+                      title={`Open ${part.name}`}
+                      className={attachmentChipClassName}
+                    >
+                      <FileEntryIcon pathValue={part.name} kind="file" className="h-3 w-3 shrink-0" />
+                      <span className="truncate font-medium">{part.name}</span>
+                      {typeof part.pageCount === "number" && part.pageCount > 0 && (
+                        <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
+                          · {part.pageCount}p
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
               </div>
             )}
 

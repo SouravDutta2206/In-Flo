@@ -228,6 +228,10 @@ export function syncLiveModelInputModalities(
   globalForLiveInputMods.__infloLiveModelInputModalities = map
 }
 
+export function hasSyncedLiveModelInputModalities(): boolean {
+  return globalForLiveInputMods.__infloLiveModelInputModalities !== undefined
+}
+
 function lookupLiveModelInputModalities(
   providerRaw: string,
   modelIdRaw: string

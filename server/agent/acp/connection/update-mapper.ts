@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import { updateAgentSession, updateExternalAgent } from "@/server/db"
 import {
+  enrichAcpConfigOptionsVisionSync,
   normalizeAcpAvailableCommands,
   normalizeConfigOptions,
 } from "@/server/agent/acp/configuration/config-options"
@@ -73,6 +74,7 @@ export interface AcpUpdateHandlerContext {
   pooled: PooledAcpSession
   dbSessionId: string
   agentId: string
+  authDriver?: string
   accumulator: TurnMessageAccumulator
   toolStartTimes: Map<string, number>
   emit: (event: RunEvent) => void
@@ -87,6 +89,7 @@ export function createAcpSessionUpdateHandler(
     pooled,
     dbSessionId,
     agentId,
+    authDriver,
     accumulator,
     toolStartTimes,
     emit,
@@ -229,8 +232,9 @@ export function createAcpSessionUpdateHandler(
       emit({ type: "plan_update", steps })
     } else if (kind === "config_option_update" || kind === "current_mode_update") {
       pooled.configOptionUpdates += 1
-      const nextOpts = normalizeConfigOptions(update)
-      if (nextOpts.length > 0) {
+      const normalized = normalizeConfigOptions(update)
+      if (normalized.length > 0) {
+        const nextOpts = enrichAcpConfigOptionsVisionSync(authDriver, normalized)
         pooled.configOptions = nextOpts
         updateAgentSession(dbSessionId, { configOptions: nextOpts })
         updateExternalAgent(agentId, { advertisedConfigOptions: nextOpts })

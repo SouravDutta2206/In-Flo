@@ -11,6 +11,7 @@ import type { CreateNewThread } from "@/features/threads/creation/use-create-thr
 import { BUILTIN_AGENT_ID } from "@/features/chat/chat-defaults"
 import type { SendOptions } from "@/features/chat/chat-contract"
 import { isActiveRunStatus } from "@/features/chat/streaming/run-status"
+import { useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 
 interface SendMessageOptions extends Pick<
   ChatState,
@@ -105,6 +106,7 @@ export function useSendMessage({
 
       const navigation = navigationRef.current
       const curThread = currentThreadRef.current
+      const draftId = curThread?.ephemeral ? curThread.id : opts?.draftId
       const activeRunIdNow = activeRunIdRef.current
       const curRunSummary = curThread ? threadRunsRef.current[curThread.id] : null
       const currentThreadBusy = Boolean(
@@ -152,7 +154,7 @@ export function useSendMessage({
               steerId,
               content: trimmed,
               files: newlyAttachedFiles,
-              ...(opts?.draftId ? { draftId: opts.draftId } : {}),
+              ...(draftId ? { draftId } : {}),
             }),
           })
 
@@ -160,7 +162,8 @@ export function useSendMessage({
           if (!isBuiltin) for (const file of newlyAttachedFiles) sent.delete(file.id)
           setQueuedSteers((prev) => prev.filter((q) => q.id !== steerId))
           if (steerRes.status !== 409 && steerRes.status !== 404) {
-            toast.error("Failed to steer this run")
+            const errData = await steerRes.json().catch(() => ({}))
+            toast.error(errData.error || "Failed to steer this run")
             return false
           }
         } catch {
@@ -215,7 +218,7 @@ export function useSendMessage({
         extAgent,
         trimmed,
         files,
-        draftId: opts?.draftId,
+        draftId,
         useDeepResearch,
         agentConfigOverrides,
         liveConfigOptions,
@@ -225,6 +228,15 @@ export function useSendMessage({
         selectedDocumentBanks,
         approvalPolicy,
       })
+
+      const promoteAttachmentPreviews = (acceptedFiles?: UploadedFileContext[]) => {
+        if (!isEphemeral && draftId && acceptedFiles?.length) {
+          useRightPanelStore.getState().promoteAttachmentPreviews(
+            threadId,
+            acceptedFiles.map((file) => file.id)
+          )
+        }
+      }
 
       async function handleDispatch(data: DispatchResponse, pair?: ReturnType<typeof optimisticMessages>) {
         setCurrentThread((prev) =>
@@ -278,9 +290,11 @@ export function useSendMessage({
         const ct = res.headers.get("content-type") || ""
         if (ct.includes("application/json")) {
           const data = (await res.json()) as DispatchResponse
+          if (data.status === "queued") promoteAttachmentPreviews(data.queuedTurn.files)
           if (navigation === navigationRef.current) await handleDispatch(data)
           return true
         }
+        promoteAttachmentPreviews(files)
         if (navigation !== navigationRef.current) {
           raceController.abort()
           return true
@@ -365,12 +379,14 @@ export function useSendMessage({
         const contentType = res.headers.get("content-type") || ""
         if (contentType.includes("application/json")) {
           const data = (await res.json()) as DispatchResponse
+          if (data.status === "queued") promoteAttachmentPreviews(data.queuedTurn.files)
           if (attachedStreamRef.current?.controller !== controller) return true
           detachCurrentStream()
           await handleDispatch(data, pair)
           return true
         }
 
+        promoteAttachmentPreviews(files)
         const headerRunId = res.headers.get("x-inflo-run-id")
         if (headerRunId && attachedStreamRef.current?.controller === controller) {
           attachedStreamRef.current.runId = headerRunId

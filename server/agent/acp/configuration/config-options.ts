@@ -1,6 +1,14 @@
 import { filterAcpModeOption } from "@/shared/agents/acp-mode-mapping"
 import { deduplicateCommands, parseSlashCommand } from "@/shared/chat/slash-commands"
 import type { PooledAcpSession } from "@/server/agent/acp/sessions/session-pool"
+import { mapConcurrent } from "@/server/infrastructure/async-lock"
+import { fetchOllamaModelMetadata, getCachedOllamaModelMetadata } from "@/server/llm/adapters/ollama-stream"
+import { findPiCatalogModel, getOllamaBaseUrl } from "@/server/llm/adapters/pi-adapter"
+import {
+  getCachedModelsDevVisionSync,
+  getModelsDevCatalog,
+  lookupModelsDevVisionSync,
+} from "@/server/llm/catalog/models-dev"
 import type {
   AcpConfigOption,
   AgentCapabilities,
@@ -12,8 +20,10 @@ export function parseAcpCapabilities(
   supportedPermissionModes: string[] = []
 ): AgentCapabilities {
   const caps = (initResponse.agentCapabilities || {}) as Record<string, unknown>
+  const promptCaps = (caps.promptCapabilities || {}) as Record<string, unknown>
   const sessionCaps = (caps.sessionCapabilities || {}) as Record<string, unknown>
   return {
+    supportsImagePrompts: Boolean(promptCaps.image),
     supportsPersistentSession: true,
     supportsNativeResume: Boolean(sessionCaps.resume),
     supportsSessionLoad: Boolean(caps.loadSession),
@@ -23,6 +33,132 @@ export function parseAcpCapabilities(
     supportsNativeHistoryInjection: false,
     supportsNativeRollback: false,
     supportedPermissionModes,
+  }
+}
+
+function splitModelId(modelId: string) {
+  const idx = modelId.indexOf("/")
+  if (idx <= 0 || idx === modelId.length - 1) return null
+  return { provider: modelId.slice(0, idx).toLowerCase(), rest: modelId.slice(idx + 1) }
+}
+
+function resolveNonOllamaOpenCodeVisionSync(provider: string, rest: string): boolean | undefined {
+  const fromDev = lookupModelsDevVisionSync(provider, rest)
+  if (fromDev !== undefined) return fromDev
+  if (provider === "openrouter") {
+    const sub = splitModelId(rest)
+    if (sub) {
+      const fromSubDev = lookupModelsDevVisionSync(sub.provider, sub.rest)
+      if (fromSubDev !== undefined) return fromSubDev
+    }
+  }
+  const fromPi = findPiCatalogModel(provider, rest)
+  if (fromPi) return Boolean(fromPi.input?.includes("image"))
+  if (provider === "openrouter") {
+    const sub = splitModelId(rest)
+    if (sub) {
+      const fromSubPi = findPiCatalogModel(sub.provider, sub.rest)
+      if (fromSubPi) return Boolean(fromSubPi.input?.includes("image"))
+    }
+  }
+  return undefined
+}
+
+export function resolveOpenCodeModelVisionSync(modelId: string): boolean | undefined {
+  const model = splitModelId(modelId)
+  if (!model) return undefined
+  if (model.provider !== "ollama") return resolveNonOllamaOpenCodeVisionSync(model.provider, model.rest)
+  const cached = getCachedOllamaModelMetadata(getOllamaBaseUrl(), model.rest)
+  return cached?.probed === false ? undefined : cached?.supportsVision
+}
+
+export async function resolveOpenCodeModelVision(modelId: string): Promise<boolean | undefined> {
+  const model = splitModelId(modelId)
+  if (!model) return undefined
+  if (model.provider !== "ollama") {
+    const immediate = resolveNonOllamaOpenCodeVisionSync(model.provider, model.rest)
+    if (immediate !== undefined) return immediate
+    if (!getCachedModelsDevVisionSync()) {
+      await getModelsDevCatalog().catch(() => ({}))
+      return resolveNonOllamaOpenCodeVisionSync(model.provider, model.rest)
+    }
+    return undefined
+  }
+  const baseUrl = getOllamaBaseUrl()
+  const meta =
+    getCachedOllamaModelMetadata(baseUrl, model.rest) ?? (await fetchOllamaModelMetadata(baseUrl, model.rest))
+  return meta.probed === false ? undefined : meta.supportsVision
+}
+
+const isModelOption = (opt: AcpConfigOption) => opt.category === "model" || opt.id === "model"
+type AcpChoice = AcpConfigOption["options"][number]
+
+function withVision(choice: AcpChoice, supportsImage: boolean | undefined): AcpChoice {
+  if (supportsImage !== undefined) return { ...choice, supportsImage }
+  if (!("supportsImage" in choice)) return choice
+  const copy = { ...choice }
+  delete copy.supportsImage
+  return copy
+}
+
+export function enrichAcpConfigOptionsVisionSync(
+  authDriver: string | undefined,
+  options: AcpConfigOption[]
+): AcpConfigOption[] {
+  if (authDriver !== "opencode") return options
+  return options.map((opt) =>
+    isModelOption(opt)
+      ? {
+          ...opt,
+          options: opt.options.map((choice) =>
+            withVision(choice, resolveOpenCodeModelVisionSync(choice.value))
+          ),
+        }
+      : opt
+  )
+}
+
+export async function enrichAcpConfigOptionsVision(
+  authDriver: string | undefined,
+  options: AcpConfigOption[]
+): Promise<AcpConfigOption[]> {
+  if (authDriver !== "opencode") return options
+  const hasNonOllamaModels = options.some(
+    (opt) =>
+      isModelOption(opt) &&
+      opt.options.some((choice) => {
+        const parsed = splitModelId(choice.value)
+        return Boolean(parsed && parsed.provider !== "ollama")
+      })
+  )
+  if (hasNonOllamaModels && !getCachedModelsDevVisionSync()) {
+    await getModelsDevCatalog().catch(() => ({}))
+  }
+  return Promise.all(
+    options.map(async (opt) => {
+      if (!isModelOption(opt)) return opt
+      const choices = await mapConcurrent(opt.options, 4, async (choice) =>
+        withVision(choice, await resolveOpenCodeModelVision(choice.value))
+      )
+      return { ...opt, options: choices }
+    })
+  )
+}
+
+export async function resolveActiveAcpModelSupportsImage(
+  agent: { authDriver?: string },
+  session: Pick<PooledAcpSession, "configOptions">,
+  fallbackModelId?: string
+): Promise<boolean | undefined> {
+  if (agent.authDriver !== "opencode") return undefined
+  while (true) {
+    const modelOpt = session.configOptions.find(isModelOption)
+    const activeModelId = modelOpt?.currentValue || fallbackModelId || ""
+    const choice = modelOpt?.options.find((c) => c.value === activeModelId)
+    if (typeof choice?.supportsImage === "boolean") return choice.supportsImage
+    const supportsImage = await resolveOpenCodeModelVision(activeModelId)
+    // The agent can update the selected model while an Ollama capability probe is in flight.
+    if (session.configOptions.find(isModelOption) === modelOpt) return supportsImage
   }
 }
 
@@ -119,7 +255,8 @@ export function hasLegacyModesWithoutConfigOption(rawResponse: Record<string, un
 export async function applySessionConfigOption(
   pooled: PooledAcpSession,
   configId: string,
-  value: string
+  value: string,
+  authDriver?: string
 ): Promise<boolean> {
   if (!value || !pooled.nativeSessionId) return false
   const existing = pooled.configOptions.find((o) => o.id === configId)
@@ -158,7 +295,9 @@ export async function applySessionConfigOption(
   if (pooled.configOptionUpdates !== updatesBefore) return false
   const refreshed = setRes ? normalizeConfigOptions(setRes) : []
   if (refreshed.length > 0) {
-    pooled.configOptions = refreshed
+    const enriched = await enrichAcpConfigOptionsVision(authDriver, refreshed)
+    if (pooled.configOptionUpdates !== updatesBefore) return false
+    pooled.configOptions = enriched
     return true
   }
   if (existing) {

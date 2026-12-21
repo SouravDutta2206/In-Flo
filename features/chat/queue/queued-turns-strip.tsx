@@ -1,10 +1,12 @@
 "use client"
 
 import { useState } from "react"
-import { Clock, Pause, Pencil, Play, Trash2, Check, X } from "lucide-react"
+import { Clock, Pause, Pencil, Play, Trash2, Check, ImageIcon, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { FileEntryIcon } from "@/components/files/file-entry-icon"
 import { ComposerPromptEditor } from "@/features/chat/composer/editor/composer-prompt-editor"
 import { citationsForPreview } from "@/shared/chat/composer-citation"
+import { isImageAttachment } from "@/shared/documents/chat-attachment-policy"
 import type { QueuedTurn } from "@/shared/contracts/runs/queue"
 
 interface ComposerQueuedTurnsStripProps {
@@ -103,9 +105,27 @@ export function ComposerQueuedTurnsStrip({
                 </div>
               ) : (
                 <>
-                  <span className="min-w-0 flex-1 truncate text-foreground">
-                    {citationsForPreview(item.content)}
-                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-foreground">{citationsForPreview(item.content)}</p>
+                    {item.files && item.files.length > 0 && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {item.files.map((file) => (
+                          <span
+                            key={file.id}
+                            title={file.name}
+                            className="inline-flex max-w-full items-center gap-1 rounded border border-border px-1.5 text-[10px] text-muted-foreground"
+                          >
+                            {isImageAttachment(file) ? (
+                              <ImageIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <FileEntryIcon kind="file" pathValue={file.name} className="h-3 w-3 shrink-0" />
+                            )}
+                            <span className="truncate">{file.name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   <div className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"

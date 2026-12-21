@@ -1,10 +1,35 @@
 "use client"
 
 import { useState, useEffect, useRef, useCallback } from "react"
+import { create } from "zustand"
 import type { ExtendedSettings } from "@/features/chat/chat-contract"
-import type { ModelsResponse, GroupedModels } from "@/shared/contracts/models"
+import type { ModelsResponse, GroupedModels, Model } from "@/shared/contracts/models"
 
 const STALE_MS = 60_000
+const useModelCatalog = create<{ groupedModels: GroupedModels }>(() => ({ groupedModels: {} }))
+
+export function useActiveBuiltinModel(
+  provider: string | undefined,
+  modelId: string | undefined
+): Model | null {
+  return useModelCatalog(({ groupedModels }) => {
+    if (!provider || !modelId) return null
+    const key = normalizeProvider(provider)
+    const normalizeId = (id: string) => (key === "gemini" ? id.replace(/^models\//i, "") : id)
+    const id = normalizeId(modelId)
+    const models = groupedModels[key]
+    return (
+      models?.find((model) => normalizeId(model.model_id) === id) ??
+      models?.find((model) => normalizeId(model.model_id).toLowerCase() === id.toLowerCase()) ??
+      null
+    )
+  })
+}
+
+function normalizeProvider(provider: string): string {
+  const key = provider.toLowerCase()
+  return key === "google" ? "gemini" : key
+}
 
 export function useModelFetcher(settings: ExtendedSettings) {
   const [groupedModels, setGroupedModels] = useState<GroupedModels>({})
@@ -31,12 +56,13 @@ export function useModelFetcher(settings: ExtendedSettings) {
 
       const grouped: GroupedModels = {}
       for (const model of fetchedModels) {
-        const key = model.provider.toLowerCase()
+        const key = normalizeProvider(model.provider)
         if (!grouped[key]) grouped[key] = []
         grouped[key].push({ ...model, provider: key })
       }
 
       setGroupedModels(grouped)
+      useModelCatalog.setState({ groupedModels: grouped })
       lastFetchRef.current = Date.now()
     } catch (error) {
       if (!controller.signal.aborted) console.error("Error fetching models:", error)

@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from "uuid"
 import { isAcpMaintenanceCommand, resolveAcpWirePrompt } from "@/shared/chat/slash-commands"
+import { isImageAttachment } from "@/shared/documents/chat-attachment-policy"
 import {
   addMessage,
   buildAttachmentMessageParts,
@@ -12,15 +13,20 @@ import {
   updateAgentSession,
 } from "@/server/db"
 import {
+  injectAcpDocumentDelivery,
   prepareAcpPromptDocuments,
   snapshotAcpAttachmentSessionState,
 } from "@/server/agent/acp/attachments/acp-document-delivery"
+import { buildAcpImagePromptParts } from "@/server/agent/acp/attachments/build-prompt"
 import { CitationRegistry } from "@/server/agent/turns/citation-registry"
 import { registerRun, unregisterRun } from "@/server/agent/runs/run-state"
 import { registerRunSteerHandlers } from "@/server/agent/interactions/run-interactions"
 import { registerPdfSources } from "@/server/rag/documents"
 import { isAcpAuthRequiredError } from "@/server/agent/acp/connection/acp-connection"
-import { applySessionConfigOption } from "@/server/agent/acp/configuration/config-options"
+import {
+  applySessionConfigOption,
+  resolveActiveAcpModelSupportsImage,
+} from "@/server/agent/acp/configuration/config-options"
 import {
   buildInfloAcpMcpServers,
   registerAcpMcpTurnSink,
@@ -57,6 +63,7 @@ import type { AgentStartupPhase } from "@/shared/contracts/runs/status"
 
 const CANCEL_ESCALATE_MS = 10_000
 const DEFAULT_ACP_CAPABILITIES: AgentCapabilities = {
+  supportsImagePrompts: false,
   supportsPersistentSession: true,
   supportsNativeResume: false,
   supportsSessionLoad: false,
@@ -249,16 +256,13 @@ export class AcpBackend implements AgentBackend {
       }
 
       drained.forEach((steerItem, i) => {
-        let promotedFiles = steerItem.files
         if (steerItem.files.length > 0) {
           const promoted = promoteChatAttachments({
             threadId: input.threadId,
             draftId: steerItem.draftId,
             fileIds: steerItem.files.map((f) => f.id),
           })
-          if (promoted.length > 0) {
-            promotedFiles = promoted.map(chatDocumentMetaToAttachment)
-          }
+          steerItem.files = promoted.map(chatDocumentMetaToAttachment)
         }
         steerItem.promptContent =
           registerPdfSources(steerItem.displayContent, citations) + steerItem.promptContent
@@ -268,7 +272,7 @@ export class AcpBackend implements AgentBackend {
           content: steerItem.displayContent,
           parts: [
             { type: "text", text: steerItem.displayContent },
-            ...buildAttachmentMessageParts(promotedFiles),
+            ...buildAttachmentMessageParts(steerItem.files),
           ],
           runId: input.runId,
           agentId: this.id,
@@ -404,6 +408,22 @@ export class AcpBackend implements AgentBackend {
         }
       }
 
+      pooled.onSessionUpdate = createAcpSessionUpdateHandler({
+        pooled,
+        dbSessionId: dbSession.id,
+        agentId: agent.id,
+        authDriver: agent.authDriver,
+        accumulator: acc,
+        toolStartTimes,
+        emit: input.emit,
+        onStreamingStarted: () => {
+          if (turnState === "prompt_sent") turnState = "streaming"
+        },
+        onContextUsage: (usage) => {
+          contextUsage = usage
+        },
+      })
+
       // Apply mode/model/config overrides (no-op when live session already matches)
       const overrides: Record<string, string> = { ...(input.configOverrides || {}) }
       const modeOpt = pooled.configOptions.find((o) => o.category === "mode" || o.id === "mode")
@@ -422,31 +442,16 @@ export class AcpBackend implements AgentBackend {
 
       let configChanged = false
       for (const [configId, value] of Object.entries(overrides)) {
-        if (await applySessionConfigOption(pooled, configId, value)) configChanged = true
+        if (await applySessionConfigOption(pooled, configId, value, agent.authDriver)) configChanged = true
       }
       if (configChanged && pooled.configOptions.length > 0) {
         updateAgentSession(dbSession.id, { configOptions: pooled.configOptions })
         input.emit({ type: "config_options_updated", configOptions: pooled.configOptions })
       }
 
-      if (cancelRequested) return { status: "cancelled", refusedBeforePrompt: true }
+      if (cancelRequested) return { status: "cancelled", refusedBeforePrompt: true, fallbackHandoffId }
 
       reportStartupPhase(null)
-      pooled.onSessionUpdate = createAcpSessionUpdateHandler({
-        pooled,
-        dbSessionId: dbSession.id,
-        agentId: agent.id,
-        accumulator: acc,
-        toolStartTimes,
-        emit: input.emit,
-        onStreamingStarted: () => {
-          if (turnState === "prompt_sent") turnState = "streaming"
-        },
-        onContextUsage: (usage) => {
-          contextUsage = usage
-        },
-      })
-
       await input.onPromptAccepted?.(pooled.nativeSessionId, fallbackHandoffId)
 
       if (!effectiveInlineContextLength) {
@@ -456,16 +461,34 @@ export class AcpBackend implements AgentBackend {
         promptTextToSend = resolveAcpWirePrompt(promptTextToSend, commands)
       }
 
-      const hasEarlySteers = queuedSteers.length > 0 && !cancelRequested
+      const supportsImagePrompts = Boolean(pooled.capabilities.supportsImagePrompts)
+      const fallbackModelId =
+        input.modelId === "default" ? (agent.defaultModel ?? undefined) : resolvedModelName
+      const initialImages = (input.builtinOptions?.attachedFiles ?? []).filter(isImageAttachment)
+      const hasQueuedSteerImages = () => queuedSteers.some((steer) => steer.files.some(isImageAttachment))
+      const modelSupportsImages =
+        supportsImagePrompts && (initialImages.length > 0 || hasQueuedSteerImages())
+          ? await resolveActiveAcpModelSupportsImage(agent, pooled, fallbackModelId)
+          : undefined
+      if (cancelRequested) return { status: "cancelled", refusedBeforePrompt: true, fallbackHandoffId }
+
+      const hasEarlySteers = queuedSteers.length > 0
       if (hasEarlySteers) {
         const earlyDrained = queuedSteers.splice(0, queuedSteers.length)
         deliverSteersAndRotateSegment(earlyDrained, {
           isBeforeFirstPrompt: true,
           wasInterruptedForSteer: false,
         })
+        initialImages.push(...earlyDrained.flatMap((s) => s.files.filter(isImageAttachment)))
         promptTextToSend = `${promptTextToSend}\n\n[User follow-up]:\n${earlyDrained.map((s) => s.promptContent).join("\n\n")}`
       }
 
+      const imageParts = buildAcpImagePromptParts({
+        images: initialImages,
+        supportsImagePrompts,
+        modelSupportsImages,
+      })
+      let nextImageBlocks = imageParts.imageBlocks
       const initial = prepareAcpPromptDocuments(
         pooled,
         input.threadId,
@@ -474,9 +497,18 @@ export class AcpBackend implements AgentBackend {
         hasEarlySteers
       )
       let delivery = initial.delivery
-      promptTextToSend = delivery
-        ? registerPdfSources(input.userContent, citations) + initial.prompt
-        : initial.prompt
+      // Document delivery can move the handoff's user-message boundary.
+      if (effectiveInlineContextLength)
+        effectiveInlineContextLength += initial.prompt.length - promptTextToSend.length
+      promptTextToSend = initial.prompt
+      if (imageParts.imageContextText) {
+        promptTextToSend = injectAcpDocumentDelivery(
+          promptTextToSend,
+          imageParts.imageContextText,
+          effectiveInlineContextLength
+        )
+      }
+      if (delivery) promptTextToSend = registerPdfSources(input.userContent, citations) + promptTextToSend
       if (!pooled.nativeInstructionsDelivered) {
         const wrapped = wrapAcpPromptWithInstructions({
           prompt: promptTextToSend,
@@ -502,7 +534,7 @@ export class AcpBackend implements AgentBackend {
           pooled.process.child,
           pooled.connection.agent.request("session/prompt", {
             sessionId: pooled.nativeSessionId!,
-            prompt: [{ type: "text", text: nextPromptText }],
+            prompt: [{ type: "text", text: nextPromptText }, ...nextImageBlocks],
           }),
           agent.name
         )
@@ -573,6 +605,13 @@ export class AcpBackend implements AgentBackend {
         if (cancelRequested) break
 
         if (queuedSteers.length > 0) {
+          // The previous request has finished. Include steers arriving during model lookup in this drain.
+          turnState = "settled"
+          const steerModelSupportsImages =
+            supportsImagePrompts && hasQueuedSteerImages()
+              ? await resolveActiveAcpModelSupportsImage(agent, pooled, fallbackModelId)
+              : undefined
+          if (cancelRequested || !queuedSteers.length) break
           const drained = queuedSteers.splice(0, queuedSteers.length)
           deliverSteersAndRotateSegment(drained, {
             isBeforeFirstPrompt: false,
@@ -585,7 +624,16 @@ export class AcpBackend implements AgentBackend {
             0,
             true
           )
-          nextPromptText = followUp.prompt
+          const steerImages = drained.flatMap((s) => s.files.filter(isImageAttachment))
+          const steerImageParts = buildAcpImagePromptParts({
+            images: steerImages,
+            supportsImagePrompts,
+            modelSupportsImages: steerModelSupportsImages,
+          })
+          nextPromptText = steerImageParts.imageContextText
+            ? injectAcpDocumentDelivery(followUp.prompt, steerImageParts.imageContextText)
+            : followUp.prompt
+          nextImageBlocks = steerImageParts.imageBlocks
           delivery = followUp.delivery
         } else {
           nextPromptText = null

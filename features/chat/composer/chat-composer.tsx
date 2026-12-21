@@ -14,6 +14,7 @@ import { Globe, Library, Telescope, X } from "lucide-react"
 import { toast } from "sonner"
 import { useActiveWorkspace } from "@/features/workspace/use-active-workspace"
 import { ModelSelector } from "@/features/chat/composer/model-selector/model-selector"
+import { useActiveBuiltinModel } from "@/features/chat/composer/model-selector/catalog/use-model-fetcher"
 import { GoalStatusBanner } from "@/features/chat/composer/goal-status-banner"
 import { AgentAuthBanner } from "@/features/agents/authentication/agent-auth-banner"
 import { ComposerQueuedTurnsStrip } from "@/features/chat/queue/queued-turns-strip"
@@ -65,7 +66,8 @@ import { useChat } from "@/features/chat/use-chat"
 import type { ComposerCitation } from "@/shared/chat/composer-citation"
 import { getThreadPanelKey, useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 import { cn } from "@/lib/utils"
-import { ACCEPTED_ATTACHMENT_TYPES } from "@/shared/documents/supported-formats"
+import { getAcceptedChatAttachmentTypes, isImageAttachment } from "@/shared/documents/chat-attachment-policy"
+import { rawAttachmentUrl, type AttachmentScope } from "@/features/chat/composer/attachments/attachment-url"
 import {
   EMPTY_FILES,
   promoteDraftFiles,
@@ -73,6 +75,7 @@ import {
   useAttachments,
   useFileDrop,
   type ComposerFiles,
+  type StagedAttachment,
 } from "@/features/chat/composer/attachments/use-attachments"
 import { useCommandMenu } from "@/features/chat/composer/editor/use-command-menu"
 import { usePromptStash } from "@/features/chat/composer/editor/use-prompt-stash"
@@ -140,7 +143,7 @@ export function ChatComposer({
     setApprovalPolicy,
     selectedDocumentBanks,
     setSelectedDocumentBanks,
-    activeThreadAttachments,
+    activeThreadAttachments: threadAttachments,
     releaseThreadAttachment,
     submitApproval,
     submitAnswers,
@@ -211,7 +214,11 @@ export function ChatComposer({
 
   // File attachment state
   const [filesByDraft, setFilesByDraft] = useState<Record<string, ComposerFiles>>({})
-  const { files, uploadingNames } = filesByDraft[activeDraftKey] ?? EMPTY_FILES
+  const { files, uploadingNames, uploadingItems } = filesByDraft[activeDraftKey] ?? EMPTY_FILES
+  const activeThreadAttachments = useMemo(
+    () => threadAttachments.filter((file) => !isImageAttachment(file)),
+    [threadAttachments]
+  )
   const activeAttachmentIds = useMemo(
     () => new Set(activeThreadAttachments.map((f) => f.id)),
     [activeThreadAttachments]
@@ -222,6 +229,12 @@ export function ChatComposer({
     return [...activeThreadAttachments, ...files.filter((f) => !activeAttachmentIds.has(f.id))]
   }, [activeAttachmentIds, activeThreadAttachments, files])
   const draftIds = useRef(new Map<string, string>())
+  const getAttachmentScope = (file: StagedAttachment): AttachmentScope => {
+    if (file.ownerScope) return file.ownerScope
+    if (currentThread?.ephemeral) return { draftId: currentThread.id }
+    if (currentThread) return { threadId: currentThread.id }
+    return { draftId: draftIds.current.get(activeDraftKey) }
+  }
   // Async upload and removal callbacks always update the originating composer.
   const updateFiles = useCallback(
     (update: (prev: ComposerFiles) => ComposerFiles) => {
@@ -371,6 +384,30 @@ export function ChatComposer({
   const selectedExternalAgent = isExternalAgent
     ? (externalAgents.find((a) => a.id === selectedAgentId && a.enabled) ?? null)
     : null
+  const activeBuiltinModel = useActiveBuiltinModel(settings.activeProvider, settings.activeModel)
+  const allowImages =
+    isExternalAgent ||
+    (Boolean(activeBuiltinModel?.capabilities.input.includes("image")) && !(isChatSpace && deepResearch))
+  const modelOpt = activeAgentConfigOptions.find(
+    (option) => option.category === "model" || option.id === "model"
+  )
+  const activeAcpModelValue = modelOpt
+    ? agentConfigOverrides[modelOpt.id] || modelOpt.currentValue || selectedExternalAgent?.defaultModel || ""
+    : ""
+  const activeAcpModelSupportsImage = modelOpt?.options.find(
+    (option) => option.value === activeAcpModelValue
+  )?.supportsImage
+  const stagedImages = useMemo(() => files.filter(isImageAttachment), [files])
+  const builtinImageBlocked = !isExternalAgent && stagedImages.length > 0 && !allowImages
+  const builtinImageBlockMessage = !builtinImageBlocked
+    ? null
+    : isChatSpace && deepResearch
+      ? "Image attachments are not supported during Deep Research. Turn off Deep Research or remove the image."
+      : "This model doesn't support images. Switch to a vision-capable model or remove the image."
+  const acpImageWarning =
+    isExternalAgent && stagedImages.length > 0 && activeAcpModelSupportsImage === false
+      ? "This model may not support image input — sending file path only."
+      : null
   const hasConversationHistory = Boolean(currentThread?.messages?.length)
 
   const currentThinkingLabel = useMemo(() => {
@@ -460,6 +497,7 @@ export function ChatComposer({
     currentThread,
     activeDraftKey,
     files,
+    allowImages,
     updateFiles,
     draftIds,
   })
@@ -669,7 +707,7 @@ export function ChatComposer({
       e.stopPropagation()
     }
     const trimmed = input.trim()
-    if (!trimmed || hasPendingQuestions || uploadingNames.length) return
+    if (!trimmed || hasPendingQuestions || builtinImageBlocked || uploadingNames.length) return
 
     const parsed = parseSlashCommand(trimmed)
     if (parsed) {
@@ -931,7 +969,7 @@ export function ChatComposer({
       <input
         ref={fileInputRef}
         type="file"
-        accept={ACCEPTED_ATTACHMENT_TYPES}
+        accept={getAcceptedChatAttachmentTypes({ allowImages })}
         multiple
         className="hidden"
         onChange={(e) => {
@@ -1044,7 +1082,18 @@ export function ChatComposer({
                 <ComposerAttachmentFileList
                   files={displayedFiles}
                   uploadingNames={uploadingNames}
-                  onOpen={(file) => openFile(threadKey, file.name, { source: "indexed", fileId: file.id })}
+                  uploadingItems={uploadingItems}
+                  getImageThumbUrl={(file) => rawAttachmentUrl(file.id, getAttachmentScope(file))}
+                  onOpen={(file) => {
+                    const { threadId: attachmentThreadId, draftId: attachmentDraftId } =
+                      getAttachmentScope(file)
+                    openFile(threadKey, file.name, {
+                      source: "indexed",
+                      fileId: file.id,
+                      attachmentThreadId,
+                      attachmentDraftId,
+                    })
+                  }}
                   onRemove={(file) => {
                     if (activeAttachmentIds.has(file.id)) {
                       void releaseThreadAttachment(file.id)
@@ -1085,6 +1134,23 @@ export function ChatComposer({
                   {validationMessage}
                 </p>
               )}
+              {builtinImageBlockMessage ? (
+                <p
+                  role="alert"
+                  data-image-capability-banner="blocked"
+                  className="px-4 pb-2 text-xs text-destructive"
+                >
+                  {builtinImageBlockMessage}
+                </p>
+              ) : acpImageWarning ? (
+                <p
+                  role="status"
+                  data-image-capability-banner="warning"
+                  className="px-4 pb-2 text-xs text-amber-400"
+                >
+                  {acpImageWarning}
+                </p>
+              ) : null}
 
               {/* Composer toolbar */}
               <div
@@ -1215,7 +1281,7 @@ export function ChatComposer({
                     willQueue={willQueue}
                     isSteering={isSteering}
                     hasSendableContent={Boolean(input.trim())}
-                    disabled={hasPendingQuestions}
+                    disabled={hasPendingQuestions || builtinImageBlocked}
                     submitTooltip={submitTooltip}
                     onStop={handleStopRun}
                   />

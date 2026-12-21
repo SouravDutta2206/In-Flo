@@ -1,9 +1,10 @@
 import type { ThinkingLevel } from "@/shared/contracts/models"
-import { getSettingValue, setSettingValue } from "@/server/db"
+import { getDb, getSettingValue, runInTransaction, setSettingValue } from "@/server/db"
 
 const MODELS_DEV_URL = "https://models.dev/api.json"
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const CACHE_KEY = "models_dev_cache_v2"
+const VISION_CACHE_KEY = "models_dev_vision_v1"
 const CACHE_TS_KEY = "models_dev_fetched_at_v2"
 const TRACKED_PROVIDERS = [
   "google",
@@ -48,8 +49,14 @@ export interface ModelsDevEntry {
 
 export type ModelsDevCatalog = Record<string, Record<string, ModelsDevEntry>>
 
+interface ModelsDevCache {
+  catalog: ModelsDevCatalog
+  visionByModel?: Record<string, boolean>
+  fetchedAt: number
+}
+
 const globalForCatalog = globalThis as unknown as {
-  __infloModelsDev?: { catalog: ModelsDevCatalog; fetchedAt: number }
+  __infloModelsDev?: ModelsDevCache
   __infloModelsDevDbChecked?: boolean
   __infloModelsDevInflight?: Promise<ModelsDevCatalog>
 }
@@ -110,17 +117,38 @@ export function toPiThinkingLevelMap(levels: ThinkingLevel[]): Record<ThinkingLe
   >
 }
 
-function loadFromSqlite(): { catalog: ModelsDevCatalog; fetchedAt: number } | null {
+function loadFromSqlite(): ModelsDevCache | null {
   try {
     const raw = getSettingValue(CACHE_KEY, "")
     const ts = Number(getSettingValue(CACHE_TS_KEY, "0"))
-    return raw && ts ? { catalog: JSON.parse(raw) as ModelsDevCatalog, fetchedAt: ts } : null
+    if (!raw || !ts) return null
+    const cache: ModelsDevCache = { catalog: JSON.parse(raw), fetchedAt: ts }
+    try {
+      const vision = JSON.parse(getSettingValue(VISION_CACHE_KEY, "null"))
+      if (vision && typeof vision === "object" && !Array.isArray(vision)) cache.visionByModel = vision
+    } catch {
+      // An invalid optional index should not discard the Built-in catalog.
+    }
+    return cache
   } catch {
     return null
   }
 }
 
-async function fetchAndCompactModelsDev(): Promise<ModelsDevCatalog> {
+function getCachedModelsDevSync(): ModelsDevCache | undefined {
+  if (!globalForCatalog.__infloModelsDev && !globalForCatalog.__infloModelsDevDbChecked) {
+    globalForCatalog.__infloModelsDevDbChecked = true
+    globalForCatalog.__infloModelsDev = loadFromSqlite() ?? undefined
+  }
+  return globalForCatalog.__infloModelsDev
+}
+
+/** Warm or inspect the local index without starting a network refresh. */
+export function getCachedModelsDevVisionSync(): Readonly<Record<string, boolean>> | undefined {
+  return getCachedModelsDevSync()?.visionByModel
+}
+
+async function fetchAndCompactModelsDev(): Promise<ModelsDevCache> {
   const res = await fetch(MODELS_DEV_URL, {
     signal: AbortSignal.timeout(12_000),
     headers: { Accept: "application/json" },
@@ -145,18 +173,27 @@ async function fetchAndCompactModelsDev(): Promise<ModelsDevCatalog> {
     }
   >
 
-  const compact: ModelsDevCatalog = {}
+  const catalog: ModelsDevCatalog = {}
+  const visionByModel: Record<string, boolean> = {}
+  const tracked = new Set<string>(TRACKED_PROVIDERS)
   const filterMods = (arr?: string[]) => {
-    const filtered = (arr || ["text"]).filter((m) => VALID_MODALITIES.has(m))
+    const filtered = Array.isArray(arr) ? arr.filter((m) => VALID_MODALITIES.has(m)) : []
     return filtered.length > 0 ? filtered : ["text"]
   }
-  for (const prov of TRACKED_PROVIDERS) {
-    const rawModels = raw[prov]?.models
+  for (const [prov, provider] of Object.entries(raw)) {
+    const rawModels = provider?.models
     if (!rawModels) continue
-    const entries: Record<string, ModelsDevEntry> = {}
+    const entries: Record<string, ModelsDevEntry> | null = tracked.has(prov) ? {} : null
     for (const [key, m] of Object.entries(rawModels)) {
-      const id = m.id || key,
-        reasoning = Boolean(m.reasoning)
+      if (!m || typeof m !== "object") continue
+      const id = typeof m.id === "string" && m.id ? m.id : key
+      const input = m.modalities?.input
+      // Only Built-in defaults missing modalities to text. ACP needs to distinguish unknown.
+      if (Array.isArray(input) && input.some((mod) => VALID_MODALITIES.has(mod))) {
+        visionByModel[`${prov}/${id}`.toLowerCase()] = input.includes("image")
+      }
+      if (!entries) continue
+      const reasoning = Boolean(m.reasoning)
       entries[id] = {
         id,
         name: m.name || id,
@@ -169,42 +206,31 @@ async function fetchAndCompactModelsDev(): Promise<ModelsDevCatalog> {
         maxTokens: m.limit?.output,
       }
     }
-    compact[prov] = entries
+    if (entries) catalog[prov] = entries
   }
-  return compact
+  return { catalog, visionByModel, fetchedAt: Date.now() }
 }
 
 export async function getModelsDevCatalog(opts?: { forceRefresh?: boolean }): Promise<ModelsDevCatalog> {
   const now = Date.now(),
     force = Boolean(opts?.forceRefresh)
-  if (
-    !force &&
-    globalForCatalog.__infloModelsDev &&
-    now - globalForCatalog.__infloModelsDev.fetchedAt < CACHE_TTL_MS
-  ) {
-    return globalForCatalog.__infloModelsDev.catalog
-  }
-  if (!force && !globalForCatalog.__infloModelsDevDbChecked) {
-    globalForCatalog.__infloModelsDevDbChecked = true
-    const fromDb = loadFromSqlite()
-    if (fromDb) {
-      globalForCatalog.__infloModelsDev = fromDb
-      if (now - fromDb.fetchedAt < CACHE_TTL_MS) return fromDb.catalog
-    }
-  }
+  const cached = getCachedModelsDevSync()
+  if (!force && cached && now - cached.fetchedAt < CACHE_TTL_MS) return cached.catalog
   return (globalForCatalog.__infloModelsDevInflight ??= (async () => {
     try {
       const fresh = await fetchAndCompactModelsDev()
-      const ts = Date.now()
-      globalForCatalog.__infloModelsDev = { catalog: fresh, fetchedAt: ts }
+      globalForCatalog.__infloModelsDev = fresh
       globalForCatalog.__infloModelsDevDbChecked = true
       try {
-        setSettingValue(CACHE_KEY, JSON.stringify(fresh))
-        setSettingValue(CACHE_TS_KEY, String(ts))
+        runInTransaction(getDb(), () => {
+          setSettingValue(CACHE_KEY, JSON.stringify(fresh.catalog))
+          setSettingValue(VISION_CACHE_KEY, JSON.stringify(fresh.visionByModel))
+          setSettingValue(CACHE_TS_KEY, String(fresh.fetchedAt))
+        })
       } catch (err) {
         console.warn("[In-Flo models.dev] Failed to persist cache:", err)
       }
-      return fresh
+      return fresh.catalog
     } catch (err) {
       console.warn(
         "[In-Flo models.dev] Sync failed, falling back to cached/bundled metadata:",
@@ -217,16 +243,27 @@ export async function getModelsDevCatalog(opts?: { forceRefresh?: boolean }): Pr
   })())
 }
 
-export function lookupModelsDevEntrySync(providerRaw: string, modelIdRaw: string): ModelsDevEntry | null {
+function normalizeModelKey(providerRaw: string, modelIdRaw: string) {
   const norm = providerRaw.trim().toLowerCase()
   const prov = norm === "gemini" ? "google" : norm
   const cleanId = prov === "google" ? modelIdRaw.trim().replace(/^models\//, "") : modelIdRaw.trim()
-  if (!globalForCatalog.__infloModelsDev && !globalForCatalog.__infloModelsDevDbChecked) {
-    globalForCatalog.__infloModelsDevDbChecked = true
-    const fromDb = loadFromSqlite()
-    if (fromDb) globalForCatalog.__infloModelsDev = fromDb
+  return { prov, cleanId }
+}
+
+export function lookupModelsDevEntrySync(providerRaw: string, modelIdRaw: string): ModelsDevEntry | null {
+  const { prov, cleanId } = normalizeModelKey(providerRaw, modelIdRaw)
+  const cached = getCachedModelsDevSync()
+  return cached ? findInModelsDevCatalog(cached.catalog, prov, cleanId) : null
+}
+
+export function lookupModelsDevVisionSync(providerRaw: string, modelIdRaw: string): boolean | undefined {
+  const vision = getCachedModelsDevVisionSync()
+  if (!vision) {
+    // The legacy cache defaulted missing modalities to text.
+    if (lookupModelsDevEntrySync(providerRaw, modelIdRaw)?.inputModalities.includes("image")) return true
+    return undefined
   }
-  return globalForCatalog.__infloModelsDev
-    ? findInModelsDevCatalog(globalForCatalog.__infloModelsDev.catalog, prov, cleanId)
-    : null
+  const { prov, cleanId } = normalizeModelKey(providerRaw, modelIdRaw)
+  const supported = vision[`${prov}/${cleanId.toLowerCase()}`]
+  return typeof supported === "boolean" ? supported : undefined
 }

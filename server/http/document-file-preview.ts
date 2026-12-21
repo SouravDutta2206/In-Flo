@@ -6,7 +6,7 @@ import {
   getRawMimeType,
 } from "@/shared/files/file-preview-formats"
 import { getDb, stmt } from "@/server/db"
-import { getAttachmentDiskPaths } from "@/server/attachments/attachment-sidecar"
+import { getAttachmentDiskPaths, getImageAttachmentDiskPath } from "@/server/attachments/attachment-sidecar"
 import { detectFileLanguage } from "@/shared/documents/file-language"
 
 const SANDBOXED_RAW_EXTS = new Set(["html", "htm", "svg"])
@@ -32,12 +32,19 @@ export function documentFilePreview(id: string, params: URLSearchParams) {
   const db = getDb()
   const meta = stmt(
     db,
-    `SELECT bank_id, name, storage_ext, chunks,
+    `SELECT kind,thread_id,draft_id,mime_type,size_bytes,width,height,bank_id, name, storage_ext, chunks,
        coalesce(length(original_pdf), length(original_document)) AS blob_size,
        CASE WHEN bank_id IS NOT NULL AND original_pdf IS NULL AND original_document IS NULL THEN source_text END AS source_text
      FROM document_files WHERE id = ?`
   ).get(id) as
     | {
+        kind: string
+        thread_id: string | null
+        draft_id: string | null
+        mime_type: string | null
+        size_bytes: number
+        width: number | null
+        height: number | null
         bank_id: string | null
         name: string
         storage_ext: string | null
@@ -56,12 +63,23 @@ export function documentFilePreview(id: string, params: URLSearchParams) {
 
   // Chat attachment (bank_id IS NULL): strictly disk-backed (no legacy SQLite BLOB/chunk fallback).
   if (meta.bank_id === null) {
+    const scopeQuery = new URLSearchParams()
+    if (meta.kind === "image") {
+      if (meta.thread_id !== null) scopeQuery.set("threadId", meta.thread_id)
+      else if (meta.draft_id !== null) scopeQuery.set("draftId", meta.draft_id)
+      for (const [key, value] of scopeQuery) {
+        if (params.get(key) !== value) return Response.json({ error: "Document not found" }, { status: 404 })
+      }
+    }
     if (meta.storage_ext === null) {
       return Response.json({ error: "The original document is unavailable" }, { status: 404 })
     }
     let originalPath: string
     try {
-      originalPath = getAttachmentDiskPaths(id, meta.storage_ext, false).originalPath
+      originalPath =
+        meta.kind === "image"
+          ? getImageAttachmentDiskPath(id, meta.storage_ext)
+          : getAttachmentDiskPaths(id, meta.storage_ext, false).originalPath
     } catch {
       return Response.json({ error: "Invalid attachment path" }, { status: 404 })
     }
@@ -72,7 +90,23 @@ export function documentFilePreview(id: string, params: URLSearchParams) {
     if (isRaw) {
       const buf = fs.readFileSync(originalPath)
       const view = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
-      return new Response(view, { headers: buildRawHeaders(meta.name, buf.byteLength, isDownload) })
+      const headers = buildRawHeaders(meta.name, buf.byteLength, isDownload)
+      if (meta.kind === "image") headers["Content-Type"] = meta.mime_type || "application/octet-stream"
+      return new Response(view, { headers })
+    }
+
+    if (meta.kind === "image") {
+      const rawUrl = `/api/files/${encodeURIComponent(id)}?raw=1${scopeQuery.size ? "&" + scopeQuery.toString() : ""}`
+      return Response.json({
+        ...base,
+        kind: "image",
+        size: stat.size,
+        mimeType: meta.mime_type || "image/png",
+        ...(meta.width ? { width: meta.width } : {}),
+        ...(meta.height ? { height: meta.height } : {}),
+        rawUrl,
+        downloadUrl: `${rawUrl}&download=1`,
+      })
     }
 
     const binaryMeta = detectBinaryPreviewMeta(meta.name)

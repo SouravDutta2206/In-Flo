@@ -29,14 +29,20 @@ export default function WorkspaceShell() {
   const [quoteRequest, setQuoteRequest] = useState<AssistantQuote | null>(null)
   const composerRef = useRef<ChatComposerHandle>(null)
   const timelineRef = useRef<HTMLDivElement>(null)
-  const { activeSpace, currentThreadId, hasMessages, isLoading, selectThread } = useChat((state) => ({
-    activeSpace: state.activeSpace,
-    currentThreadId: state.currentThread?.id,
-    hasMessages: Boolean(state.currentThread?.messages?.length),
-    isLoading: state.isLoading,
-    selectThread: state.selectThread,
-  }))
+  const { activeSpace, currentThreadId, currentThreadEphemeral, hasMessages, isLoading, selectThread } =
+    useChat((state) => ({
+      activeSpace: state.activeSpace,
+      currentThreadId: state.currentThread?.id,
+      currentThreadEphemeral: state.currentThread?.ephemeral,
+      hasMessages: Boolean(state.currentThread?.messages?.length),
+      isLoading: state.isLoading,
+      selectThread: state.selectThread,
+    }))
   const { workspaceRoot, projectName } = useActiveWorkspace()
+  const attachmentScope = useMemo(() => {
+    if (!currentThreadId) return undefined
+    return currentThreadEphemeral ? { draftId: currentThreadId } : { threadId: currentThreadId }
+  }, [currentThreadEphemeral, currentThreadId])
   const isEmptyWelcome = !currentThreadId || !hasMessages
 
   const threadKey = getThreadPanelKey(currentThreadId, activeSpace)
@@ -259,6 +265,7 @@ export default function WorkspaceShell() {
                 <MessageList
                   key={currentThreadId}
                   threadId={currentThreadId}
+                  attachmentScope={attachmentScope}
                   isLoading={isLoading || isSubmitting}
                   viewportRef={timelineRef}
                   quoteRequest={quoteRequest?.threadId === currentThreadId ? quoteRequest : null}

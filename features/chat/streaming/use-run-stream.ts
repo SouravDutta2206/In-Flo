@@ -214,6 +214,12 @@ export function useRunStream({
               break
 
             case "steer_delivered": {
+              if (!isEphemeral) {
+                useRightPanelStore.getState().promoteAttachmentPreviews(
+                  threadId,
+                  event.message.parts.flatMap((part) => (part.type === "attachment" ? [part.fileId] : []))
+                )
+              }
               setQueuedSteers((prev) => prev.filter((q) => q.id !== event.steerId))
               const prevActiveId = activeAssistantId
               activeAssistantId = ""

@@ -13,6 +13,7 @@ import type {
   ThreadRunStatusSummary,
 } from "@/shared/contracts/runs/status"
 import type { RunEvent } from "@/shared/contracts/runs/events"
+import type { WorkspaceSpace } from "@/shared/contracts/projects"
 
 export const MAX_BUFFERED_EVENTS = 2_000
 export const FINISHED_RUN_TTL_MS = 60_000
@@ -27,6 +28,9 @@ export interface LiveRun {
   runId: string
   threadId: string
   agentId: string
+  provider?: string
+  modelId?: string
+  space?: WorkspaceSpace
   status: RunStatus
   abortController: AbortController
   backend: AgentBackend

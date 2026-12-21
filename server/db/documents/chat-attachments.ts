@@ -1,6 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { MessagePart } from "@/shared/contracts/chat/messages"
-import type { AttachmentState, DocumentOutlineEntry, UploadedFileContext } from "@/shared/contracts/documents"
+import type {
+  AttachmentKind,
+  AttachmentState,
+  DocumentOutlineEntry,
+  UploadedFileContext,
+} from "@/shared/contracts/documents"
 import { nowIso, runInTransaction, safeJsonParse, stmt } from "@/server/db/core/primitives"
 import { getDb } from "@/server/db/core/connection"
 
@@ -9,6 +14,11 @@ export interface ChatDocumentMetaRecord {
   threadId: string | null
   draftId: string | null
   name: string
+  kind: AttachmentKind
+  mimeType: string | null
+  sizeBytes: number
+  width: number | null
+  height: number | null
   storageExt: string | null
   attachmentState: AttachmentState
   pageCount: number
@@ -24,6 +34,11 @@ interface ChatDocRow {
   thread_id: string | null
   draft_id: string | null
   name: string
+  kind: string
+  mime_type: string | null
+  size_bytes: number
+  width: number | null
+  height: number | null
   storage_ext: string | null
   attachment_state: string | null
   page_count: number | null
@@ -35,7 +50,7 @@ interface ChatDocRow {
 }
 
 const SELECT_CHAT_DOC_COLS =
-  "id, thread_id, draft_id, name, storage_ext, attachment_state, page_count, tokens, chunks, content_hash, outline_json, uploaded_at"
+  "id, thread_id, draft_id, name, kind, mime_type, size_bytes, width, height, storage_ext, attachment_state, page_count, tokens, chunks, content_hash, outline_json, uploaded_at"
 
 function normalizeAttachmentState(raw: string | null | undefined): AttachmentState {
   if (raw === "active" || raw === "released") return raw
@@ -59,6 +74,11 @@ function mapChatDocRow(row: ChatDocRow): ChatDocumentMetaRecord {
     threadId: row.thread_id ?? null,
     draftId: row.draft_id ?? null,
     name: row.name,
+    kind: row.kind === "image" ? "image" : "document",
+    mimeType: row.mime_type,
+    sizeBytes: row.size_bytes,
+    width: row.width,
+    height: row.height,
     storageExt: row.storage_ext ?? null,
     attachmentState: normalizeAttachmentState(row.attachment_state),
     pageCount: Number(row.page_count || 0),
@@ -77,11 +97,17 @@ export function chatDocumentMetaToAttachment(rec: ChatDocumentMetaRecord): Uploa
     tokens: rec.tokens,
     chunks: rec.chunks,
     status: "uploaded",
-    kind: "document",
+    kind: rec.kind,
     attachmentState: rec.attachmentState,
     ...(rec.storageExt !== null ? { storageExt: rec.storageExt } : {}),
-    pageCount: rec.pageCount,
-    outline: rec.outline,
+    ...(rec.kind === "image"
+      ? {
+          sizeBytes: rec.sizeBytes,
+          ...(rec.mimeType !== null ? { mimeType: rec.mimeType } : {}),
+          ...(rec.width !== null ? { width: rec.width } : {}),
+          ...(rec.height !== null ? { height: rec.height } : {}),
+        }
+      : { pageCount: rec.pageCount, outline: rec.outline }),
   }
 }
 
@@ -152,6 +178,11 @@ export function saveChatDocumentMeta(input: {
     threadId,
     draftId,
     name: input.name,
+    kind: "document",
+    mimeType: null,
+    sizeBytes: 0,
+    width: null,
+    height: null,
     storageExt: input.storageExt,
     attachmentState: "staged",
     pageCount: Math.max(0, Math.round(input.pageCount)),
@@ -161,6 +192,43 @@ export function saveChatDocumentMeta(input: {
     outline: input.outline,
     uploadedAt: now,
   }
+}
+
+export function saveChatImageMeta(input: {
+  id: string
+  threadId?: string | null
+  draftId?: string | null
+  name: string
+  storageExt: string
+  mimeType: string
+  sizeBytes: number
+  width: number
+  height: number
+  contentHash?: string | null
+}): ChatDocumentMetaRecord {
+  const threadId = input.threadId || null
+  const row = stmt(
+    getDb(),
+    `INSERT INTO document_files (
+     id, bank_id, thread_id, draft_id, name, kind, storage_ext, mime_type, size_bytes, width, height,
+      content_hash, attachment_state, chunks, tokens, page_count, original_pdf, original_document, source_text, uploaded_at
+    ) VALUES (?, NULL, ?, ?, ?, 'image', ?, ?, ?, ?, ?, ?, 'staged', 0, 0, 0, NULL, NULL, NULL, ?)
+    RETURNING ${SELECT_CHAT_DOC_COLS}`
+  ).get(
+    input.id,
+    threadId,
+    threadId ? null : input.draftId || null,
+    input.name,
+    input.storageExt,
+    input.mimeType,
+    input.sizeBytes,
+    input.width,
+    input.height,
+    input.contentHash ?? null,
+    nowIso()
+  ) as ChatDocRow | undefined
+  if (!row) throw new Error("Failed to save image metadata")
+  return mapChatDocRow(row)
 }
 
 export function getChatAttachmentMeta(fileId: string): ChatDocumentMetaRecord | null {
@@ -216,7 +284,7 @@ export function listActiveThreadAttachments(threadId: string): ChatDocumentMetaR
     getDb(),
     `SELECT ${SELECT_CHAT_DOC_COLS}
      FROM document_files
-     WHERE bank_id IS NULL AND thread_id = ? AND attachment_state = 'active'
+     WHERE bank_id IS NULL AND thread_id = ? AND kind = 'document' AND attachment_state = 'active'
      ORDER BY uploaded_at ASC, rowid ASC`
   ).all(threadId) as unknown as ChatDocRow[]
   return rows.map(mapChatDocRow)
@@ -259,7 +327,9 @@ export function promoteChatAttachments(input: {
           db,
           `UPDATE document_files
            SET thread_id = ?, draft_id = NULL,
-               attachment_state = CASE WHEN attachment_state = 'staged' THEN 'active' ELSE attachment_state END
+               attachment_state = CASE WHEN attachment_state = 'staged' THEN
+                 CASE WHEN kind = 'image' THEN 'released' ELSE 'active' END
+               ELSE attachment_state END
            WHERE bank_id IS NULL
              AND id IN (SELECT value FROM json_each(?))
              AND (thread_id = ? OR (thread_id IS NULL AND draft_id = ?))
@@ -269,7 +339,9 @@ export function promoteChatAttachments(input: {
           db,
           `UPDATE document_files
            SET thread_id = ?, draft_id = NULL,
-               attachment_state = CASE WHEN attachment_state = 'staged' THEN 'active' ELSE attachment_state END
+               attachment_state = CASE WHEN attachment_state = 'staged' THEN
+                 CASE WHEN kind = 'image' THEN 'released' ELSE 'active' END
+               ELSE attachment_state END
            WHERE bank_id IS NULL
              AND id IN (SELECT value FROM json_each(?))
              AND (thread_id = ? OR (thread_id IS NULL AND draft_id IS NULL))
@@ -299,7 +371,7 @@ export function setThreadAttachmentState(
     `UPDATE document_files
      SET attachment_state = ?
      WHERE bank_id IS NULL AND thread_id = ? AND id = ? AND storage_ext IS NOT NULL
-       AND attachment_state != 'staged'
+       AND kind = 'document' AND attachment_state != 'staged'
      RETURNING ${SELECT_CHAT_DOC_COLS}`
   ).get(state, threadId, fileId) as ChatDocRow | undefined
   return row ? mapChatDocRow(row) : null

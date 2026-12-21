@@ -109,7 +109,11 @@ export function renderRegisteredFileViewer(ctx: RenderedViewerContext): ReactNod
     </ViewerErrorBoundary>
   )
 
-  if (file.kind === "image" && cacheBustedRawUrl) {
+  const mimeType = file.mimeType?.toLowerCase()
+  if (
+    (file.kind === "image" || (mimeType?.startsWith("image/") && !mimeType.startsWith("image/svg"))) &&
+    cacheBustedRawUrl
+  ) {
     return (
       <ImageFileViewer key={cacheBustedRawUrl} src={cacheBustedRawUrl} name={file.name} size={file.size} />
     )

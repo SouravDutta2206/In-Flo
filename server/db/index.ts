@@ -68,6 +68,7 @@ export {
   chatDocumentMetaToAttachment,
   buildAttachmentMessageParts,
   saveChatDocumentMeta,
+  saveChatImageMeta,
   getChatAttachmentMeta,
   resolveThreadAttachments,
   listActiveThreadAttachments,

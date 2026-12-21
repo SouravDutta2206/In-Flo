@@ -16,6 +16,7 @@ import {
 } from "@/server/agent/acp/connection/acp-connection"
 import { AcpClientCallbackManager } from "@/server/agent/acp/connection/client-callbacks"
 import {
+  enrichAcpConfigOptionsVision,
   hasLegacyModesWithoutConfigOption,
   normalizeAcpAvailableCommands,
   normalizeConfigOptions,
@@ -288,7 +289,10 @@ export async function attachNativeAcpSession(opts: {
     status: "active" as const,
     ...(openedNew ? { deliveredAttachments: null } : {}),
   }
-  const discoveredOptions = normalizeConfigOptions(sessionMetaResponse)
+  const discoveredOptions = await enrichAcpConfigOptionsVision(
+    agent.authDriver,
+    normalizeConfigOptions(sessionMetaResponse)
+  )
   if (discoveredOptions.length > 0) {
     pooled.configOptions = discoveredOptions
     pooled.usesLegacyModeMethod = hasLegacyModesWithoutConfigOption(sessionMetaResponse)

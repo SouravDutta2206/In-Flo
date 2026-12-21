@@ -19,6 +19,15 @@ import {
 } from "@/server/db"
 import { BUILTIN_AGENT_ID, type TurnExecutionResult, type TurnStartInput } from "@/server/agent/backend"
 import {
+  buildBuiltinImageBlocks,
+  formatAttachedImagesLine,
+  formatImageOmittedPlaceholder,
+  hydrateBuiltinTranscriptImages,
+  mergeAndSanitizeBuiltinTranscript,
+  type PersistedImageRefBlock,
+  validateBuiltinImageAttachments,
+} from "@/server/agent/builtin/builtin-attachments"
+import {
   EPOCH_COMPACTION_THRESHOLD,
   compactTranscriptForContextWindow,
   estimateMessageChars,
@@ -50,6 +59,7 @@ import { retrieveDirectAttachmentContext } from "@/server/documents/retrieval/di
 import { formatRagContext, queryDocuments, registerPdfSources } from "@/server/rag/documents"
 import { searchAndScrapePages } from "@/server/web/search"
 import { resolveAttachmentReadMode } from "@/shared/documents/attachment-mode"
+import { isImageAttachment } from "@/shared/documents/chat-attachment-policy"
 import type { CacheRetention, ApprovalPolicy } from "@/shared/contracts/agents/configuration"
 import type { AgentMessage, MessagePart, SourceItem } from "@/shared/contracts/chat/messages"
 import type { RunEvent } from "@/shared/contracts/runs/events"
@@ -150,6 +160,29 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     return { status: "failed", errorMessage: "Thread not found", refusedBeforePrompt: true }
   }
 
+  const currentTurnImages = attachedFiles.filter(isImageAttachment)
+  let builtImages: ReturnType<typeof buildBuiltinImageBlocks>
+  try {
+    await validateBuiltinImageAttachments({
+      provider,
+      modelId,
+      space,
+      deepResearch: !forceCompact && deepResearch,
+      images: currentTurnImages,
+    })
+    builtImages = buildBuiltinImageBlocks(currentTurnImages)
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : "Failed to load image attachments."
+    emit({ type: "run_error", error: errorMessage })
+    return { status: "failed", errorMessage, refusedBeforePrompt: true }
+  }
+  if (signal.aborted) return { status: "cancelled", refusedBeforePrompt: true }
+  const {
+    imageBlocks: currentTurnImageBlocks,
+    imageRefs: currentTurnImageRefs,
+    totalBytes: currentTurnImageBytes,
+  } = builtImages
+
   // Promote directly-passed attachments if runAgentTurn was invoked outside RunManager.
   if (!ephemeral && !precreatedUserMsgId && attachedFiles.length > 0) {
     const promoted = promoteChatAttachments({
@@ -165,11 +198,14 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     }
   }
 
+  const documentFiles = attachedFiles.filter((file) => !isImageAttachment(file))
   const getActiveDocs = (): UploadedFileContext[] => {
-    if (ephemeral) return attachedFiles
-    const activeFromDb = listActiveThreadAttachments(threadId).map(chatDocumentMetaToAttachment)
+    if (ephemeral) return documentFiles
+    const activeFromDb = listActiveThreadAttachments(threadId)
+      .map(chatDocumentMetaToAttachment)
+      .filter((file) => !isImageAttachment(file))
     if (activeFromDb.length > 0) return activeFromDb
-    return attachedFiles.filter((f) => f.storageExt === undefined)
+    return documentFiles.filter((f) => f.storageExt === undefined)
   }
 
   const setting = params.attachmentReadMode ?? getClientSettings().attachmentReadMode
@@ -263,6 +299,15 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     files: UploadedFileContext[]
   }
   const queuedSteers: QueuedSteerRecord[] = []
+  let activeRequestImageCount = currentTurnImageBlocks.length
+  let activeRequestImageBytes = currentTurnImageBytes
+  const pendingImageBudget = (incoming: UploadedFileContext[] = []) => {
+    const images = queuedSteers.flatMap((item) => item.files.filter(isImageAttachment)).concat(incoming)
+    return {
+      count: images.length,
+      bytes: images.reduce((sum, image) => sum + (image.sizeBytes ?? 0), 0),
+    }
+  }
   const steerByPiMessage = new WeakMap<object, QueuedSteerRecord>()
   let activeAgent: Agent | null = null
   let acceptingSteers = isSteerableRun
@@ -272,6 +317,23 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       steer: async (input) => {
         if (!acceptingSteers || runAbort.signal.aborted)
           throw new Error("Run is no longer accepting steer messages")
+        const steerImages = (input.files ?? []).filter(isImageAttachment)
+        if (steerImages.length > 0) {
+          await validateBuiltinImageAttachments({
+            provider,
+            modelId,
+            space,
+            deepResearch: false,
+            images: steerImages,
+          })
+          if (!acceptingSteers || runAbort.signal.aborted)
+            throw new Error("Run is no longer accepting steer messages")
+          const pending = pendingImageBudget()
+          buildBuiltinImageBlocks(steerImages, {
+            existingCount: activeRequestImageCount + pending.count,
+            existingBytes: activeRequestImageBytes + pending.bytes,
+          })
+        }
         const displayContent = input.content.trim()
         // Enqueue synchronously. The agent awaits retrieval when it consumes this message.
         const steerId = input.steerId?.trim() || uuidv4()
@@ -401,7 +463,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
   try {
     const pdfSources = registerPdfSources(userContent, citations)
     // Deep Research Pipeline (Chat space)
-    if (deepResearch && space === "chat") {
+    if (!forceCompact && deepResearch && space === "chat") {
       await runDeepResearchFlow({
         runId,
         userContent: pdfSources + expandComposerCitations(userContent),
@@ -430,7 +492,8 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         existingMessages: loadBuiltinTranscriptMessages(
           builtinSession.builtinTranscriptJson,
           priorMessages,
-          null
+          null,
+          threadId
         ),
       })
       runAbort.signal.throwIfAborted()
@@ -530,39 +593,54 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     })
 
     // Append-only wire transcript + pre-turn epoch compaction
-    let initialPiMessages = loadBuiltinTranscriptMessages(
+    let canonicalInitialMessages = loadBuiltinTranscriptMessages(
       builtinSession?.builtinTranscriptJson ?? null,
       priorMessages,
-      !ephemeral ? getLatestCompaction(threadId, BUILTIN_AGENT_ID) : null
+      !ephemeral ? getLatestCompaction(threadId, BUILTIN_AGENT_ID) : null,
+      // Ephemeral history is client-supplied and may only reference unowned drafts.
+      ephemeral ? null : threadId
     )
     let activeSystemDate = builtinSession?.builtinSystemDate || frozenSystemDate
     if (
       !ephemeral &&
       builtinSession &&
-      shouldCompactTranscript(initialPiMessages, model.contextWindow, EPOCH_COMPACTION_THRESHOLD)
+      shouldCompactTranscript(canonicalInitialMessages, model.contextWindow, EPOCH_COMPACTION_THRESHOLD)
     ) {
       const compacted = await runEpochCompaction({
         threadId,
         provider,
         modelId,
         instructions: compactInstructions,
-        existingMessages: initialPiMessages,
+        existingMessages: canonicalInitialMessages,
         sourceMessages: priorMessages,
         signal: runAbort.signal,
       })
       if (compacted) {
         const refreshedSession = getAgentSession(threadId, BUILTIN_AGENT_ID)
         activeSystemDate = refreshedSession?.builtinSystemDate || frozenSystemDate
-        initialPiMessages = loadBuiltinTranscriptMessages(
+        canonicalInitialMessages = loadBuiltinTranscriptMessages(
           refreshedSession?.builtinTranscriptJson ?? null,
           priorMessages,
           getLatestCompaction(threadId, BUILTIN_AGENT_ID) ?? {
             summaryText: compacted.summaryText,
             compactedThroughOrdinal: compacted.compactedThroughOrdinal,
-          }
+          },
+          threadId
         )
       }
     }
+
+    // Steers accepted during retrieval or compaction also take priority over older images.
+    const pending = pendingImageBudget()
+    const hydrated = hydrateBuiltinTranscriptImages({
+      canonicalMessages: canonicalInitialMessages,
+      modelSupportsImages: Boolean(model.input?.includes("image")),
+      currentTurnImageCount: currentTurnImageBlocks.length + pending.count,
+      currentTurnImageBytes: currentTurnImageBytes + pending.bytes,
+    })
+    activeRequestImageCount += hydrated.hydratedImageCount
+    activeRequestImageBytes += hydrated.hydratedImageBytes
+    const sentImageRefsByMessage = new WeakMap<object, PersistedImageRefBlock[]>()
 
     const systemPrompt = buildBuiltinSystemPrompt({
       space,
@@ -581,6 +659,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         `Active Document Banks: ${selectedDocumentBanks.map((b) => `${b.name} (id: ${b.id})`).join(", ")}`
       )
     }
+    if (currentTurnImages.length > 0) dynamicTurnMeta.push(formatAttachedImagesLine(currentTurnImages))
     if (initialActiveDocs.length > 0) {
       if (attachmentMode === "tools") {
         dynamicTurnMeta.push(...initialActiveDocs.map(formatAttachedDocumentTag), TOOLS_ATTACHMENT_GUIDANCE)
@@ -595,7 +674,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         dynamicTurnMeta.push("Web search is disabled for this turn (do not call web_search or web_fetch).")
       if (selectedBankIds.length === 0 && initialActiveDocs.length === 0) {
         dynamicTurnMeta.push(
-          "No Document Banks or files are attached for this turn (do not call document tools)."
+          "No Document Banks or documents are attached for this turn (do not call document tools)."
         )
       }
     }
@@ -633,7 +712,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         model,
         thinkingLevel: effectiveThinkingLevel,
         tools,
-        messages: initialPiMessages,
+        messages: hydrated.providerMessages,
       },
       afterToolCall: createAfterToolCallCap(),
       beforeToolCall: createBeforeToolCallGate({
@@ -704,6 +783,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       },
     })
 
+    const initialMessageCount = agent.state.messages.length
     activeAgent = agent
     for (const buffered of queuedSteers) agent.steer(buffered.piMessage)
     runAbort.signal.addEventListener("abort", () => agent.abort(), { once: true })
@@ -744,11 +824,31 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
             promotedSteerFiles = promoted.map(chatDocumentMetaToAttachment)
           }
         }
+        const promotedSteerDocs = promotedSteerFiles.filter((file) => !isImageAttachment(file))
+        const promotedSteerImages = promotedSteerFiles.filter(isImageAttachment)
+        let built: ReturnType<typeof buildBuiltinImageBlocks> = {
+          imageBlocks: [],
+          imageRefs: [],
+          totalBytes: 0,
+        }
+        let omittedSteerImageNotes: string[] = []
+        if (promotedSteerImages.length > 0) {
+          try {
+            built = buildBuiltinImageBlocks(promotedSteerImages, {
+              existingCount: activeRequestImageCount,
+              existingBytes: activeRequestImageBytes,
+            })
+            activeRequestImageCount += built.imageBlocks.length
+            activeRequestImageBytes += built.totalBytes
+          } catch {
+            omittedSteerImageNotes = promotedSteerImages.map((img) => formatImageOmittedPlaceholder(img))
+          }
+        }
         const addedDocs: UploadedFileContext[] = []
-        for (const file of promotedSteerFiles) {
+        for (const file of promotedSteerDocs) {
           if (!file.id) continue
-          if (!attachedFiles.some((existing) => existing.id === file.id)) {
-            attachedFiles.push(file)
+          if (!documentFiles.some((existing) => existing.id === file.id)) {
+            documentFiles.push(file)
             addedDocs.push(file)
           }
         }
@@ -804,9 +904,18 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
               ? `${addedDocs.map(formatAttachedDocumentTag).join("\n")}\n${TOOLS_ATTACHMENT_GUIDANCE}\n`
               : ""
           if (citations.hasAny()) emit({ type: "sources", sources: citations.getAll() })
-          const prefix = [toolDelta, selected, rag, directBlock].filter(Boolean).join("\n")
-          if (prefix) {
-            event.message.content = `${prefix}\n---\nUser steering message:\n${event.message.content}`
+          const imageLine = built.imageBlocks.length
+            ? formatAttachedImagesLine(promotedSteerImages)
+            : omittedSteerImageNotes.join("\n")
+          const prefix = [imageLine, toolDelta, selected, rag, directBlock].filter(Boolean).join("\n")
+          const finalSteerText = prefix
+            ? `${prefix}\n---\nUser steering message:\n${event.message.content}`
+            : String(event.message.content)
+          if (built.imageBlocks.length) {
+            event.message.content = [{ type: "text", text: finalSteerText }, ...built.imageBlocks]
+            sentImageRefsByMessage.set(event.message, built.imageRefs)
+          } else {
+            event.message.content = finalSteerText
           }
         })()
       } else if (event.type === "message_start" && event.message.role === "assistant") {
@@ -909,7 +1018,15 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     runAbort.signal.throwIfAborted()
     await onPromptAccepted?.()
     runAbort.signal.throwIfAborted()
-    await agent.prompt(promptMessage)
+    const initialUserPiMessage: PiMessage = {
+      role: "user",
+      content: currentTurnImageBlocks.length
+        ? [{ type: "text", text: promptMessage }, ...currentTurnImageBlocks]
+        : promptMessage,
+      timestamp: Date.now(),
+    }
+    if (currentTurnImageBlocks.length) sentImageRefsByMessage.set(initialUserPiMessage, currentTurnImageRefs)
+    await agent.prompt(initialUserPiMessage)
     await agent.waitForIdle()
     while (agent.hasQueuedMessages() && !runAbort.signal.aborted && !agent.state.errorMessage) {
       await agent.continue()
@@ -938,8 +1055,14 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         if (branchName) updateThread(threadId, { lastEditedBranch: branchName })
       }
       if (builtinSession) {
+        const newMessages = agent.state.messages.slice(initialMessageCount) as PiMessage[]
+        const canonicalTranscript = mergeAndSanitizeBuiltinTranscript({
+          canonicalInitialMessages,
+          newMessages,
+          sentImageRefsByMessage,
+        })
         updateAgentSession(builtinSession.id, {
-          builtinTranscriptJson: JSON.stringify(agent.state.messages.filter((m) => m.role !== "system")),
+          builtinTranscriptJson: JSON.stringify(canonicalTranscript),
           contextUsage,
         })
       }

@@ -44,6 +44,11 @@ import {
 import { RunEventBus, type BufferedRunEvent, type LiveRun } from "@/server/agent/runs/run-event-bus"
 import { cancelRun as cancelRuntimeRun, unregisterRun } from "@/server/agent/runs/run-state"
 import { steerRun } from "@/server/agent/interactions/run-interactions"
+import {
+  isBuiltinAttachmentValidationError,
+  validateBuiltinImageAttachments,
+} from "@/server/agent/builtin/builtin-attachments"
+import { isImageAttachment } from "@/shared/documents/chat-attachment-policy"
 import { resolveBuiltinSlashCommand } from "@/server/agent/builtin/slash-commands"
 import { getAcpSessionPool } from "@/server/agent/acp/sessions/session-pool"
 import { expandComposerCitations } from "@/shared/chat/composer-citation"
@@ -121,6 +126,9 @@ class RunManager {
   }
   getLiveRun(threadId: string, runId?: string | null) {
     return this.eventBus.getLiveRun(threadId, runId)
+  }
+  getLiveRunById(runId: string) {
+    return this.eventBus.getLiveRunById(runId)
   }
   getGlobalStatusSnapshot() {
     return this.eventBus.getGlobalStatusSnapshot()
@@ -289,6 +297,18 @@ class RunManager {
         !parsedSlash &&
         activeCaps.supportsMidTurnSteer
       if (shouldSteer) {
+        if (existingActive.agentId === BUILTIN_AGENT_ID) {
+          const steerImages = params.attachedFiles.filter(isImageAttachment)
+          if (steerImages.length > 0) {
+            await validateBuiltinImageAttachments({
+              provider: existingActive.provider || params.provider || "",
+              modelId: existingActive.modelId || params.modelId || "",
+              space: existingActive.space || params.space,
+              deepResearch: false,
+              images: steerImages,
+            })
+          }
+        }
         try {
           const steerRes = await steerRun(existingActive.runId, {
             content: trimmedContent,
@@ -303,11 +323,30 @@ class RunManager {
               createdAt: steerRes.createdAt,
             }
           }
-        } catch {
-          /* fall through */
+        } catch (err) {
+          if (isBuiltinAttachmentValidationError(err)) throw err
+          // A run that stopped accepting steers can still queue the turn.
         }
       }
       if (this.hasActiveRun(threadId)) return this.enqueueAndNotify(params, targetAgentId, trimmedContent)
+    }
+
+    const resolvedProvider =
+      targetAgentId === BUILTIN_AGENT_ID ? params.provider || "" : extAgent?.kind || "acp"
+    const resolvedModel =
+      targetAgentId === BUILTIN_AGENT_ID
+        ? params.modelId || ""
+        : params.modelId || extAgent?.defaultModel || ""
+
+    const forceCompact = targetAgentId === BUILTIN_AGENT_ID && !hasAttachments && slashName === "compact"
+    if (targetAgentId === BUILTIN_AGENT_ID) {
+      await validateBuiltinImageAttachments({
+        provider: resolvedProvider,
+        modelId: resolvedModel,
+        space: params.space,
+        deepResearch: !forceCompact && params.deepResearch,
+        images: params.attachedFiles.filter(isImageAttachment),
+      })
     }
 
     // Built-in silent /compact command (runs compaction without inserting messages)
@@ -362,13 +401,6 @@ class RunManager {
 
     const backend = resolveBackendForAgent(targetAgentId)
     if (!backend) throw new Error(`Agent backend "${targetAgentId}" is not available.`)
-    const resolvedProvider =
-      targetAgentId === BUILTIN_AGENT_ID ? params.provider || "" : extAgent?.kind || "acp"
-    const resolvedModel =
-      targetAgentId === BUILTIN_AGENT_ID
-        ? params.modelId || ""
-        : params.modelId || extAgent?.defaultModel || ""
-
     const runId = uuidv4()
     const runOrdinal = ephemeral ? 1 : getNextRunOrdinal(threadId)
     const userMessageId = uuidv4()
@@ -429,7 +461,6 @@ class RunManager {
         else setThreadQueueHeld(threadId, false)
       })
 
-    const forceCompact = targetAgentId === BUILTIN_AGENT_ID && !hasAttachments && slashName === "compact"
     const isMaintenance =
       forceCompact ||
       (targetAgentId !== BUILTIN_AGENT_ID &&
@@ -440,6 +471,9 @@ class RunManager {
       runId,
       threadId,
       agentId: targetAgentId,
+      provider: resolvedProvider,
+      modelId: resolvedModel,
+      space: params.space,
       status: "starting",
       abortController: new AbortController(),
       backend,

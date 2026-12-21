@@ -199,6 +199,11 @@ export function initializeDatabase(db: DatabaseSync): void {
     ["rolled_back", "INTEGER NOT NULL DEFAULT 0"],
   ])
   ensureColumns(db, "document_files", [
+    ["kind", "TEXT NOT NULL DEFAULT 'document'"],
+    ["mime_type", "TEXT"],
+    ["size_bytes", "INTEGER NOT NULL DEFAULT 0"],
+    ["width", "INTEGER"],
+    ["height", "INTEGER"],
     ["content_hash", "TEXT"],
     ["original_pdf", "BLOB"],
     ["original_document", "BLOB"],

@@ -20,6 +20,7 @@ import { useAssistantQuoteHighlight } from "@/features/chat/messages/citations/a
 import { WorkingSection } from "@/features/chat/messages/activity/working-section"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UserMessageRow } from "@/features/chat/messages/rows/user-message-row"
+import type { AttachmentScope } from "@/features/chat/composer/attachments/attachment-url"
 import { AssistantMessageRow } from "@/features/chat/messages/rows/assistant-message-row"
 import { getThreadPanelKey, useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 
@@ -30,6 +31,7 @@ const EMPTY_PARTS: WorkSectionPart[] = []
 
 interface MessageListProps {
   threadId: string
+  attachmentScope?: AttachmentScope
   isLoading: boolean
   viewportRef: RefObject<HTMLDivElement | null>
   quoteRequest: AssistantQuote | null
@@ -37,6 +39,7 @@ interface MessageListProps {
 
 export const MessageList = memo(function MessageList({
   threadId,
+  attachmentScope,
   isLoading,
   viewportRef,
   quoteRequest,
@@ -47,6 +50,7 @@ export const MessageList = memo(function MessageList({
     currentThreadId,
     currentThreadSpace,
     currentThreadCheckpoints,
+    activeRunId,
     activeRunThreadId,
     editAndResendMessage,
     deleteMessagePair,
@@ -58,6 +62,7 @@ export const MessageList = memo(function MessageList({
     currentThreadId: state.currentThread?.id,
     currentThreadSpace: state.currentThread?.space,
     currentThreadCheckpoints: state.currentThread?.checkpoints,
+    activeRunId: state.activeRunId,
     activeRunThreadId: state.activeRunThreadId,
     editAndResendMessage: state.editAndResendMessage,
     deleteMessagePair: state.deleteMessagePair,
@@ -72,9 +77,14 @@ export const MessageList = memo(function MessageList({
   const handleOpenAttachment = useCallback(
     (fileId: string, name: string) => {
       const panelKey = getThreadPanelKey(currentThreadId, currentThreadSpace ?? "chat")
-      openFile(panelKey, name, { source: "indexed", fileId })
+      openFile(panelKey, name, {
+        source: "indexed",
+        fileId,
+        attachmentThreadId: attachmentScope?.threadId,
+        attachmentDraftId: attachmentScope?.draftId,
+      })
     },
-    [currentThreadId, currentThreadSpace, openFile]
+    [attachmentScope, currentThreadId, currentThreadSpace, openFile]
   )
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
@@ -217,6 +227,14 @@ export const MessageList = memo(function MessageList({
                   onCopy={handleCopy}
                   onDelete={deleteMessagePair}
                   onOpenAttachment={handleOpenAttachment}
+                  attachmentScope={attachmentScope}
+                  attachmentsPending={
+                    Boolean(attachmentScope?.threadId) &&
+                    activeRunId === "starting" &&
+                    activeRunThreadId === threadId &&
+                    index === messages.length - 2 &&
+                    !messages[index + 1]?.runId
+                  }
                 />
               )
             }

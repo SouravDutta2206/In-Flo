@@ -12,6 +12,12 @@ import {
   updateAgentSession,
 } from "@/server/db"
 import { BUILTIN_AGENT_ID } from "@/server/agent/backend"
+import {
+  formatImageCompactionPlaceholder,
+  formatImageOmittedPlaceholder,
+  isPersistedImageRefBlock,
+  reconstructImageRefsFromMessageParts,
+} from "@/server/agent/builtin/builtin-attachments"
 import { getRunManager } from "@/server/agent/runs/run-manager"
 import { truncateKeepEnds } from "@/server/agent/turns/turn-formatting"
 import { summarizeToolArgs } from "@/server/agent/builtin/tool-assembly"
@@ -38,8 +44,11 @@ const joinTextBlocks = (content: unknown): string =>
     ? content
     : Array.isArray(content)
       ? content
-          .filter((b): b is { type: "text"; text: string } => b?.type === "text")
-          .map((b) => b.text)
+          .flatMap((b) => {
+            if (isPersistedImageRefBlock(b)) return [formatImageCompactionPlaceholder(b)]
+            if (b?.type === "image") return ["[Attached image]"]
+            return b?.type === "text" ? [b.text] : []
+          })
           .join("\n")
       : ""
 
@@ -58,12 +67,37 @@ function summarizeAssistantFallbackText(parts: MessagePart[] | undefined): strin
     : ""
 }
 
-export function convertHistoryToPiMessages(history: AgentMessage[]): PiMessage[] {
+export function convertHistoryToPiMessages(
+  history: AgentMessage[],
+  attachmentThreadId?: string | null
+): PiMessage[] {
   const out: PiMessage[] = []
   for (const m of history) {
     const ts = new Date(m.createdAt).getTime() || Date.now()
-    if (m.role === "user" && m.content?.trim()) {
-      out.push({ role: "user", content: expandComposerCitations(m.content), timestamp: ts })
+    if (m.role === "user") {
+      const images = Array.isArray(m.parts)
+        ? m.parts.filter(
+            (part): part is Extract<MessagePart, { type: "attachment" }> =>
+              part?.type === "attachment" && part.kind === "image" && typeof part.name === "string"
+          )
+        : []
+      if (images.length) {
+        const refs = reconstructImageRefsFromMessageParts(images, attachmentThreadId)
+        const imageBlocks = images.map(
+          (part) =>
+            refs.find((ref) => ref.fileId === part.fileId) ?? {
+              type: "text",
+              text: formatImageOmittedPlaceholder(part),
+            }
+        )
+        out.push({
+          role: "user",
+          content: [{ type: "text", text: expandComposerCitations(m.content) }, ...imageBlocks],
+          timestamp: ts,
+        } as unknown as PiMessage)
+      } else if (m.content?.trim()) {
+        out.push({ role: "user", content: expandComposerCitations(m.content), timestamp: ts })
+      }
     } else if (m.role === "assistant") {
       const text = m.content?.trim() ? m.content : summarizeAssistantFallbackText(m.parts)
       if (text) {
@@ -179,7 +213,8 @@ export interface CompactionContext {
 export function loadBuiltinTranscriptMessages(
   transcriptJson: string | null,
   priorMessages: AgentMessage[],
-  latestCompaction: CompactionContext | string | null
+  latestCompaction: CompactionContext | string | null,
+  attachmentThreadId?: string | null
 ): PiMessage[] {
   if (transcriptJson) {
     try {
@@ -198,7 +233,7 @@ export function loadBuiltinTranscriptMessages(
       : latestCompaction?.summaryText?.trim()
         ? latestCompaction
         : null
-  if (!compaction) return convertHistoryToPiMessages(priorMessages)
+  if (!compaction) return convertHistoryToPiMessages(priorMessages, attachmentThreadId)
 
   let retainedMessages: AgentMessage[] | null = null
   if (compaction.compactedThroughMessageId) {
@@ -220,8 +255,8 @@ export function loadBuiltinTranscriptMessages(
   }
   const tail =
     retainedMessages !== null
-      ? convertHistoryToPiMessages(retainedMessages)
-      : convertHistoryToPiMessages(priorMessages).slice(-KEEP_RECENT_TURNS_ON_COMPACT * 2)
+      ? convertHistoryToPiMessages(retainedMessages, attachmentThreadId)
+      : convertHistoryToPiMessages(priorMessages, attachmentThreadId).slice(-KEEP_RECENT_TURNS_ON_COMPACT * 2)
   return [
     {
       role: "user",
@@ -323,7 +358,8 @@ export async function runEpochCompaction(opts: {
     loadBuiltinTranscriptMessages(
       session.builtinTranscriptJson,
       (thread.messages || []).filter((m) => !cleared || (m.runOrdinal ?? 0) > cleared),
-      null
+      null,
+      opts.threadId
     )
   const existingSummary = extractExistingCompactionSummary(allPi[0])
   const realPi = existingSummary !== null ? allPi.slice(1) : allPi

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { BUILTIN_AGENT_ID } from "@/server/agent/backend"
+import { isBuiltinAttachmentValidationError } from "@/server/agent/builtin/builtin-attachments"
 import { getRunManager } from "@/server/agent/runs/run-manager"
 import {
   chatDocumentMetaToAttachment,
@@ -147,6 +148,9 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
 
     return streamLiveRunSse(dispatchResult.liveRun, 0, req.signal)
   } catch (err) {
+    if (isBuiltinAttachmentValidationError(err)) {
+      return NextResponse.json({ error: err.message }, { status: err.status })
+    }
     return jsonError(err, "Failed to start run", 400)
   }
 }

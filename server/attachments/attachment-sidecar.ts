@@ -207,3 +207,28 @@ export function sweepOrphanedAttachmentFiles(knownFileIds: ReadonlySet<string>):
   }
   return removed
 }
+
+export function getImageAttachmentDiskPath(fileId: string, storageExt: string): string {
+  const safeExt = normalizeStorageExt(storageExt)
+  if (!safeExt) throw new Error("Invalid image storage extension")
+  return path.join(getAttachmentDir(fileId), `original${safeExt}`)
+}
+
+export function writeImageAttachmentFile(fileId: string, storageExt: string, buffer: Buffer): string {
+  const target = getImageAttachmentDiskPath(fileId, storageExt)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  writeFileAtomic(target, buffer)
+  return target
+}
+
+export function readImageAttachmentBytes(
+  fileId: string,
+  storageExt: string | null | undefined
+): Buffer | null {
+  if (!storageExt) return null
+  try {
+    return fs.readFileSync(getImageAttachmentDiskPath(fileId, storageExt))
+  } catch {
+    return null
+  }
+}

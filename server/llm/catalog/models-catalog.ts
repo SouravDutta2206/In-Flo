@@ -335,14 +335,11 @@ const PROVIDER_SPECS: ProviderFetchSpec[] = [
       ((json.data || []) as Array<{ id: string; context_window?: number }>)
         .filter((m) => !m.id.toLowerCase().includes("whisper") && !m.id.toLowerCase().includes("tts"))
         .map((m) => {
-          const l = m.id.toLowerCase()
-          const isVision = l.includes("vision") || l.includes("scout") || l.includes("llava")
           return enrichLiveModel({
             provider: "groq",
             devProvider: "groq",
             modelId: m.id,
             fallbackName: formatModelIdTitle(m.id),
-            fallbackInput: isVision ? ["text", "image"] : ["text"],
             fallbackContext: m.context_window,
             devCatalog,
           })
@@ -363,15 +360,11 @@ const PROVIDER_SPECS: ProviderFetchSpec[] = [
       const live = ((json.data || []) as Array<{ id: string }>)
         .filter((m) => !NVIDIA_BLOCKED.some((kw) => m.id.toLowerCase().includes(kw)))
         .map((m) => {
-          const l = m.id.toLowerCase()
-          const isVision =
-            l.includes("-vl-") || l.includes("vision") || l.includes("omni") || l.includes("gemma-3")
           return enrichLiveModel({
             provider: "nvidia",
             devProvider: "nvidia",
             modelId: m.id,
             fallbackName: formatModelIdTitle(m.id),
-            fallbackInput: isVision ? ["text", "image"] : ["text"],
             devCatalog,
           })
         })

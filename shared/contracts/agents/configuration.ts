@@ -11,6 +11,7 @@ export type ApprovalDecision = "allow" | "allow-thread" | "deny"
 export type CacheRetention = "short" | "long" | "none"
 
 export interface AgentCapabilities {
+  supportsImagePrompts?: boolean
   supportsPersistentSession: boolean
   supportsNativeResume: boolean
   supportsSessionLoad: boolean
@@ -27,7 +28,13 @@ export interface AcpConfigOption {
   name: string
   category?: "model" | "mode" | "thought_level" | string
   currentValue: string
-  options: Array<{ value: string; name: string; description?: string }>
+  options: Array<{
+    value: string
+    name: string
+    description?: string
+    /** Absent when the model's image input support is unknown. */
+    supportsImage?: boolean
+  }>
 }
 
 export interface AgentSlashCommand {

@@ -108,6 +108,8 @@ export function FilePreviewPanel({
     bankId,
     filename,
     fileId,
+    attachmentThreadId,
+    attachmentDraftId,
   } = surface.kind === "file" ? surface : {}
   const refreshTick = useRightPanelStore((s) => s.refreshTick)
   const setSurfaceDirty = useRightPanelStore((s) => s.setSurfaceDirty)
@@ -214,7 +216,10 @@ export function FilePreviewPanel({
       try {
         let url = ""
         if (source === "indexed" && fileId) {
-          url = `/api/files/${encodeURIComponent(fileId)}`
+          const scope = new URLSearchParams()
+          if (attachmentThreadId) scope.set("threadId", attachmentThreadId)
+          else if (attachmentDraftId) scope.set("draftId", attachmentDraftId)
+          url = `/api/files/${encodeURIComponent(fileId)}${scope.size > 0 ? `?${scope}` : ""}`
         } else if (source === "bank" && bankId && filename) {
           url = `/api/document-banks/${encodeURIComponent(bankId)}/files/${encodeURIComponent(filename)}`
         } else if (workspaceRoot) {
@@ -277,7 +282,17 @@ export function FilePreviewPanel({
         }
       }
     },
-    [workspaceRoot, relativePath, source, bankId, filename, fileId, isIndexedFile]
+    [
+      workspaceRoot,
+      relativePath,
+      source,
+      bankId,
+      filename,
+      fileId,
+      attachmentThreadId,
+      attachmentDraftId,
+      isIndexedFile,
+    ]
   )
 
   // Initial load and manual refresh

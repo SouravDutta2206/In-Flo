@@ -19,6 +19,8 @@ export type RightPanelSurface =
       bankId?: string
       filename?: string
       fileId?: string
+      attachmentThreadId?: string
+      attachmentDraftId?: string
     }
   | { id: "diff"; kind: "diff" }
   | { id: "document-banks"; kind: "document-banks" }
@@ -38,6 +40,8 @@ export interface OpenFileOptions {
   bankId?: string
   filename?: string
   fileId?: string
+  attachmentThreadId?: string
+  attachmentDraftId?: string
 }
 
 interface RightPanelStoreState {
@@ -49,6 +53,7 @@ interface RightPanelStoreState {
   banksRefreshTick: number
   dirtySurfaceIds: Record<string, boolean>
   moveDraftPanelToThread: (space: WorkspaceSpace, threadId: string) => void
+  promoteAttachmentPreviews: (threadId: string, fileIds: readonly string[]) => void
   removeThreadPanel: (threadId: string) => void
   openSurface: (threadKey: string, surface: RightPanelSurface) => void
   openFile: (threadKey: string, relativePath: string, options?: OpenFileOptions) => void
@@ -105,8 +110,33 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) => {
           const draftKey = getThreadPanelKey(null, space)
           const { [draftKey]: draft, ...byThread } = state.byThread
+          // Creating the thread moves its tabs. The attachment owner changes when dispatch commits.
           return draft ? { byThread: { ...byThread, [getThreadPanelKey(threadId, space)]: draft } } : state
         }),
+
+      promoteAttachmentPreviews: (threadId, fileIds) => {
+        if (fileIds.length === 0) return
+        const promotedIds = new Set(fileIds)
+        set((state) => {
+          let byThread = state.byThread
+          for (const [key, panel] of Object.entries(state.byThread)) {
+            const surfaces = panel.surfaces.map((surface) =>
+              surface.kind === "file" &&
+              surface.source === "indexed" &&
+              surface.attachmentDraftId &&
+              surface.fileId &&
+              promotedIds.has(surface.fileId)
+                ? { ...surface, attachmentThreadId: threadId, attachmentDraftId: undefined }
+                : surface
+            )
+            if (surfaces.some((surface, index) => surface !== panel.surfaces[index])) {
+              if (byThread === state.byThread) byThread = { ...byThread }
+              byThread[key] = { ...panel, surfaces }
+            }
+          }
+          return byThread === state.byThread ? state : { byThread }
+        })
+      },
 
       removeThreadPanel: (threadId) =>
         set((state) => {
@@ -168,6 +198,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           ...(options.bankId ? { bankId: options.bankId } : {}),
           ...(options.filename ? { filename: options.filename } : {}),
           ...(options.fileId ? { fileId: options.fileId } : {}),
+          ...(options.attachmentThreadId ? { attachmentThreadId: options.attachmentThreadId } : {}),
+          ...(options.attachmentDraftId ? { attachmentDraftId: options.attachmentDraftId } : {}),
         }
 
         set((state) => {

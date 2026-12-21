@@ -1,3 +1,5 @@
+import { MAX_RAW_IMAGE_UPLOAD_BYTES, type AttachmentKind } from "@/shared/contracts/attachments"
+import { isSupportedImageFilename } from "@/shared/documents/chat-attachment-policy"
 import { NextRequest, NextResponse } from "next/server"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
 import { AgentAuthError } from "@/server/agent/auth/flow/auth-flow"
@@ -52,6 +54,36 @@ export async function parseDocumentUpload(req: NextRequest): Promise<ParsedDocum
     }
   }
   return { ok: true, file, filename: file.name, buffer: Buffer.from(await file.arrayBuffer()), formData }
+}
+
+export async function parseChatAttachmentUpload(req: NextRequest): Promise<
+  | {
+      ok: true
+      kind: AttachmentKind
+      file: File
+      filename: string
+      mimeType: string
+      buffer: Buffer
+      formData: FormData
+    }
+  | { ok: false; response: NextResponse }
+> {
+  const formData = await req.formData()
+  const file = formData.get("file")
+  if (!(file instanceof File))
+    return { ok: false, response: NextResponse.json({ error: "File is required" }, { status: 400 }) }
+  const filename = file.name
+  const mimeType = file.type
+  const image = isSupportedImageFilename(filename)
+  if (!image && !isSupportedDocumentFilename(filename))
+    return { ok: false, response: NextResponse.json({ error: "Unsupported file type." }, { status: 400 }) }
+  const kind: AttachmentKind = image ? "image" : "document"
+  if (kind === "image" && file.size > MAX_RAW_IMAGE_UPLOAD_BYTES)
+    return {
+      ok: false,
+      response: NextResponse.json({ error: "Image exceeds the 20 MB upload limit." }, { status: 413 }),
+    }
+  return { ok: true, kind, file, filename, mimeType, buffer: Buffer.from(await file.arrayBuffer()), formData }
 }
 
 export const queueSnapshotResponse = (threadId: string, extra?: Record<string, unknown>): NextResponse =>

@@ -8,7 +8,11 @@ import {
 } from "@/server/db"
 import { verifyAcpSession } from "@/server/agent/acp/connection/acp-connection"
 import { enrichCodexSlashCommands } from "@/server/agent/acp/configuration/codex-skills"
-import { normalizeConfigOptions, parseAcpCapabilities } from "@/server/agent/acp/configuration/config-options"
+import {
+  enrichAcpConfigOptionsVision,
+  normalizeConfigOptions,
+  parseAcpCapabilities,
+} from "@/server/agent/acp/configuration/config-options"
 import { isCodexAgent } from "@/shared/chat/slash-commands"
 import { buildDriverLaunchSpec } from "@/server/agent/acp/processes/process-manager"
 import { execCrossPlatform } from "@/server/agent/acp/processes/process-utils"
@@ -187,7 +191,10 @@ export async function probeExternalAgentActive(
       clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
     })
 
-    const configOptions = normalizeConfigOptions(sessionRes)
+    const configOptions = await enrichAcpConfigOptionsVision(
+      freshAgent.authDriver,
+      normalizeConfigOptions(sessionRes)
+    )
     const modeOpt = configOptions.find((o) => o.category === "mode" || o.id === "mode")
     const modelOpt = configOptions.find((o) => o.category === "model" || o.id === "model")
     const updated = updateExternalAgent(agentId, {

@@ -34,6 +34,8 @@ const OLLAMA_CAPABILITY_INPUT_MAP: Record<string, string> = {
 
 export interface OllamaModelMetadata {
   modelId: string
+  /** False when /api/show did not report model capabilities. */
+  probed?: boolean
   supportsThinking: boolean
   supportsTools: boolean
   supportsVision: boolean
@@ -86,6 +88,7 @@ export async function fetchOllamaModelMetadata(
   const cached = getCachedOllamaModelMetadata(cleanBase, modelId)
   if (cached) return cached
 
+  let probed = false
   let supportsThinking = fallbackThinking,
     supportsTools = true,
     supportsVision = false
@@ -100,14 +103,19 @@ export async function fetchOllamaModelMetadata(
       signal: AbortSignal.timeout(3000),
     })
     if (res.ok) {
-      const info = (await res.json()) as { capabilities?: string[]; model_info?: Record<string, unknown> }
-      if (Array.isArray(info.capabilities) && info.capabilities.length > 0) {
+      const info = (await res.json()) as {
+        capabilities?: string[]
+        model_info?: Record<string, unknown>
+        error?: unknown
+      }
+      if (!info.error && Array.isArray(info.capabilities) && info.capabilities.length > 0) {
         const lower = info.capabilities.map((c) => c.toLowerCase())
         const mapped = lower.map((c) => OLLAMA_CAPABILITY_INPUT_MAP[c]).filter(Boolean)
         if (mapped.length > 0) inputModalities = Array.from(new Set(mapped))
         supportsThinking = lower.some((c) => c.includes("think")) || fallbackThinking
         supportsTools = lower.includes("tools")
         supportsVision = lower.includes("vision")
+        probed = true
       }
       maxContextWindow = extractOllamaContextLength(info.model_info) ?? maxContextWindow
     }
@@ -117,6 +125,7 @@ export async function fetchOllamaModelMetadata(
 
   const meta: OllamaModelMetadata = {
     modelId,
+    probed,
     supportsThinking,
     supportsTools,
     supportsVision,

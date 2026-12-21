@@ -1,15 +1,36 @@
 "use client"
 
 import * as React from "react"
-import { ChevronRight, Loader2, Paperclip, X } from "lucide-react"
+import { ChevronRight, ImageIcon, Loader2, Paperclip, X } from "lucide-react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { FileEntryIcon } from "@/components/files/file-entry-icon"
 import { cn } from "@/lib/utils"
 import { formatTokens } from "@/shared/formatting/numbers"
-import type { UploadedFileContext } from "@/shared/contracts/documents"
+import { formatAttachmentSize, isImageAttachment } from "@/shared/documents/chat-attachment-policy"
+import type { StagedAttachment, UploadingAttachment } from "./use-attachments"
 
 const MAX_INLINE_ATTACHMENTS = 3
+
+function ImageThumb({ src, alt }: { src?: string; alt: string }) {
+  const [failed, setFailed] = React.useState(false)
+  React.useEffect(() => setFailed(false), [src])
+
+  const frame = "h-6 w-6 shrink-0 rounded border border-[#343434] bg-[#1a1a1a]"
+  return failed || !src ? (
+    <span className={cn(frame, "inline-flex items-center justify-center")} aria-hidden="true">
+      <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
+    </span>
+  ) : (
+    <img
+      key={src}
+      src={src}
+      alt={alt}
+      className={cn(frame, "object-cover")}
+      onError={() => setFailed(true)}
+    />
+  )
+}
 
 /**
  * T3 Code ComposerAttachButton:
@@ -48,7 +69,7 @@ export function ComposerAttachButton({
           </button>
         </TooltipTrigger>
         <TooltipContent side="top" className="text-xs">
-          Attach files (PDF, Markdown, TXT, code)
+          Attach images or files (PDF, Office, Markdown, code)
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
@@ -58,23 +79,30 @@ export function ComposerAttachButton({
 /**
  * T3 Code ComposerAttachmentFileList:
  * Clean inline file rows inside the composer body above the prompt editor.
- * Shows up to 3 documents inline; with more than 3, collapses into an expandable
+ * Shows up to 3 attachments inline. With more than 3, collapses into an expandable
  * bounded scrollable list so the composer window height stays limited.
  */
 export function ComposerAttachmentFileList({
   files,
   uploadingNames = [],
+  uploadingItems,
+  getImageThumbUrl,
   onOpen,
   onRemove,
   onClearAll,
 }: {
-  files: UploadedFileContext[]
+  files: StagedAttachment[]
   uploadingNames?: string[]
-  onOpen: (file: UploadedFileContext) => void
-  onRemove: (file: UploadedFileContext) => void
+  uploadingItems?: UploadingAttachment[]
+  getImageThumbUrl?: (file: StagedAttachment) => string | undefined
+  onOpen: (file: StagedAttachment) => void
+  onRemove: (file: StagedAttachment) => void
   onClearAll?: () => void
 }) {
-  const totalCount = files.length + uploadingNames.length
+  const uploads: UploadingAttachment[] =
+    uploadingItems ??
+    uploadingNames.map((name, index) => ({ id: `uploading-${index}`, name, kind: "document" }))
+  const totalCount = files.length + uploads.length
   const isCollapsible = totalCount > MAX_INLINE_ATTACHMENTS
   const [isExpanded, setIsExpanded] = React.useState(false)
 
@@ -86,61 +114,104 @@ export function ComposerAttachmentFileList({
 
   if (totalCount === 0) return null
 
-  const totalTokens = files.reduce((sum, file) => sum + (file.tokens ?? 0), 0)
-  const totalPages = files.reduce((sum, file) => sum + (file.pageCount ?? 0), 0)
-  const totalChunks = files.reduce((sum, file) => sum + (file.chunks ?? 0), 0)
-  const countSummary = totalPages > 0 ? `${totalPages}p` : `${totalChunks} chunks`
-
-  const summaryMeta =
-    uploadingNames.length > 0
-      ? files.length > 0
-        ? `${formatTokens(totalTokens)} tokens · Processing ${uploadingNames.length}…`
-        : `Processing ${uploadingNames.length}…`
-      : `${formatTokens(totalTokens)} tokens · ${countSummary}`
+  const images = files.filter(isImageAttachment)
+  const documents = files.filter((file) => !isImageAttachment(file))
+  const imageCount = images.length + uploads.filter(isImageAttachment).length
+  const summaryLabel =
+    imageCount === totalCount
+      ? `${totalCount} images attached`
+      : imageCount === 0
+        ? `${totalCount} documents attached`
+        : `${totalCount} attachments`
+  const summary = []
+  if (documents.length > 0) {
+    const tokens = documents.reduce((sum, file) => sum + (file.tokens ?? 0), 0)
+    const pages = documents.reduce((sum, file) => sum + (file.pageCount ?? 0), 0)
+    const chunks = documents.reduce((sum, file) => sum + (file.chunks ?? 0), 0)
+    summary.push(`${formatTokens(tokens)} tokens`, pages > 0 ? `${pages}p` : `${chunks} chunks`)
+  }
+  if (images.length > 0) {
+    const bytes = images.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
+    if (imageCount !== totalCount) summary.push(`${images.length} image${images.length === 1 ? "" : "s"}`)
+    if (bytes > 0) summary.push(formatAttachmentSize(bytes))
+  }
+  if (uploads.length > 0) summary.push(`Processing ${uploads.length}…`)
 
   const rows = (
     <>
-      {files.map((file) => (
-        <div
-          key={file.id}
-          className="group flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-sm text-foreground transition-colors hover:bg-accent/50"
-        >
-          <button
-            type="button"
-            onClick={() => onOpen(file)}
-            aria-label={`Open attachment: ${file.name}`}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-current"
+      {files.map((file) => {
+        const isImage = isImageAttachment(file)
+        const imageMeta = [
+          file.sizeBytes != null ? formatAttachmentSize(file.sizeBytes) : "",
+          file.width && file.height ? `${file.width}×${file.height}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+        return (
+          <div
+            key={file.id}
+            className="group flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-sm text-foreground transition-colors hover:bg-accent/50"
           >
-            <FileEntryIcon pathValue={file.name} kind="file" className="h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-xs font-medium" title={file.name}>
-              {file.name}
-            </span>
-            <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
-              {formatTokens(file.tokens)} tokens ·{" "}
-              {typeof file.pageCount === "number" && file.pageCount > 0
-                ? `${file.pageCount}p`
-                : `${file.chunks} chunks`}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onRemove(file)}
-            aria-label={`Remove ${file.name}`}
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
-      ))}
+            <button
+              type="button"
+              onClick={() => onOpen(file)}
+              aria-label={`Open attachment: ${file.name}`}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-current"
+            >
+              {isImage ? (
+                <ImageThumb src={getImageThumbUrl?.(file)} alt={file.name} />
+              ) : (
+                <FileEntryIcon pathValue={file.name} kind="file" className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="min-w-0 flex-1 truncate text-xs font-medium" title={file.name}>
+                {file.name}
+              </span>
+              <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
+                {isImage ? (
+                  imageMeta
+                ) : (
+                  <>
+                    {formatTokens(file.tokens)} tokens ·{" "}
+                    {typeof file.pageCount === "number" && file.pageCount > 0
+                      ? `${file.pageCount}p`
+                      : `${file.chunks} chunks`}
+                  </>
+                )}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onRemove(file)}
+              aria-label={`Remove ${file.name}`}
+              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )
+      })}
 
-      {uploadingNames.map((name, idx) => (
+      {uploads.map((item) => (
         <div
-          key={`uploading-${name}-${idx}`}
+          key={item.id}
           className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-xs text-muted-foreground"
         >
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" />
-          <span className="min-w-0 flex-1 truncate">{name}</span>
-          <span className="shrink-0 text-2xs text-secondary-label">Processing…</span>
+          {item.kind === "image" ? (
+            <ImageThumb src={item.previewUrl} alt={item.name} />
+          ) : (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" aria-hidden="true" />
+          )}
+          <span className="min-w-0 flex-1 truncate">{item.name}</span>
+          <span className="flex shrink-0 items-center gap-1 text-2xs text-secondary-label">
+            {item.kind === "image" ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin text-info" aria-hidden="true" />
+                Uploading…
+              </>
+            ) : (
+              "Extracting…"
+            )}
+          </span>
         </div>
       ))}
     </>
@@ -168,13 +239,13 @@ export function ComposerAttachmentFileList({
               )}
               aria-hidden="true"
             />
-            {uploadingNames.length > 0 ? (
+            {uploads.length > 0 ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" aria-hidden="true" />
             ) : (
               <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             )}
-            <span className="truncate font-medium">{totalCount} documents attached</span>
-            <span className="shrink-0 text-2xs tabular-nums text-secondary-label">{summaryMeta}</span>
+            <span className="truncate font-medium">{summaryLabel}</span>
+            <span className="shrink-0 text-2xs tabular-nums text-secondary-label">{summary.join(" · ")}</span>
           </CollapsibleTrigger>
 
           {files.length > 0 && onClearAll && (
