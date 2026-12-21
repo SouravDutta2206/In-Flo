@@ -15,7 +15,7 @@ export interface WorkSummaryResult {
 }
 
 const TOOL_ACTION_RULES: ReadonlyArray<readonly [ToolGroupAction, RegExp]> = [
-  ["read", /read|view_file|get_file|^cat$/],
+  ["read", /read|view_file|view_image|get_file|^cat$/],
   ["edit", /write|edit|patch|replace|create_file|delete_file|str_replace/],
   ["command", /run|exec|bash|shell|terminal|command/],
   ["browser", /browser|preview_|playwright|puppeteer/],

@@ -142,7 +142,7 @@ test("vision to text to vision hydration preserves immutable canonical refs and 
   assert.deepEqual(text.providerMessages, [
     {
       role: "user",
-      content: [{ type: "text", text: "[Attached image: history.png (20x12) — omitted]" }],
+      content: [{ type: "text", text: `[Attached image: history.png (20x12, id: ${file.id}) — omitted]` }],
       timestamp: 1,
     },
   ])
@@ -183,7 +183,7 @@ test("hydration favors the newest five user turns and reserves current and steer
         content: [
           i >= files.length - expected
             ? built.imageBlocks[i]
-            : { type: "text", text: `[Attached image: ${file.name} (20x12) — omitted]` },
+            : { type: "text", text: `[Attached image: ${file.name} (20x12, id: ${file.id}) — omitted]` },
         ],
       }))
     )
@@ -232,7 +232,7 @@ test("a removed image hydrates as an omitted placeholder without consuming budge
     providerMessages: [
       {
         role: "user",
-        content: [{ type: "text", text: "[Attached image: removed.png (20x12) — omitted]" }],
+        content: [{ type: "text", text: `[Attached image: removed.png (20x12, id: ${file.id}) — omitted]` }],
         timestamp: 1,
       },
     ],
@@ -489,5 +489,12 @@ test("consecutive real Built-in turns persist each user image once across vision
     users.map((messages) => messages.map(({ images }) => images)),
     [[[data]], [undefined, undefined], [[data], undefined, [data]]]
   )
-  assert.match(users[1][0].content, /\[Attached image: first\.png \(20x12\) — omitted\]/)
+  assert.match(
+    users[0][0].content,
+    new RegExp(`<attached_images>[\\s\\S]*<image id="${first.id}" name="first\\.png" dimensions="20x12" />`)
+  )
+  assert.match(
+    users[1][0].content,
+    new RegExp(`\\[Attached image: first\\.png \\(20x12, id: ${first.id}\\) — omitted\\]`)
+  )
 })

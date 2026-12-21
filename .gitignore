@@ -44,3 +44,4 @@ scripts/run-electron-prod.mjs
 /test-results/
 /playwright-report/
 AGENTS.md
+/scripts/examples/

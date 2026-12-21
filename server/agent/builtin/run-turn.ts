@@ -20,7 +20,7 @@ import {
 import { BUILTIN_AGENT_ID, type TurnExecutionResult, type TurnStartInput } from "@/server/agent/backend"
 import {
   buildBuiltinImageBlocks,
-  formatAttachedImagesLine,
+  formatAttachedImagesXml,
   formatImageOmittedPlaceholder,
   hydrateBuiltinTranscriptImages,
   mergeAndSanitizeBuiltinTranscript,
@@ -560,6 +560,10 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     if (citations.hasAny()) emit({ type: "sources", sources: citations.getAll() })
 
     const tools = assembleBuiltinTools({
+      threadId,
+      ephemeral,
+      ephemeralDraftId: ephemeral ? threadId : undefined,
+      modelSupportsImages: Boolean(model.input?.includes("image")),
       space,
       runId,
       workspacePath,
@@ -649,6 +653,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       enabledToolGroups,
       model: modelId,
       reasoningEffort: effectiveThinkingLevel,
+      modelSupportsImages: Boolean(model.input?.includes("image")),
     })
 
     // Volatile per-turn context at tail of current user message (never in systemPrompt!)
@@ -659,7 +664,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         `Active Document Banks: ${selectedDocumentBanks.map((b) => `${b.name} (id: ${b.id})`).join(", ")}`
       )
     }
-    if (currentTurnImages.length > 0) dynamicTurnMeta.push(formatAttachedImagesLine(currentTurnImages))
+    if (currentTurnImages.length > 0) dynamicTurnMeta.push(formatAttachedImagesXml(currentTurnImages))
     if (initialActiveDocs.length > 0) {
       if (attachmentMode === "tools") {
         dynamicTurnMeta.push(...initialActiveDocs.map(formatAttachedDocumentTag), TOOLS_ATTACHMENT_GUIDANCE)
@@ -905,7 +910,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
               : ""
           if (citations.hasAny()) emit({ type: "sources", sources: citations.getAll() })
           const imageLine = built.imageBlocks.length
-            ? formatAttachedImagesLine(promotedSteerImages)
+            ? formatAttachedImagesXml(promotedSteerImages)
             : omittedSteerImageNotes.join("\n")
           const prefix = [imageLine, toolDelta, selected, rag, directBlock].filter(Boolean).join("\n")
           const finalSteerText = prefix

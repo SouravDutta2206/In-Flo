@@ -64,22 +64,48 @@ export function isPersistedImageRefBlock(block: unknown): block is PersistedImag
   )
 }
 
-type ImageLabel = Pick<UploadedFileContext, "name" | "width" | "height">
+type ImageLabel = Pick<UploadedFileContext, "name" | "width" | "height"> & {
+  id?: string
+  fileId?: string
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\r", "&#13;")
+    .replaceAll("\n", "&#10;")
+    .replaceAll("\t", "&#9;")
+}
 
 function imageLabel({ name, width, height }: ImageLabel): string {
   return width && height ? `${name} (${width}x${height})` : name
 }
 
 export function formatImageOmittedPlaceholder(ref: ImageLabel): string {
-  return `[Attached image: ${imageLabel(ref)} — omitted]`
+  const fileId = ref.fileId ?? ref.id
+  const metaParts: string[] = []
+  if (ref.width && ref.height) metaParts.push(`${ref.width}x${ref.height}`)
+  if (fileId) metaParts.push(`id: ${fileId}`)
+  const suffix = metaParts.length > 0 ? ` (${metaParts.join(", ")})` : ""
+  return `[Attached image: ${ref.name}${suffix} — omitted]`
 }
 
 export function formatImageCompactionPlaceholder(ref: ImageLabel): string {
   return `[Attached image: ${imageLabel(ref)}]`
 }
 
-export function formatAttachedImagesLine(images: ReadonlyArray<ImageLabel>): string {
-  return `Attached images: ${images.map(imageLabel).join(", ")}`
+export function formatAttachedImagesXml(
+  images: ReadonlyArray<Pick<UploadedFileContext, "id" | "name" | "width" | "height">>
+): string {
+  const lines = images.map(({ id, name, width, height }) => {
+    const dimensions = width && width > 0 && height && height > 0 ? ` dimensions="${width}x${height}"` : ""
+    return `  <image id="${escapeXmlAttr(id)}" name="${escapeXmlAttr(name)}"${dimensions} />`
+  })
+  return ["<attached_images>", ...lines, "</attached_images>"].join("\n")
 }
 
 export async function doesBuiltinModelSupportImages(provider: string, modelId: string): Promise<boolean> {

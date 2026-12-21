@@ -57,7 +57,12 @@ export function formatToolActionLabel(
 
   if (cat === "read") {
     const verb = inProgress ? "Reading" : failed ? "Failed to read" : "Read"
-    return { verb, target: filePath ? getBasename(filePath) : part.name, filePath }
+    const target = filePath
+      ? getBasename(filePath)
+      : part.name === "view_image" && part.summary
+        ? part.summary
+        : part.name
+    return { verb, target, filePath }
   }
   if (cat === "edit") {
     const isWrite =

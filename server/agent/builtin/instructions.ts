@@ -83,6 +83,7 @@ export function buildBuiltinSystemPrompt(opts: {
   enabledToolGroups: ToolGroup[]
   model?: string | null
   reasoningEffort?: string | null
+  modelSupportsImages?: boolean
 }): string {
   const sections: string[] = [
     [
@@ -124,6 +125,11 @@ export function buildBuiltinSystemPrompt(opts: {
       `- **Clarifying questions (\`ask_user\`)**: When a missing user decision would materially change the result, call \`ask_user\` with 1–4 concise questions and 2–4 concrete multiple-choice options (put the recommended option first) instead of asking in plain text. Skip \`ask_user\` for trivial yes/no or easily reversible choices.`,
       `- **Inline visuals (\`html_render\`)**: When answering data with a trend or comparison, or when the user asks for a chart, diagram, or interactive visual, call \`html_render\` with a self-contained HTML/CSS/SVG/JS document (responsive, clean contrast, zero local file path dependencies; never start a server just to show a visual).`,
       `- **Thread history & organization**: Given a thread ID or asked about prior conversations, use \`thread_search\`, \`thread_list\`, or \`thread_read\` before answering. When asked to rename, pin/unpin, or archive a thread, use \`thread_organize\`.`,
+      ...(opts.modelSupportsImages
+        ? [
+            `- **Images (\`view_image\`)**: Use \`view_image\` with \`file_id\` to re-inspect an earlier thread image omitted from context${opts.space === "code" ? ", or with `path` to view an image file in the workspace" : ""}.`,
+          ]
+        : []),
       ...(opts.space === "code" ||
       opts.enabledToolGroups.includes("documents") ||
       opts.enabledToolGroups.includes("web")

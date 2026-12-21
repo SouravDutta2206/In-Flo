@@ -17,6 +17,7 @@ import { computeCodingDiffPreview, createCodingTools } from "@/server/tools/codi
 import { createGitReadTools } from "@/server/tools/git/git-tools"
 import { createHtmlRenderTool } from "@/server/tools/rendering/html-tools"
 import { createDocumentTools } from "@/server/tools/documents/document-tools"
+import { createImageViewTool } from "@/server/tools/documents/image-tools"
 import { createWebTools } from "@/server/tools/web/web-tools"
 import { createMetaTools } from "@/server/tools/shared/meta"
 import { createThreadTools } from "@/server/tools/thread/thread-tools"
@@ -66,6 +67,8 @@ export function summarizeToolArgs(name: string, args: Record<string, unknown>): 
     case "read_document":
     case "get_document_outline":
       return String(args.file_id || "")
+    case "view_image":
+      return String(args.path || args.file_id || "")
     case "web_fetch":
       return String(args.url || "").slice(0, 80)
     case "save_to_document_bank":
@@ -87,6 +90,10 @@ export function summarizeToolArgs(name: string, args: Record<string, unknown>): 
 }
 
 export interface AssembleBuiltinToolsOptions {
+  threadId: string
+  ephemeral?: boolean
+  ephemeralDraftId?: string | null
+  modelSupportsImages?: boolean
   space: WorkspaceSpace
   runId: string
   workspacePath: string | null
@@ -108,6 +115,10 @@ export interface AssembleBuiltinToolsOptions {
  */
 export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTool[] {
   const {
+    threadId,
+    ephemeral,
+    ephemeralDraftId,
+    modelSupportsImages = false,
     space,
     runId,
     workspacePath,
@@ -121,6 +132,18 @@ export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTo
   const tools: AgentTool[] = [
     ...createWebTools({ tavilyApiKey: tavilyKey, citations, onSourcesUpdated }),
     ...createDocumentTools({ selectedBankIds, attachedFiles, getAttachedFiles, citations, onSourcesUpdated }),
+    ...(modelSupportsImages
+      ? [
+          createImageViewTool({
+            threadId,
+            ephemeral,
+            ephemeralDraftId,
+            space,
+            workspacePath,
+            modelSupportsImages,
+          }),
+        ]
+      : []),
     ...createMetaTools({
       runId,
       includePlan: space === "code",
