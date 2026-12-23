@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { ArrowDown } from "lucide-react"
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
 import type { CheckpointSummary } from "@/shared/contracts/runs/status"
@@ -21,10 +21,14 @@ import { WorkingSection } from "@/features/chat/messages/activity/working-sectio
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UserMessageRow } from "@/features/chat/messages/rows/user-message-row"
 import type { AttachmentScope } from "@/features/chat/composer/attachments/attachment-url"
-import { AssistantMessageRow } from "@/features/chat/messages/rows/assistant-message-row"
+import { AssistantMessageRow, HandoffDivider } from "@/features/chat/messages/rows/assistant-message-row"
 import { getThreadPanelKey, useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 
-import type { WorkSectionPart } from "@/features/chat/messages/activity/work-summary"
+import {
+  getHandoffDividerParts,
+  isPairedTurnAssistant,
+  type WorkSectionPart,
+} from "@/features/chat/messages/activity/work-summary"
 
 const EMPTY_MESSAGES: AgentMessage[] = []
 const EMPTY_PARTS: WorkSectionPart[] = []
@@ -214,28 +218,40 @@ export const MessageList = memo(function MessageList({
             const isStreamingThis = isLast && message.role === "assistant" && isCurrentThreadGenerating
 
             if (message.role === "user") {
+              const pairedAssistant = messages[index + 1]
+              const turnHandoffDividers = isPairedTurnAssistant(message, pairedAssistant)
+                ? getHandoffDividerParts(pairedAssistant)
+                : []
               return (
-                <UserMessageRow
-                  key={message.id}
-                  message={message}
-                  isEditing={editingMessageId === message.id}
-                  isCopied={copiedMessageId === message.id}
-                  isGenerating={isCurrentThreadGenerating}
-                  onStartEdit={setEditingMessageId}
-                  onCancelEdit={cancelEdit}
-                  onSaveEdit={saveEdit}
-                  onCopy={handleCopy}
-                  onDelete={deleteMessagePair}
-                  onOpenAttachment={handleOpenAttachment}
-                  attachmentScope={attachmentScope}
-                  attachmentsPending={
-                    Boolean(attachmentScope?.threadId) &&
-                    activeRunId === "starting" &&
-                    activeRunThreadId === threadId &&
-                    index === messages.length - 2 &&
-                    !messages[index + 1]?.runId
-                  }
-                />
+                <Fragment key={message.id}>
+                  {turnHandoffDividers.map((divider, dividerIdx) => (
+                    <HandoffDivider
+                      key={`${pairedAssistant.id}-handoff-${dividerIdx}`}
+                      part={divider}
+                      className="my-2.5"
+                    />
+                  ))}
+                  <UserMessageRow
+                    message={message}
+                    isEditing={editingMessageId === message.id}
+                    isCopied={copiedMessageId === message.id}
+                    isGenerating={isCurrentThreadGenerating}
+                    onStartEdit={setEditingMessageId}
+                    onCancelEdit={cancelEdit}
+                    onSaveEdit={saveEdit}
+                    onCopy={handleCopy}
+                    onDelete={deleteMessagePair}
+                    onOpenAttachment={handleOpenAttachment}
+                    attachmentScope={attachmentScope}
+                    attachmentsPending={
+                      Boolean(attachmentScope?.threadId) &&
+                      activeRunId === "starting" &&
+                      activeRunThreadId === threadId &&
+                      index === messages.length - 2 &&
+                      !messages[index + 1]?.runId
+                    }
+                  />
+                </Fragment>
               )
             }
 
@@ -247,6 +263,7 @@ export const MessageList = memo(function MessageList({
               cp.status === "ready" &&
               !isLast
             )
+            const hideHandoffDivider = isPairedTurnAssistant(messages[index - 1], message)
 
             return (
               <AssistantMessageRow
@@ -254,6 +271,7 @@ export const MessageList = memo(function MessageList({
                 message={message}
                 isStreaming={isStreamingThis}
                 isCopied={copiedMessageId === message.id}
+                hideHandoffDivider={hideHandoffDivider}
                 canRevert={canRevertHere}
                 onRevert={handleRequestRevert}
                 onCopy={handleCopy}

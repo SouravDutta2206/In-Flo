@@ -58,6 +58,9 @@ export class TurnMessageAccumulator {
   get parts() {
     return this._parts
   }
+  get hasAssistantOutput() {
+    return this._content.length > 0 || this._parts.some((p) => p.type !== "handoff_divider")
+  }
   get hasVisibleOutput() {
     return this._parts.length > 0 || this._content.length > 0
   }

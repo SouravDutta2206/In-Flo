@@ -3,6 +3,14 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
   PanelLeft,
   PanelRight,
   Trash2,
@@ -67,6 +75,7 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
   const [mounted, setMounted] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [titleDraft, setTitleDraft] = useState("")
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
 
   useEffect(() => {
     setMounted(true)
@@ -74,6 +83,7 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
 
   useEffect(() => {
     setRenaming(false)
+    setDeleteDialogOpen(false)
   }, [currentThreadId])
 
   const { git } = useLiveWorkspaceGit(workspaceRoot)
@@ -257,7 +267,7 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
         >
           <Library className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Banks</span>
-          {selectedDocumentBanks.length > 0 && (
+          {activeSpace !== "code" && selectedDocumentBanks.length > 0 && (
             <span className="inline-flex h-4 min-w-[16px] px-1 rounded-full bg-primary text-primary-foreground text-3xs font-mono items-center justify-center">
               {selectedDocumentBanks.length}
             </span>
@@ -287,7 +297,7 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => void deleteCurrentThread()}
+            onClick={() => setDeleteDialogOpen(true)}
             title="Delete conversation"
             className="h-[29px] w-[29px] rounded-[5px] text-xs text-muted-foreground hover:text-destructive"
           >
@@ -295,6 +305,33 @@ export function ChatHeader({ toggleSidebar }: ChatHeaderProps) {
           </Button>
         )}
       </div>
+
+      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Delete conversation?</DialogTitle>
+            <DialogDescription>
+              This permanently removes &ldquo;{displayTitle}&rdquo; and its messages. This action cannot be
+              undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setDeleteDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                setDeleteDialogOpen(false)
+                void deleteCurrentThread()
+              }}
+            >
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </header>
   )
 }

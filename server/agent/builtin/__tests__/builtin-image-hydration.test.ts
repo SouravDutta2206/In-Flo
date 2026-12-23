@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
-import type { ImageContent, Message as PiMessage } from "@earendil-works/pi-ai"
+import type { ImageContent, Message as PiMessage } from "@/server/llm/types"
 import sharp from "sharp"
 import type { PersistedImageRefBlock } from "@/server/agent/builtin/builtin-attachments"
 import type { DispatchTurnParams } from "@/server/agent/runs/run-contracts"
@@ -476,10 +476,10 @@ test("consecutive real Built-in turns persist each user image once across vision
     assert.equal(result.status, "started")
     await result.liveRun.done
     assert.equal(db.listRunsForThread(threadId).at(-1)?.status, "completed")
-    const transcript = db.getAgentSession(threadId, backend.id)?.builtinTranscriptJson
-    assert.ok(transcript)
+    const session = db.getAgentSession(threadId, backend.id)!
+    const history = db.listTranscriptEntries(threadId, session.id).filter((entry) => entry.role !== "system")
+    const transcript = JSON.stringify(history)
     assert.ok(!transcript.includes(data))
-    const history = JSON.parse(transcript) as PiMessage[]
     assert.deepEqual(
       history.map(({ role }) => role),
       Array.from({ length: index }, () => ["user", "assistant"]).flat()

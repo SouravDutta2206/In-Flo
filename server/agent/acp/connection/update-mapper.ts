@@ -195,7 +195,6 @@ export function createAcpSessionUpdateHandler(
   }
 
   return (notification: unknown, normalizedCommands?: AgentSlashCommand[]) => {
-    onStreamingStarted()
     const update = (notification as { update?: Record<string, unknown> })?.update
     if (!update || typeof update !== "object") return
     const kind = String(update.sessionUpdate || "")
@@ -265,5 +264,6 @@ export function createAcpSessionUpdateHandler(
         })
       }
     }
+    if (accumulator.hasAssistantOutput) onStreamingStarted()
   }
 }

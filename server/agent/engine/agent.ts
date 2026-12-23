@@ -3,6 +3,8 @@ import {
   getCurrentSystemMessage,
   getCurrentSystemPrompt,
   toToolDeclaration,
+} from "@/server/llm/transcript-utils"
+import {
   type Api,
   type AssistantMessage,
   type CacheRetention,
@@ -14,7 +16,7 @@ import {
   type TextContent,
   type ThinkingBudgets,
   type Transport,
-} from "@earendil-works/pi-ai"
+} from "@/server/llm/types"
 import { runAgentLoop, runAgentLoopContinue } from "@/server/agent/engine/agent-loop"
 import type {
   AgentContext,
@@ -242,6 +244,12 @@ export class Agent {
     return this.activeRun?.promise ?? Promise.resolve()
   }
 
+  replaceMessages(messages: AgentMessage[]): void {
+    if (this.activeRun) throw new Error("Cannot replace messages during a run")
+    this._state.messages = messages.slice()
+    this._state.errorMessage = undefined
+  }
+
   reset(): void {
     if (this.activeRun) {
       throw new Error("Agent is already processing. Wait for completion before resetting.")
@@ -348,7 +356,11 @@ export class Agent {
       afterToolCall: this.afterToolCall,
       finishTurn: this.finishTurn,
       prepareNextTurn: this.prepareNextTurnWithContext
-        ? (context) => this.prepareNextTurnWithContext!(context, this.signal)
+        ? async (context) => {
+            const update = await this.prepareNextTurnWithContext!(context, this.signal)
+            if (update?.context) this._state.messages = update.context.messages.slice()
+            return update
+          }
         : undefined,
       convertToLlm: this.convertToLlm,
       transformContext: this.transformContext,
@@ -429,8 +441,14 @@ export class Agent {
         this._state.pendingToolCalls.delete(event.toolCallId)
         break
       case "turn_end":
-        if (event.message.role === "assistant" && event.message.errorMessage) {
-          this._state.errorMessage = event.message.errorMessage
+        if (event.message.role === "assistant") {
+          if (event.message.stopReason === "error") {
+            this._state.errorMessage = event.message.errorMessage || "Model request failed"
+          } else if (event.message.stopReason === "aborted") {
+            this._state.errorMessage = event.message.errorMessage || "Request aborted"
+          } else if (event.message.errorMessage) {
+            this._state.errorMessage = event.message.errorMessage
+          }
         }
         break
       case "agent_end":

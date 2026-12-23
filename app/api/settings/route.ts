@@ -77,8 +77,6 @@ export async function PATCH(req: NextRequest) {
         body.cacheRetention === "short" || body.cacheRetention === "long" || body.cacheRetention === "none"
           ? body.cacheRetention
           : undefined,
-      idleCompactionEnabled:
-        typeof body.idleCompactionEnabled === "boolean" ? body.idleCompactionEnabled : undefined,
       attachmentReadMode:
         body.attachmentReadMode === "auto" ||
         body.attachmentReadMode === "tools" ||

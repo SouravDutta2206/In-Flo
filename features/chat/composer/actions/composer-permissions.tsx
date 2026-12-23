@@ -163,6 +163,7 @@ export function ComposerPermissionsTab({
   const [internalOpen, setInternalOpen] = React.useState(false)
   const isOpen = open ?? internalOpen
   const setOpen = onOpenChange ?? setInternalOpen
+  const contentRef = React.useRef<HTMLDivElement>(null)
   const current = getPermissionModeOption(policy)
   const emphasized = policy !== "ask"
 
@@ -195,9 +196,17 @@ export function ComposerPermissionsTab({
       </TooltipProvider>
 
       <PopoverContent
+        ref={contentRef}
         side="top"
         align={align}
         sideOffset={8}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          const checked = contentRef.current?.querySelector<HTMLButtonElement>(
+            '[role="radio"][aria-checked="true"]'
+          )
+          checked?.focus({ preventScroll: true })
+        }}
         className="w-auto border bg-popover p-0 rounded-[8px] border-[#363636] shadow-none"
       >
         <ComposerPermissionsSection

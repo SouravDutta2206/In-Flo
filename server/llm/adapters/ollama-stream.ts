@@ -1,8 +1,12 @@
+import { transformMessages } from "@/server/llm/message-transform"
+import { estimateContextTokens } from "@/server/llm/context-estimate"
 import {
   getSystemMessageText,
   resolveTranscript,
   resolveTranscriptTools,
   toToolDeclaration,
+} from "@/server/llm/transcript-utils"
+import {
   type Api,
   type AssistantMessage,
   type ImageContent,
@@ -15,8 +19,8 @@ import {
   type Tool,
   type ToolCall,
   type TranscriptContext,
-} from "@earendil-works/pi-ai"
-import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
+} from "@/server/llm/types"
+import { AssistantMessageEventStream } from "@/server/llm/event-stream"
 import { getSettingValue } from "@/server/db"
 
 export const DEFAULT_OLLAMA_NUM_CTX = 32_768
@@ -311,12 +315,17 @@ export function streamOllamaNative(
       const nativeBaseUrl = cleanOllamaBase(model.baseUrl)
       const meta = await fetchOllamaModelMetadata(nativeBaseUrl, model.id, Boolean(model.reasoning))
       const numCtx = resolveEffectiveOllamaNumCtx(meta.maxContextWindow)
+      const transcriptTools = resolveTranscriptTools(normalizedContext.messages, "none")
+      const transformedMessages = transformMessages(normalizedContext.messages, model)
+      const estimatedInputTokens = estimateContextTokens(transformedMessages).tokens
+      const safetyMargin = Math.max(256, Math.floor(numCtx * 0.05))
+      const availableOutput = Math.max(512, numCtx - estimatedInputTokens - safetyMargin)
       const numPredict = Math.min(
         options?.maxTokens || model.maxTokens || 8192,
+        availableOutput,
         Math.max(4096, Math.floor(numCtx / 2))
       )
-      const transcriptTools = resolveTranscriptTools(normalizedContext.messages, "none")
-      const ollamaMessages = convertMessagesToOllama(normalizedContext.messages, meta.supportsVision)
+      const ollamaMessages = convertMessagesToOllama(transformedMessages, meta.supportsVision)
       const ollamaTools =
         transcriptTools.requestTools.length > 0 && options?.toolChoice !== "none"
           ? convertToolsToOllama(transcriptTools.requestTools)

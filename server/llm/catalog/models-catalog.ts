@@ -1,4 +1,5 @@
-import { getSupportedThinkingLevels, type Api, type Model as PiModel } from "@earendil-works/pi-ai"
+import { getSupportedThinkingLevels } from "@/server/llm/thinking-levels"
+import { type Api, type Model as PiModel } from "@/server/llm/types"
 import { getAllProvidersRaw } from "@/server/db"
 import { mapConcurrent } from "@/server/infrastructure/async-lock"
 import {

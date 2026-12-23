@@ -55,7 +55,6 @@ export function getClientSettings(): AppSettingsClient {
       ? (parsedTools as ToolGroup[])
       : ["web", "documents", "coding"],
     cacheRetention: rawRetention === "long" || rawRetention === "none" ? rawRetention : "short",
-    idleCompactionEnabled: get("idle_compaction_enabled", "false") === "true",
     attachmentReadMode:
       rawAttachmentMode === "tools" || rawAttachmentMode === "direct" ? rawAttachmentMode : "auto",
   }
@@ -71,7 +70,6 @@ export function updateAppPreferences(prefs: {
   approvalPolicy?: ApprovalPolicy
   enabledToolGroups?: ToolGroup[]
   cacheRetention?: CacheRetention
-  idleCompactionEnabled?: boolean
   attachmentReadMode?: AttachmentReadMode
 }): void {
   const db = getDb()
@@ -92,10 +90,6 @@ export function updateAppPreferences(prefs: {
       prefs.enabledToolGroups !== undefined ? JSON.stringify(prefs.enabledToolGroups) : undefined,
     ],
     ["cache_retention", prefs.cacheRetention],
-    [
-      "idle_compaction_enabled",
-      prefs.idleCompactionEnabled !== undefined ? String(prefs.idleCompactionEnabled) : undefined,
-    ],
     ["attachment_read_mode", prefs.attachmentReadMode],
   ]
   runInTransaction(db, () => {

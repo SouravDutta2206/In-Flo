@@ -6,17 +6,17 @@ import { dynamicUpdate, nowIso, runInTransaction, stmt, toJson, toOptJson } from
 import { getDb } from "@/server/db/core/connection"
 import { getThreadWithMessages } from "@/server/db/conversations/threads"
 
-function invalidateThreadTranscriptAndCompactions(db: ReturnType<typeof getDb>, threadId: string): void {
+function invalidateThreadSessions(db: ReturnType<typeof getDb>, threadId: string): void {
   const now = nowIso()
   stmt(
     db,
-    "UPDATE agent_sessions SET native_session_id = NULL, delivered_attachments_json = NULL, status = 'idle', builtin_transcript_json = NULL, builtin_system_date = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
+    "UPDATE agent_sessions SET native_session_id = NULL, delivered_attachments_json = NULL, status = 'idle', context_usage_json = NULL, last_synced_message_id = NULL, last_synced_run_ordinal = 0, updated_at = ? WHERE thread_id = ?"
   ).run(now, threadId)
   stmt(
     db,
     "UPDATE context_handoffs SET delivery_status = 'superseded', updated_at = ? WHERE thread_id = ? AND delivery_status = 'pending'"
   ).run(now, threadId)
-  stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
+  stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ? AND transcript_entry_id IS NULL").run(threadId)
   stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId)
 }
 
@@ -139,44 +139,108 @@ export function deleteMessageById(messageId: string): void {
   })
 }
 
+type MessageDeletion = { thread: Thread; sessionsInvalidated: boolean }
+
+function deleteMatchingMessages(
+  db: ReturnType<typeof getDb>,
+  threadId: string,
+  condition: string,
+  params: (string | number)[],
+  truncate = false
+): boolean {
+  const rows = stmt(
+    db,
+    `SELECT m.id, m.run_id, r.failed_before_output FROM (SELECT id, run_id FROM messages WHERE ${condition}) m LEFT JOIN runs r ON r.id=m.run_id`
+  ).all(...params) as { id: string; run_id: string | null; failed_before_output: number | null }[]
+  const sessionsInvalidated =
+    !rows.length || rows.some((row) => row.run_id === null || row.failed_before_output !== 1)
+  try {
+    stmt(db, `DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages WHERE ${condition})`).run(
+      ...params
+    )
+  } catch {}
+  stmt(db, `DELETE FROM messages WHERE ${condition}`).run(...params)
+  const deletedMessageIds = JSON.stringify(rows.map((row) => row.id))
+  const completelyDeletedRuns = stmt(
+    db,
+    `SELECT DISTINCT value AS id FROM json_each(?)
+      WHERE value IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM messages WHERE thread_id = ? AND run_id = value AND COALESCE(rolled_back, 0) = 0
+      )`
+  ).all(JSON.stringify(rows.map((row) => row.run_id)), threadId) as { id: string }[]
+  stmt(
+    db,
+    `WITH matched AS MATERIALIZED (
+      SELECT id, session_id, sequence FROM agent_transcript_entries
+      WHERE thread_id = ? AND entry_type NOT IN ('system_baseline', 'system_patch') AND (
+        message_id IN (SELECT value FROM json_each(?)) OR run_id IN (SELECT value FROM json_each(?))
+      )
+    )
+    DELETE FROM agent_transcript_entries AS entry WHERE thread_id = ?
+      AND entry_type NOT IN ('system_baseline', 'system_patch')
+      AND (
+        id IN (SELECT id FROM matched) OR EXISTS (
+          SELECT 1 FROM matched WHERE matched.session_id = entry.session_id AND (
+            (? AND entry.sequence >= matched.sequence) OR
+            (entry.entry_type = 'compaction' AND matched.sequence < json_extract(entry.content_json, '$.keepFromSequence')) OR
+            (entry.entry_type = 'context_edit' AND matched.id = json_extract(entry.content_json, '$.targetEntryId'))
+          )
+        )
+      )`
+  ).run(
+    threadId,
+    deletedMessageIds,
+    JSON.stringify(completelyDeletedRuns.map((row) => row.id)),
+    threadId,
+    Number(truncate)
+  )
+  if (sessionsInvalidated) invalidateThreadSessions(db, threadId)
+  else stmt(db, "UPDATE threads SET updated_at = ? WHERE id = ?").run(nowIso(), threadId)
+  return sessionsInvalidated
+}
+
 export function truncateThreadFromMessage(threadId: string, messageId: string): Thread | null {
+  return truncateThreadFromMessageWithMeta(threadId, messageId)?.thread ?? null
+}
+
+export function truncateThreadFromMessageWithMeta(
+  threadId: string,
+  messageId: string
+): MessageDeletion | null {
   const db = getDb()
-  const changed = runInTransaction(db, () => {
+  const sessionsInvalidated = runInTransaction(db, () => {
     const target = stmt(
       db,
       "SELECT created_at, rowid FROM messages WHERE id = ? AND thread_id = ? AND COALESCE(rolled_back, 0) = 0"
     ).get(messageId, threadId) as { created_at: string; rowid: number } | undefined
-    if (!target) return false
+    if (!target) return null
     const cond =
       "thread_id = ? AND COALESCE(rolled_back, 0) = 0 AND (created_at > ? OR (created_at = ? AND rowid >= ?))"
-    try {
-      stmt(db, `DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages WHERE ${cond})`).run(
-        threadId,
-        target.created_at,
-        target.created_at,
-        target.rowid
-      )
-    } catch {}
-    stmt(db, `DELETE FROM messages WHERE ${cond}`).run(
+    return deleteMatchingMessages(
+      db,
       threadId,
-      target.created_at,
-      target.created_at,
-      target.rowid
+      cond,
+      [threadId, target.created_at, target.created_at, target.rowid],
+      true
     )
-    invalidateThreadTranscriptAndCompactions(db, threadId)
-    return true
   })
-  return changed ? getThreadWithMessages(threadId) : null
+  if (sessionsInvalidated === null) return null
+  const thread = getThreadWithMessages(threadId)
+  return thread ? { thread, sessionsInvalidated } : null
 }
 
 export function deleteMessagePair(threadId: string, messageId: string): Thread | null {
+  return deleteMessagePairWithMeta(threadId, messageId)?.thread ?? null
+}
+
+export function deleteMessagePairWithMeta(threadId: string, messageId: string): MessageDeletion | null {
   const db = getDb()
-  const changed = runInTransaction(db, () => {
+  const sessionsInvalidated = runInTransaction(db, () => {
     const target = stmt(
       db,
       "SELECT id, role, created_at, rowid FROM messages WHERE id = ? AND thread_id = ? AND COALESCE(rolled_back, 0) = 0"
     ).get(messageId, threadId) as { id: string; role: string; created_at: string; rowid: number } | undefined
-    if (!target) return false
+    if (!target) return null
 
     const idsToDelete = [target.id]
     if (target.role === "user" || target.role === "assistant") {
@@ -194,16 +258,14 @@ export function deleteMessagePair(threadId: string, messageId: string): Thread |
       if (neighbor?.role === (isUser ? "assistant" : "user")) idsToDelete.push(neighbor.id)
     }
 
-    const delMsg = stmt(db, "DELETE FROM messages WHERE id = ?")
-    const delFts = stmt(db, "DELETE FROM messages_fts WHERE message_id = ?")
-    for (const id of idsToDelete) {
-      delMsg.run(id)
-      try {
-        delFts.run(id)
-      } catch {}
-    }
-    invalidateThreadTranscriptAndCompactions(db, threadId)
-    return true
+    return deleteMatchingMessages(
+      db,
+      threadId,
+      `id IN (${idsToDelete.map(() => "?").join(",")})`,
+      idsToDelete
+    )
   })
-  return changed ? getThreadWithMessages(threadId) : null
+  if (sessionsInvalidated === null) return null
+  const thread = getThreadWithMessages(threadId)
+  return thread ? { thread, sessionsInvalidated } : null
 }

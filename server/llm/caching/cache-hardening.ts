@@ -1,5 +1,5 @@
 import crypto from "node:crypto"
-import type { Api, CacheRetention, Model } from "@earendil-works/pi-ai"
+import type { Api, CacheRetention, Model } from "@/server/llm/types"
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) return false
@@ -20,6 +20,7 @@ export function canonicalizeJson<T>(value: T): T {
 }
 
 /** Zero-allocation fast-path stripping of moving `cache_control` / `cachePoint` markers. */
+
 function stripCacheMarkers(value: unknown): unknown {
   if (Array.isArray(value)) {
     let out: unknown[] | null = null
@@ -99,8 +100,6 @@ function canonicalizeToolsArray(tools: unknown[]): unknown[] {
 }
 
 const canonicalValueCache = new WeakMap<object, unknown>()
-const hashCacheStripped = new WeakMap<object, string>()
-const hashCacheRaw = new WeakMap<object, string>()
 
 function canonicalizeCached<T>(value: T): T {
   if (!value || typeof value !== "object") return value
@@ -111,36 +110,29 @@ function canonicalizeCached<T>(value: T): T {
   return canonical
 }
 
-function hashValue(value: unknown, stripMarkers: boolean): string {
-  if (value && typeof value === "object") {
-    const cache = stripMarkers ? hashCacheStripped : hashCacheRaw
-    const cached = cache.get(value)
-    if (cached !== undefined) return cached
-    const payload = JSON.stringify(stripMarkers ? stripCacheMarkers(value) : value)
-    const digest = crypto.createHash("sha256").update(payload).digest("hex").slice(0, 16)
-    cache.set(value, digest)
-    return digest
-  }
-  return crypto
-    .createHash("sha256")
-    .update(JSON.stringify(value) ?? "undefined")
-    .digest("hex")
-    .slice(0, 16)
+function canonicalMessage(message: unknown, api: Api) {
+  if (
+    api !== "anthropic-messages" ||
+    !isPlainObject(message) ||
+    !Array.isArray(message.content) ||
+    message.content.length !== 1
+  )
+    return message
+  const [block] = message.content
+  if (
+    !isPlainObject(block) ||
+    block.type !== "text" ||
+    typeof block.text !== "string" ||
+    Object.keys(block).length !== 2
+  )
+    return message
+  return { ...message, content: block.text }
 }
 
 function clampPromptCacheKey(sessionId?: string): string | undefined {
   const trimmed = sessionId?.trim()
   if (!trimmed) return undefined
   return trimmed.length <= 64 ? trimmed : crypto.createHash("sha256").update(trimmed).digest("hex")
-}
-
-function attachCacheControlToLast(arr: unknown, cacheControl: Record<string, unknown>): unknown {
-  if (!Array.isArray(arr) || arr.length === 0) return arr
-  const last = arr[arr.length - 1]
-  if (!last || typeof last !== "object" || "cache_control" in last) return arr
-  const copy = arr.slice()
-  copy[copy.length - 1] = { ...(last as Record<string, unknown>), cache_control: cacheControl }
-  return copy
 }
 
 export interface HardenPayloadOptions {
@@ -158,24 +150,12 @@ export function hardenProviderPayload(
 
   const next: Record<string, unknown> = { ...(params as Record<string, unknown>) }
   const retention = opts.cacheRetention ?? "short"
-  const compat = (
-    model as {
-      compat?: { supportsLongCacheRetention?: boolean; promptCacheKeyMode?: "auto" | "enabled" | "disabled" }
-    }
-  ).compat
+  const compat = model.compat
 
   if (Array.isArray(next.tools)) next.tools = canonicalizeToolsArray(next.tools)
 
   if (model.api === "anthropic-messages") {
     if (next.system !== undefined) next.system = canonicalizeCached(next.system)
-    if (retention !== "none") {
-      const cacheControl =
-        retention === "long" && compat?.supportsLongCacheRetention !== false
-          ? { type: "ephemeral", ttl: "1h" }
-          : { type: "ephemeral" }
-      next.tools = attachCacheControlToLast(next.tools, cacheControl)
-      next.system = attachCacheControlToLast(next.system, cacheControl)
-    }
   } else if (
     (model.api === "openai-responses" && compat?.promptCacheKeyMode !== "disabled") ||
     (model.api === "openai-completions" && compat?.promptCacheKeyMode === "enabled")
@@ -257,20 +237,40 @@ export class PrefixStabilityTracker {
       })
   }
 
-  check(sessionId: string | undefined, model: Model<Api>, params: unknown): PrefixDriftEvent | null {
-    if (!sessionId || !params || typeof params !== "object" || Array.isArray(params)) return null
+  check(
+    sessionId: string | undefined,
+    model: Model<Api>,
+    params: unknown,
+    onFingerprint?: (hash: string) => void
+  ): PrefixDriftEvent | null {
+    if ((!sessionId && !onFingerprint) || !params || typeof params !== "object" || Array.isArray(params))
+      return null
     const parts = extractPrefixParts(params as Record<string, unknown>, model.api)
     const stripMarkers =
       model.api === "anthropic-messages" ||
       model.api === "bedrock-converse-stream" ||
       model.provider === "openrouter"
+
+    // Byte boundaries in the canonical [tools, system, ...messages] array.
+    const byteOffsets: number[] = []
+    let offset = 1
+    function fingerprint(value: unknown, message = false) {
+      const clean = stripMarkers ? stripCacheMarkers(value) : value
+      const serialized =
+        JSON.stringify(canonicalizeJson(message ? canonicalMessage(clean, model.api) : clean)) ?? "null"
+      byteOffsets.push(offset)
+      offset += Buffer.byteLength(serialized) + 1
+      return crypto.createHash("sha256").update(serialized).digest("hex").slice(0, 16)
+    }
     const nextSnap: SessionPrefixSnapshot = {
       modelKey: `${model.provider}:${model.id}:${model.api}`,
-      toolsHash: hashValue(parts.tools, stripMarkers),
-      systemHash: hashValue(parts.system, stripMarkers),
-      messageHashes: parts.messages.map((m) => hashValue(m, stripMarkers)),
+      toolsHash: fingerprint(parts.tools),
+      systemHash: fingerprint(parts.system),
+      messageHashes: parts.messages.slice(0, 4096).map((m) => fingerprint(m, true)),
     }
 
+    onFingerprint?.(crypto.createHash("sha256").update(JSON.stringify(nextSnap)).digest("hex"))
+    if (!sessionId) return null
     const prev = this.sessions.get(sessionId)
     let drift: PrefixDriftEvent | null = null
     const makeDrift = (kind: PrefixDriftKind, messageIndex?: number): PrefixDriftEvent => ({
@@ -278,18 +278,22 @@ export class PrefixStabilityTracker {
       provider: model.provider,
       modelId: model.id,
       kind,
-      firstDiffByte: 0,
+      firstDiffByte:
+        byteOffsets[messageIndex === undefined ? (kind === "tools_changed" ? 0 : 1) : messageIndex + 2] ??
+        offset - 1,
       ...(messageIndex !== undefined ? { messageIndex } : {}),
     })
 
     if (prev && prev.modelKey === nextSnap.modelKey) {
       if (prev.toolsHash !== nextSnap.toolsHash) drift = makeDrift("tools_changed")
       else if (prev.systemHash !== nextSnap.systemHash) drift = makeDrift("system_changed")
-      else if (nextSnap.messageHashes.length < prev.messageHashes.length)
-        drift = makeDrift("history_shrunk", nextSnap.messageHashes.length)
       else {
-        const diffIdx = prev.messageHashes.findIndex((h, i) => h !== nextSnap.messageHashes[i])
+        const diffIdx = prev.messageHashes.findIndex(
+          (h, i) => i < nextSnap.messageHashes.length && h !== nextSnap.messageHashes[i]
+        )
         if (diffIdx !== -1) drift = makeDrift("message_mutated", diffIdx)
+        else if (nextSnap.messageHashes.length < prev.messageHashes.length)
+          drift = makeDrift("history_shrunk", nextSnap.messageHashes.length)
       }
     }
 

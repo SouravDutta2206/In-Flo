@@ -32,10 +32,12 @@ function formatNumber(n: number): string {
 }
 
 export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) {
-  const { selectedDocumentBanks, setSelectedDocumentBanks } = useChat((state) => ({
+  const { activeSpace, selectedDocumentBanks, setSelectedDocumentBanks } = useChat((state) => ({
+    activeSpace: state.activeSpace,
     selectedDocumentBanks: state.selectedDocumentBanks,
     setSelectedDocumentBanks: state.setSelectedDocumentBanks,
   }))
+  const isCodeSpace = activeSpace === "code"
   const { banks, loading, refresh } = useBankList()
   const updateBankTabTitle = useRightPanelStore((s) => s.updateBankTabTitle)
 
@@ -181,31 +183,37 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
       {/* Select all / status bar */}
       {banks.length > 0 && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b px-[15px] py-1.5 text-2xs text-muted-foreground border-[#292929] bg-transparent">
-          <button
-            type="button"
-            onClick={() => {
-              if (allSelected) {
-                setSelectedDocumentBanks([])
-              } else {
-                setSelectedDocumentBanks(banks.map((b) => ({ id: b.id, name: b.name })))
-              }
-            }}
-            className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors font-medium"
-          >
-            <span
-              className={cn(
-                "inline-flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border transition-colors",
-                allSelected
-                  ? "bg-primary border-primary text-primary-foreground"
-                  : "border-[#666666] bg-transparent"
-              )}
-            >
-              {allSelected && <Check className="h-2.5 w-2.5" />}
-            </span>
-            <span>{allSelected ? "Deselect all" : "Select all"}</span>
-          </button>
+          {isCodeSpace ? (
+            <span className="font-sans">Used in Chat threads · manage banks here</span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (allSelected) {
+                    setSelectedDocumentBanks([])
+                  } else {
+                    setSelectedDocumentBanks(banks.map((b) => ({ id: b.id, name: b.name })))
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors font-medium"
+              >
+                <span
+                  className={cn(
+                    "inline-flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border transition-colors",
+                    allSelected
+                      ? "bg-primary border-primary text-primary-foreground"
+                      : "border-[#666666] bg-transparent"
+                  )}
+                >
+                  {allSelected && <Check className="h-2.5 w-2.5" />}
+                </span>
+                <span>{allSelected ? "Deselect all" : "Select all"}</span>
+              </button>
 
-          <span className="font-sans">{selectedDocumentBanks.length} active for thread</span>
+              <span className="font-sans">{selectedDocumentBanks.length} active for thread</span>
+            </>
+          )}
         </div>
       )}
 
@@ -236,26 +244,28 @@ export function DocumentBanksSurface({ onOpenBank }: DocumentBanksSurfaceProps) 
                 data-bank-row=""
                 className={cn(
                   "group flex items-center gap-2 p-2 transition-colors rounded-[6px] border-0",
-                  isSelected
+                  !isCodeSpace && isSelected
                     ? "border-primary/40 bg-[#252525]"
                     : "border-border/60 bg-transparent hover:bg-[#212121]"
                 )}
               >
-                {/* Thread active checkbox */}
-                <button
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => toggleBank(bank)}
-                  title={isSelected ? "Deactivate for this thread" : "Activate for this thread"}
-                  className={cn(
-                    "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    isSelected
-                      ? "bg-primary border-primary text-primary-foreground"
-                      : "hover:border-foreground/40 border-[#666666] bg-transparent"
-                  )}
-                >
-                  {isSelected && <Check className="h-3 w-3" />}
-                </button>
+                {/* Thread active checkbox (Chat space only; Code runs exclude bank selections) */}
+                {!isCodeSpace && (
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => toggleBank(bank)}
+                    title={isSelected ? "Deactivate for this thread" : "Activate for this thread"}
+                    className={cn(
+                      "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      isSelected
+                        ? "bg-primary border-primary text-primary-foreground"
+                        : "hover:border-foreground/40 border-[#666666] bg-transparent"
+                    )}
+                  >
+                    {isSelected && <Check className="h-3 w-3" />}
+                  </button>
+                )}
 
                 {/* Bank info (click opens peer bank:<id> tab) */}
                 <div className="min-w-0 flex-1">

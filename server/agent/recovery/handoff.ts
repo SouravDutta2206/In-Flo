@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import {
+  hasTranscriptEntries,
   createContextHandoff,
   getAgentSession,
   getChatAttachmentMeta,
@@ -131,6 +132,7 @@ function* historicalMessages(messages: AgentMessage[], opts: HistoricalMessageSc
       if (m.id === opts.afterMessageId) passedAfter = true
       continue
     }
+    if (m.runFailedBeforeOutput) continue
     const ordinal = m.runOrdinal ?? 0
     if (ordinal > 0 && ordinal <= opts.minOrdinalExclusive) continue
     yield m
@@ -325,7 +327,6 @@ function buildAndPersistHandoff(opts: {
   fromAgentName: string
   toAgentName: string
   deferOnLeadingSlash?: boolean
-  injectNatively?: boolean
 }): (HandoffPrepareResult & { handoffId: string }) | { deferred: true } | null {
   const { selected, omitted } = selectHandoffHistory(opts.items, opts.budgetBytes)
   if (selected.length === 0) return null
@@ -376,15 +377,6 @@ function buildAndPersistHandoff(opts: {
     coveredTurns: Math.max(1, new Set(ordinals).size || 1),
     omittedItems: omitted.length,
   }
-  if (opts.injectNatively) {
-    return {
-      handoffId: rec.id,
-      promptText: opts.userContent,
-      inlineContextLength: 0,
-      injectedNatively: true,
-      divider,
-    }
-  }
   const prefix = `${fullBlock}\n\nUser message:\n`
   return {
     handoffId: rec.id,
@@ -416,7 +408,7 @@ export function createContextHandoffHooks(): RunManagerHandoffHooks {
 
       // Fast path: check lightweight runs + session + pending handoff BEFORE loading all messages
       const allPriorRuns = listRunsForThread(threadId).filter(
-        (r) => r.id !== runId && r.status !== "rolled_back"
+        (r) => !r.failedBeforeOutput && r.id !== runId && r.status !== "rolled_back"
       )
       if (allPriorRuns.length === 0) return noHandoff
 
@@ -451,8 +443,9 @@ export function createContextHandoffHooks(): RunManagerHandoffHooks {
         (r) => r.agentId !== targetAgentId && r.ordinal > targetSession.lastSyncedRunOrdinal
       )
       const hasUsableNative =
-        targetAgentId === BUILTIN_AGENT_ID ||
-        (Boolean(targetSession.nativeSessionId) && targetSession.status !== "broken")
+        targetAgentId === BUILTIN_AGENT_ID
+          ? hasTranscriptEntries(threadId, targetSession.id)
+          : Boolean(targetSession.nativeSessionId) && targetSession.status !== "broken"
       const hasUnsyncedTurns = targetSession.lastSyncedRunOrdinal < latestPriorRun.ordinal
       const hasDeferredPending = Boolean(pendingHandoff && !hasUncertainPending)
 
@@ -461,7 +454,8 @@ export function createContextHandoffHooks(): RunManagerHandoffHooks {
         !hasUncertainPending &&
         !hasDeferredPending &&
         !hasUnsyncedOther &&
-        (hasUsableNative || !hasUnsyncedTurns)
+        hasUsableNative &&
+        !hasUnsyncedTurns
       ) {
         return noHandoff
       }
@@ -478,7 +472,7 @@ export function createContextHandoffHooks(): RunManagerHandoffHooks {
         : targetSession
       const hasTargetNativeContext =
         targetAgentId === BUILTIN_AGENT_ID
-          ? Boolean(session.builtinTranscriptJson) && session.lastSyncedRunOrdinal > 0
+          ? hasTranscriptEntries(threadId, session.id) && session.lastSyncedRunOrdinal > 0
           : Boolean(session.nativeSessionId) &&
             session.status !== "broken" &&
             session.lastSyncedRunOrdinal > 0
@@ -500,6 +494,16 @@ export function createContextHandoffHooks(): RunManagerHandoffHooks {
       }
       const items = extractHistoricalItems(messages, historyScope)
       if (items.length === 0) return noHandoff
+
+      // A surviving built-in turn already includes the context of earlier handoffs.
+      if (
+        targetAgentId === BUILTIN_AGENT_ID &&
+        strategy === "full_thread_summary" &&
+        !hasDeferredPending &&
+        items[items.length - 1]?.agentId === BUILTIN_AGENT_ID
+      ) {
+        return noHandoff
+      }
 
       const budgetBytes = computeHandoffBudgetBytes({
         targetContextWindow: session.contextUsage?.maxTokens,
@@ -535,8 +539,6 @@ export function createContextHandoffHooks(): RunManagerHandoffHooks {
         fromAgentName: resolveAgentDisplayName(sourceAgentId),
         toAgentName: resolveAgentDisplayName(targetAgentId),
         deferOnLeadingSlash: true,
-        // Built-in's first run natively loads full structured priorMessages (including image_ref reconstruction).
-        injectNatively: targetAgentId === BUILTIN_AGENT_ID && strategy === "full_thread_summary",
       })
       if (!built) return noHandoff
       return "deferred" in built ? { ...noHandoff, deferred: true } : built

@@ -22,6 +22,7 @@ type RunRow = {
   output_tokens: number
   cache_read_tokens: number
   cache_write_tokens: number
+  failed_before_output: number
   error_message: string | null
   started_at: string | null
   completed_at: string | null
@@ -42,6 +43,7 @@ const mapRun = (r: RunRow): RunSummary => ({
   outputTokens: Number(r.output_tokens || 0),
   cacheReadTokens: Number(r.cache_read_tokens || 0),
   cacheWriteTokens: Number(r.cache_write_tokens || 0),
+  failedBeforeOutput: Boolean(r.failed_before_output),
   errorMessage: r.error_message ?? null,
   startedAt: r.started_at ?? null,
   completedAt: r.completed_at ?? null,
@@ -72,6 +74,7 @@ export function createRun(opts: {
   provider: string
   model: string
   status?: RunStatus
+  failedBeforeOutput?: boolean
   userMessageId?: string | null
   assistantMessageId?: string | null
   agentSessionId?: string | null
@@ -83,11 +86,11 @@ export function createRun(opts: {
   stmt(
     getDb(),
     `INSERT INTO runs (
-      id, thread_id, ordinal, parent_run_id, agent_id, provider, model, status,
+      id, thread_id, ordinal, parent_run_id, agent_id, provider, model, status, failed_before_output,
       user_message_id, assistant_message_id, agent_session_id,
       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
       error_message, started_at, completed_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, NULL, ?, NULL, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, NULL, ?, NULL, ?)`
   ).run(
     id,
     opts.threadId,
@@ -97,6 +100,7 @@ export function createRun(opts: {
     opts.provider,
     opts.model,
     status,
+    opts.failedBeforeOutput ? 1 : 0,
     opts.userMessageId ?? null,
     opts.assistantMessageId ?? null,
     opts.agentSessionId ?? null,
@@ -117,6 +121,7 @@ export function createRun(opts: {
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
+    failedBeforeOutput: opts.failedBeforeOutput ?? false,
     errorMessage: null,
     startedAt: now,
     completedAt: null,
@@ -142,6 +147,7 @@ export function updateRun(
   runId: string,
   updates: {
     status?: RunStatus
+    failedBeforeOutput?: boolean
     userMessageId?: string | null
     assistantMessageId?: string | null
     agentSessionId?: string | null
@@ -161,6 +167,7 @@ export function updateRun(
     updates,
     {
       status: "status",
+      failedBeforeOutput: ["failed_before_output", (v) => (v ? 1 : 0)],
       userMessageId: "user_message_id",
       assistantMessageId: "assistant_message_id",
       agentSessionId: "agent_session_id",
@@ -191,6 +198,21 @@ export function computeThreadUsageTelemetry(
     cacheReadTokens += r.cacheReadTokens
     cacheWriteTokens += r.cacheWriteTokens
   }
+  const auxiliary = stmt(
+    getDb(),
+    `SELECT COALESCE(SUM(input_tokens),0) AS inputTokens,
+ COALESCE(SUM(output_tokens),0) AS outputTokens,
+ COALESCE(SUM(cache_read_tokens),0) AS cacheReadTokens,
+ COALESCE(SUM(cache_write_tokens),0) AS cacheWriteTokens
+ FROM agent_request_usage WHERE thread_id=? AND purpose IN ('compaction','retrieval')`
+  ).get(threadId) as Pick<
+    ThreadUsageTelemetry,
+    "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens"
+  >
+  inputTokens += auxiliary.inputTokens
+  outputTokens += auxiliary.outputTokens
+  cacheReadTokens += auxiliary.cacheReadTokens
+  cacheWriteTokens += auxiliary.cacheWriteTokens
   const denom = inputTokens + cacheReadTokens + cacheWriteTokens
   const session = getAgentSession(threadId, activeAgentId || "builtin")
   return {

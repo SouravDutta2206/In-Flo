@@ -252,6 +252,12 @@ export function reduceAssistantEvent(
 }
 
 type AssistantStart = Extract<RunEvent, { type: "run_started" | "assistant_turn_started" }>
+export type HandoffDividerPart = Extract<MessagePart, { type: "handoff_divider" }>
+
+export function prependHandoffDivider(message: AgentMessage, divider: HandoffDividerPart): AgentMessage {
+  if (message.parts.some((p) => p.type === "handoff_divider")) return message
+  return { ...message, parts: [divider, ...message.parts] }
+}
 
 // Sequence-zero replay must also reset turns started after a steer.
 export function beginAssistantTurn(
@@ -259,7 +265,8 @@ export function beginAssistantTurn(
   threadId: string,
   event: AssistantStart,
   placeholderId: string,
-  createdAt: string
+  createdAt: string,
+  initialParts: MessagePart[] = []
 ): AgentMessage[] {
   const existing = messages.find((m) => m.id === event.messageId)
   const placeholder = placeholderId ? messages.find((m) => m.id === placeholderId) : undefined
@@ -270,7 +277,7 @@ export function beginAssistantTurn(
     threadId,
     role: "assistant",
     content: "",
-    parts: [],
+    parts: initialParts.length > 0 ? [...initialParts] : [],
     model: event.model || base?.model,
     provider: event.provider || base?.provider,
     createdAt: base?.createdAt ?? createdAt,

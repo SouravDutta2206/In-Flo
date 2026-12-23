@@ -131,7 +131,8 @@ export class AcpBackend implements AgentBackend {
     const queuedSteers: QueuedAcpSteer[] = []
     let acceptingSteers = true
     let steerCancelPending = false
-    let turnState: "before_prompt" | "prompt_sent" | "streaming" | "settled" = "before_prompt"
+    let anySegmentProducedOutput = false
+    let turnState: "before_prompt" | "prompt_sent" | "output_started" | "settled" = "before_prompt"
     let cancelRequested = input.signal.aborted
     let pooled: PooledAcpSession | null = null
     let fallbackHandoffId: string | null = null
@@ -166,7 +167,7 @@ export class AcpBackend implements AgentBackend {
     })
 
     const isPromptInFlight = () =>
-      (turnState === "prompt_sent" || turnState === "streaming") &&
+      (turnState === "prompt_sent" || turnState === "output_started") &&
       Boolean(pooled && !pooled.closed && pooled.nativeSessionId)
 
     const attachmentCount = input.builtinOptions?.attachedFiles.length ?? 0
@@ -286,6 +287,7 @@ export class AcpBackend implements AgentBackend {
           discardEmptyAssistantId: i === 0 ? discardEmptyAssistantId : undefined,
         })
       })
+      anySegmentProducedOutput ||= acc.hasAssistantOutput
       acc.resetSegment()
       toolStartTimes.clear()
       acc.ensureAssistantMessage()
@@ -417,7 +419,10 @@ export class AcpBackend implements AgentBackend {
         toolStartTimes,
         emit: input.emit,
         onStreamingStarted: () => {
-          if (turnState === "prompt_sent") turnState = "streaming"
+          if (turnState === "prompt_sent") {
+            turnState = "output_started"
+            anySegmentProducedOutput = true
+          }
         },
         onContextUsage: (usage) => {
           contextUsage = usage
@@ -657,6 +662,10 @@ export class AcpBackend implements AgentBackend {
     } catch (err) {
       acceptingSteers = false
       acc.finalizeOpenWork("error")
+      anySegmentProducedOutput ||= acc.hasAssistantOutput
+      const refusedBeforePrompt = !anySegmentProducedOutput && turnState === "before_prompt"
+      const promptDropped = !anySegmentProducedOutput && turnState === "prompt_sent"
+      const keepParts = acc.parts.length > 0 && (cancelRequested || !(refusedBeforePrompt || promptDropped))
       const rawMessage = err instanceof Error ? err.message : String(err)
       if (isAcpAuthRequiredError(err)) {
         const authMsg = `${agent.name} requires sign-in. Open Settings → Providers to authenticate.`
@@ -664,14 +673,15 @@ export class AcpBackend implements AgentBackend {
         await getAgentAuthService().markUnauthenticated(this.id, "Sign-in required")
         persistSegment({
           content: acc.content || authMsg,
-          parts: acc.parts.length > 0 ? acc.parts : [{ type: "text", text: authMsg }],
+          parts: keepParts ? acc.parts : [{ type: "text", text: authMsg }],
         })
         input.emit({ type: "auth_required", agentId: this.id, message: authMsg })
         input.emit({ type: "run_error", error: authMsg })
         return {
           status: "failed",
           errorMessage: authMsg,
-          refusedBeforePrompt: turnState === "before_prompt",
+          refusedBeforePrompt,
+          promptDropped,
           authRequired: true,
         }
       }
@@ -686,14 +696,14 @@ export class AcpBackend implements AgentBackend {
           : rawMessage
       persistSegment({
         content: acc.content || `Error: ${cleanErr}`,
-        parts: acc.parts.length > 0 ? acc.parts : [{ type: "text", text: `Error: ${cleanErr}` }],
+        parts: keepParts ? acc.parts : [{ type: "text", text: `Error: ${cleanErr}` }],
       })
       input.emit({ type: "run_error", error: cleanErr })
       return {
         status: cancelRequested ? "cancelled" : "failed",
         errorMessage: cleanErr,
-        refusedBeforePrompt: turnState === "before_prompt",
-        promptDropped: turnState === "prompt_sent",
+        refusedBeforePrompt,
+        promptDropped,
         fallbackHandoffId,
       }
     } finally {

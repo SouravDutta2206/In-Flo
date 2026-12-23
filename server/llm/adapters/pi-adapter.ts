@@ -1,13 +1,20 @@
 import {
-  clampThinkingLevel,
-  getSupportedThinkingLevels,
-  normalizeContext,
+  cleanupSessionResources,
+  normalizeContext as toProviderContext,
+  type Model as ProviderModel,
+} from "@earendil-works/pi-ai"
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@/server/llm/thinking-levels"
+import { normalizeContext } from "@/server/llm/transcript-utils"
+import {
+  type Usage,
+  type StopReason,
+  type CacheRetention,
   type Api,
   type Model,
   type ModelThinkingLevel,
   type SimpleStreamOptions,
   type TranscriptContext,
-} from "@earendil-works/pi-ai"
+} from "@/server/llm/types"
 import type { ThinkingLevel } from "@/shared/contracts/models"
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models"
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models"
@@ -23,7 +30,11 @@ import * as anthropicMessagesApi from "@earendil-works/pi-ai/api/anthropic-messa
 import type { StreamFn } from "@/server/agent/engine"
 import { getProviderApiKey, getSettingValue } from "@/server/db"
 import { KeyedMutex } from "@/server/infrastructure/async-lock"
-import { getPrefixStabilityTracker, hardenProviderPayload } from "@/server/llm/caching/cache-hardening"
+import {
+  resetSessionPrefixTracker,
+  getPrefixStabilityTracker,
+  hardenProviderPayload,
+} from "@/server/llm/caching/cache-hardening"
 import { lookupModelsDevEntrySync, toPiThinkingLevelMap } from "@/server/llm/catalog/models-dev"
 import {
   fetchOllamaModelMetadata,
@@ -462,7 +473,7 @@ export const piStreamFn: StreamFn = async (
       const rawSetting = getSettingValue("cache_retention", "short")
       return rawSetting === "long" || rawSetting === "none" ? rawSetting : "short"
     })()
-  const compatObj = (model as { compat?: { supportsLongCacheRetention?: boolean } }).compat
+  const compatObj = model.compat
   const effectiveCacheRetention =
     requestedRetention === "long" && compatObj?.supportsLongCacheRetention === false
       ? "short"
@@ -477,10 +488,10 @@ export const piStreamFn: StreamFn = async (
         sessionId: options?.sessionId,
         cacheRetention: effectiveCacheRetention,
       })
-      getPrefixStabilityTracker().check(options?.sessionId, payloadModel, hardened)
-      if (!callerOnPayload) return hardened
-      const next = await callerOnPayload(hardened, payloadModel)
-      return next === undefined ? hardened : next
+      const next = await callerOnPayload?.(hardened, payloadModel)
+      const payload = next === undefined ? hardened : next
+      getPrefixStabilityTracker().check(options?.sessionId, payloadModel, payload, options?.onPrefixHash)
+      return payload
     },
   }
 
@@ -489,18 +500,26 @@ export const piStreamFn: StreamFn = async (
       model.api === "ollama-chat" || model.provider === "ollama"
         ? streamOllamaNative(model, context, effectiveOptions)
         : model.api === "google-generative-ai"
-          ? googleGenAiApi.streamSimple(model as Model<"google-generative-ai">, context, effectiveOptions)
+          ? googleGenAiApi.streamSimple(
+              model as ProviderModel<"google-generative-ai">,
+              toProviderContext(context),
+              effectiveOptions
+            )
           : model.api === "anthropic-messages"
             ? anthropicMessagesApi.streamSimple(
-                model as Model<"anthropic-messages">,
-                context,
+                model as ProviderModel<"anthropic-messages">,
+                toProviderContext(context),
                 effectiveOptions
               )
             : model.api === "openai-responses"
-              ? openaiResponsesApi.streamSimple(model as Model<"openai-responses">, context, effectiveOptions)
+              ? openaiResponsesApi.streamSimple(
+                  model as ProviderModel<"openai-responses">,
+                  toProviderContext(context),
+                  effectiveOptions
+                )
               : openaiCompletionsApi.streamSimple(
-                  model as Model<"openai-completions">,
-                  context,
+                  model as ProviderModel<"openai-completions">,
+                  toProviderContext(context),
                   effectiveOptions
                 )
 
@@ -512,7 +531,23 @@ export const piStreamFn: StreamFn = async (
   }
 }
 
-export async function piCompleteText(opts: {
+// Each agent issues requests serially. Keep fingerprints local to that agent, including retries.
+export function createTrackedStream() {
+  let prefixHash: string | undefined
+  const streamFn: StreamFn = (model, context, options) => {
+    prefixHash = undefined
+    return piStreamFn(model, context, {
+      ...options,
+      onPrefixHash: (hash) => {
+        prefixHash = hash
+      },
+    })
+  }
+  return { streamFn, getPrefixHash: () => prefixHash }
+}
+
+interface CompletionOptions {
+  cacheRetention?: CacheRetention
   model: Model<Api>
   apiKey: string
   systemPrompt: string
@@ -523,14 +558,32 @@ export async function piCompleteText(opts: {
   signal?: AbortSignal
   onTextDelta?: (delta: string) => void
   onThinkingDelta?: (delta: string) => void
-}): Promise<string> {
+}
+
+export async function completeTextWithMetadata(
+  opts: CompletionOptions,
+  streamFn: StreamFn = piStreamFn
+): Promise<{
+  text: string
+  stopReason: StopReason
+  usage: Usage
+  model: string
+  provider: string
+  prefixHash?: string
+  errorMessage?: string
+}> {
   const normalized = normalizeContext({
     systemPrompt: opts.systemPrompt,
     messages: [{ role: "user", content: opts.userPrompt, timestamp: Date.now() }],
   })
   const resolvedLevel = resolveThinkingLevelForModel(opts.model, opts.thinkingLevel ?? "medium")
-  const stream = await piStreamFn(opts.model, normalized, {
+  let prefixHash: string | undefined
+  const stream = await streamFn(opts.model, normalized, {
+    onPrefixHash: (hash) => {
+      prefixHash = hash
+    },
     apiKey: opts.apiKey,
+    cacheRetention: opts.cacheRetention ?? "none",
     signal: opts.signal,
     reasoning: resolvedLevel === "off" ? undefined : resolvedLevel,
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
@@ -543,7 +596,31 @@ export async function piCompleteText(opts: {
       text += ev.delta
       opts.onTextDelta?.(ev.delta)
     } else if (ev.type === "thinking_delta") opts.onThinkingDelta?.(ev.delta)
-    else if (ev.type === "error") throw new Error(ev.error.errorMessage || "Model completion failed")
   }
-  return text.trim()
+  const result = await stream.result()
+  const { stopReason, usage, model, responseModel, provider, errorMessage } = result
+  return {
+    text: (text || result.content.map((b) => (b.type === "text" ? b.text : "")).join("")).trim(),
+    stopReason,
+    usage,
+    model: responseModel ?? model,
+    provider,
+    ...(prefixHash ? { prefixHash } : {}),
+    ...(errorMessage ? { errorMessage } : {}),
+  }
+}
+
+export async function piCompleteText(opts: CompletionOptions) {
+  const result = await completeTextWithMetadata(opts)
+  if (result.stopReason === "error" || result.stopReason === "aborted")
+    throw new Error(result.errorMessage || "Model completion failed")
+  return result.text
+}
+
+export function resetProviderSessionResources(sessionId: string): void {
+  try {
+    cleanupSessionResources(sessionId)
+  } finally {
+    resetSessionPrefixTracker(sessionId)
+  }
 }

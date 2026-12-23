@@ -14,7 +14,6 @@ export const DEFAULT_SETTINGS: ExtendedSettings = {
   approvalPolicy: "ask",
   enabledToolGroups: ["web", "documents", "coding"],
   cacheRetention: "short",
-  idleCompactionEnabled: false,
   attachmentReadMode: "auto",
   ollamaBaseUrl: "http://127.0.0.1:11434",
   ollamaNumCtx: 32768,

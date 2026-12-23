@@ -1,6 +1,20 @@
-import type { MessagePart } from "@/shared/contracts/chat/messages"
+import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
 
+export type HandoffDividerPart = Extract<MessagePart, { type: "handoff_divider" }>
 export type ToolCallPart = Extract<MessagePart, { type: "tool_call" }>
+
+export function isPairedTurnAssistant(
+  user: AgentMessage | undefined,
+  assistant: AgentMessage | undefined
+): assistant is AgentMessage {
+  if (!user || !assistant || user.role !== "user" || assistant.role !== "assistant") return false
+  return !user.runId || !assistant.runId || user.runId === assistant.runId
+}
+
+export function getHandoffDividerParts(message: AgentMessage | undefined): HandoffDividerPart[] {
+  if (!message?.parts?.length) return []
+  return message.parts.filter((part): part is HandoffDividerPart => part.type === "handoff_divider")
+}
 export type ThinkingPart = Extract<MessagePart, { type: "thinking" }>
 export type TextPart = Extract<MessagePart, { type: "text" }>
 export type WorkSectionPart = ThinkingPart | ToolCallPart | TextPart
@@ -302,8 +316,11 @@ export type AssistantSegment =
 
 export function groupAssistantParts(
   parts: readonly MessagePart[],
-  options?: { isStreaming?: boolean }
+  options?: { isStreaming?: boolean; fallbackContent?: string }
 ): AssistantSegment[] {
+  if (options?.fallbackContent?.trim() && !parts.some((part) => part.type === "text" && part.text.trim())) {
+    parts = [...parts, { type: "text", text: options.fallbackContent }]
+  }
   if (!parts.some((p) => p.type === "thinking" || p.type === "tool_call")) {
     return parts.map((part, idx) => ({
       kind: "part",

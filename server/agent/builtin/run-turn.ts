@@ -1,14 +1,33 @@
+import { setTimeout as delay } from "node:timers/promises"
 import { v4 as uuidv4 } from "uuid"
 import { Agent } from "@/server/agent/engine"
-import type { Message as PiMessage } from "@earendil-works/pi-ai"
+import type {
+  AssistantMessage,
+  Message as PiMessage,
+  StopReason,
+  ToolResultMessage,
+  Usage,
+} from "@/server/llm/types"
+import { estimateContextTokens } from "@/server/llm/context-estimate"
+import { isContextOverflow, isRetryableAssistantError, retryDelayMs } from "@/server/llm/error-classification"
+import {
+  getCurrentSystemMessage,
+  getCurrentTools,
+  getToolStateChanges,
+  toToolDeclaration,
+} from "@/server/llm/transcript-utils"
 import { citationsForPreview, expandComposerCitations } from "@/shared/chat/composer-citation"
 import {
   addMessage,
   buildAttachmentMessageParts,
   chatDocumentMetaToAttachment,
-  getAgentSession,
+  appendTranscriptEntry,
+  getRun,
   getClientSettings,
-  getLatestCompaction,
+  listTranscriptEntries,
+  recordRequestUsage,
+  runInTransaction,
+  getDb,
   getOrCreateAgentSession,
   getProviderApiKey,
   getThreadWithMessages,
@@ -16,25 +35,28 @@ import {
   promoteChatAttachments,
   updateAgentSession,
   updateThread,
+  type TranscriptEntryRecord,
 } from "@/server/db"
 import { BUILTIN_AGENT_ID, type TurnExecutionResult, type TurnStartInput } from "@/server/agent/backend"
 import {
   buildBuiltinImageBlocks,
   formatAttachedImagesXml,
   formatImageOmittedPlaceholder,
-  hydrateBuiltinTranscriptImages,
-  mergeAndSanitizeBuiltinTranscript,
-  type PersistedImageRefBlock,
+  omittedToolImage,
   validateBuiltinImageAttachments,
 } from "@/server/agent/builtin/builtin-attachments"
 import {
   EPOCH_COMPACTION_THRESHOLD,
   compactTranscriptForContextWindow,
-  estimateMessageChars,
-  loadBuiltinTranscriptMessages,
   runEpochCompaction,
+  runEpochCompactionDetailed,
   shouldCompactTranscript,
 } from "@/server/agent/builtin/compaction/compaction"
+import {
+  projectEphemeralHistory,
+  projectTranscriptEntries,
+  TEXT_ONLY_PROJECTION,
+} from "@/server/agent/builtin/transcript/projection"
 import { runDeepResearchFlow } from "@/server/agent/builtin/research/deep-research"
 import {
   assembleBuiltinTools,
@@ -42,7 +64,7 @@ import {
   createBeforeToolCallGate,
   summarizeToolArgs,
 } from "@/server/agent/builtin/tool-assembly"
-import { buildBuiltinSystemPrompt } from "@/server/agent/builtin/instructions"
+import { buildBuiltinSystemPromptSections } from "@/server/agent/builtin/instructions"
 import { CitationRegistry } from "@/server/agent/turns/citation-registry"
 import { registerRun, unregisterRun } from "@/server/agent/runs/run-state"
 import { registerRunSteerHandlers } from "@/server/agent/interactions/run-interactions"
@@ -54,7 +76,13 @@ import {
 } from "@/server/agent/turns/turn-formatting"
 import { TurnMessageAccumulator } from "@/server/agent/turns/turn-accumulator"
 import { runGitCommand } from "@/server/workspace/git/git-client"
-import { buildPiModelAsync, piStreamFn, resolveThinkingLevelForModel } from "@/server/llm/adapters/pi-adapter"
+import {
+  buildPiModelAsync,
+  completeTextWithMetadata,
+  createTrackedStream,
+  resetProviderSessionResources,
+  resolveThinkingLevelForModel,
+} from "@/server/llm/adapters/pi-adapter"
 import { retrieveDirectAttachmentContext } from "@/server/documents/retrieval/direct-retrieval"
 import { formatRagContext, queryDocuments, registerPdfSources } from "@/server/rag/documents"
 import { searchAndScrapePages } from "@/server/web/search"
@@ -93,6 +121,7 @@ export interface RunAgentParams {
   assistantMessageId?: string
   handoffDivider?: TurnStartInput["handoffDivider"]
   promptText?: string
+  inlineContextLength?: number
   forceCompact?: boolean
   compactInstructions?: string
   planMode?: boolean
@@ -236,14 +265,25 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         workspacePath: space === "code" ? workspacePath : null,
       })
     : null
-  const frozenSystemDate = builtinSession?.builtinSystemDate || todayIso
-  if (builtinSession && !builtinSession.builtinSystemDate) {
-    updateAgentSession(builtinSession.id, { builtinSystemDate: frozenSystemDate })
-  }
+  const providerSessionId = ephemeral ? `ephemeral:${runId}` : threadId
+  const ledgerRunId = builtinSession && precreatedRunId && getRun(precreatedRunId) ? precreatedRunId : null
+  type EntryInput = Parameters<typeof appendTranscriptEntry>[0]
+  type TurnEntry = {
+    [K in EntryInput["entryType"]]: Omit<
+      Extract<EntryInput, { entryType: K }>,
+      "threadId" | "sessionId" | "runId" | "runOrdinal"
+    >
+  }[EntryInput["entryType"]]
+  const appendEntry = (entry: TurnEntry) =>
+    builtinSession
+      ? appendTranscriptEntry({ ...entry, threadId, sessionId: builtinSession.id, runId, runOrdinal })
+      : undefined
+  let initialUserEntry: TranscriptEntryRecord | undefined
 
   const clearedOrdinal = thread?.contextClearedAfterOrdinal || 0
   const priorMessages = (ephemeral ? ephemeralHistory || [] : thread?.messages || []).filter(
     (m) =>
+      !m.runFailedBeforeOutput &&
       m.id !== precreatedUserMsgId &&
       m.id !== precreatedAssistantMsgId &&
       !(clearedOrdinal > 0 && (m.runOrdinal ?? 0) <= clearedOrdinal)
@@ -268,14 +308,15 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       : Promise.resolve([])
 
   const assistantMsgId = precreatedAssistantMsgId || uuidv4()
-  if (!ephemeral && !precreatedUserMsgId) {
-    addMessage(threadId, {
+  let userMsgId = precreatedUserMsgId
+  if (!ephemeral && !userMsgId) {
+    userMsgId = addMessage(threadId, {
       role: "user",
       content: userContent,
       parts: [{ type: "text", text: userContent }, ...buildAttachmentMessageParts(attachedFiles)],
       runId,
       agentId: BUILTIN_AGENT_ID,
-    })
+    }).id
   }
   if (!ephemeral && !precreatedAssistantMsgId) {
     addMessage(threadId, {
@@ -387,6 +428,9 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     steerable: isSteerableRun,
   })
 
+  let anySegmentProducedOutput = false
+  let completedToolStep = false
+  const nonVisibleEntries: TranscriptEntryRecord[] = []
   const acc = new TurnMessageAccumulator({
     threadId,
     runId,
@@ -421,6 +465,75 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     totalCacheWriteTokens = 0,
     lastTurnContextTokens = 0
 
+  const recordUsage = (
+    purpose: "main" | "research" | "retrieval",
+    response: { usage?: Usage; stopReason: StopReason; model: string; provider: string; prefixHash?: string }
+  ) => {
+    const usage = response.usage
+    const inputTokens = usage?.input ?? 0
+    const outputTokens = usage?.output ?? 0
+    const cacheReadTokens = usage?.cacheRead ?? 0
+    const cacheWriteTokens = usage?.cacheWrite ?? 0
+    if (purpose !== "retrieval") {
+      totalInputTokens += inputTokens
+      totalOutputTokens += outputTokens
+      totalCacheReadTokens += cacheReadTokens
+      totalCacheWriteTokens += cacheWriteTokens
+    }
+    const stepContext = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
+    if (stepContext > 0 && purpose === "main") lastTurnContextTokens = stepContext
+    if (builtinSession) {
+      recordRequestUsage({
+        threadId,
+        sessionId: builtinSession.id,
+        runId: ledgerRunId,
+        runOrdinal,
+        purpose,
+        provider: response.provider || provider,
+        prefixHash: response.prefixHash,
+        requestedModel: modelId,
+        servedModel: response.model,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        costUsd: usage?.cost?.total ?? 0,
+        // A total bill alone cannot distinguish prompt, cached reads and output.
+        cacheMissRateUsd:
+          usage && inputTokens + cacheWriteTokens > 0
+            ? Math.max(
+                0,
+                (usage.cost.input + usage.cost.cacheWrite) / (inputTokens + cacheWriteTokens) -
+                  (cacheReadTokens > 0
+                    ? usage.cost.cacheRead / cacheReadTokens
+                    : model.cost.cacheRead / 1_000_000)
+              )
+            : undefined,
+        stopReason: response.stopReason,
+      })
+    }
+  }
+
+  const completeRetrievalPicker: NonNullable<
+    Parameters<typeof retrieveDirectAttachmentContext>[0]["completePickerFn"]
+  > = async (options) => {
+    const response = await completeTextWithMetadata({
+      ...options,
+      model,
+      apiKey,
+      thinkingLevel: "off",
+      maxTokens: 32,
+      temperature: 0,
+    })
+    recordUsage("retrieval", response)
+    if (response.stopReason === "error" || response.stopReason === "aborted")
+      throw new Error(response.errorMessage || "Document page selection failed")
+    return response.text
+  }
+
+  let currentStepVisibleText = ""
+  let failedWithOutput = false
+  let trackMainOutput = false
   const appendThinking = (delta: string) => {
     if (!delta) return
     if (!acc.isThinkingOpen) acc.markThinkingStart(streamedThinkingInTurn ? Date.now() : turnStartMs)
@@ -434,6 +547,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
   }
   const appendText = (delta: string) => {
     if (!delta) return
+    if (trackMainOutput) currentStepVisibleText += delta
     acc.appendText(delta)
     emit({ type: "text_delta", delta })
   }
@@ -460,13 +574,92 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     cacheWriteTokens: totalCacheWriteTokens,
   })
 
+  const persistPartialAssistant = (text: string, partial?: AssistantMessage) => {
+    const stopReason = partial?.stopReason === "aborted" ? "aborted" : "error"
+    const message: AssistantMessage = {
+      api: model.api,
+      provider,
+      model: modelId,
+      timestamp: Date.now(),
+      ...partial,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      role: "assistant",
+      content: [{ type: "text", text }],
+      stopReason,
+      errorMessage:
+        partial?.errorMessage ||
+        (stopReason === "aborted" ? "Request aborted" : "Interrupted before completion"),
+    }
+    appendEntry({ entryType: "assistant_message", messageId: acc.messageId, content: { message } })
+    anySegmentProducedOutput = true
+  }
+  const loadProjection = (imageBudget: typeof TEXT_ONLY_PROJECTION) =>
+    builtinSession
+      ? projectTranscriptEntries(listTranscriptEntries(threadId, builtinSession.id), {
+          ...imageBudget,
+          contextClearedAfterOrdinal: clearedOrdinal,
+        })
+      : projectEphemeralHistory(ephemeralHistory ?? [], imageBudget)
+  const buildSections = (systemDate: string) =>
+    buildBuiltinSystemPromptSections({
+      space,
+      workspacePath: space === "code" ? workspacePath : null,
+      systemDate,
+      enabledToolGroups,
+      model: modelId,
+      reasoningEffort: effectiveThinkingLevel,
+      modelSupportsImages: Boolean(model.input?.includes("image")),
+    })
+  const syncSystem = (
+    projected: ReturnType<typeof loadProjection>,
+    tools: Parameters<typeof toToolDeclaration>[0][],
+    sections: Record<string, string>
+  ) => {
+    if (!builtinSession) return false
+    const declaredTools = tools.map(toToolDeclaration)
+    if (!projected.systemDate) {
+      appendEntry({
+        entryType: "system_baseline",
+        content: { content: "", sections, toolsAdded: declaredTools, systemDate: todayIso },
+      })
+      return true
+    }
+    const previous = getCurrentSystemMessage(projected.canonicalMessages)?.sections ?? {}
+    const patch: Record<string, string | null> = {}
+    for (const key of new Set([...Object.keys(sections), ...Object.keys(previous)])) {
+      if (previous[key] !== sections[key]) patch[key] = sections[key] ?? null
+    }
+    const toolChanges = getToolStateChanges(getCurrentTools(projected.canonicalMessages), declaredTools)
+    const hasSections = Object.keys(patch).length > 0
+    const hasTools = toolChanges.toolsAdded.length > 0 || toolChanges.toolsRemoved.length > 0
+    if (!hasSections && !hasTools) return false
+    appendEntry({
+      entryType: "system_patch",
+      content: {
+        ...(hasSections ? { sections: patch } : {}),
+        ...(toolChanges.toolsAdded.length > 0 ? { toolsAdded: toolChanges.toolsAdded } : {}),
+        ...(toolChanges.toolsRemoved.length > 0 ? { toolsRemoved: toolChanges.toolsRemoved } : {}),
+      },
+    })
+    return true
+  }
   try {
+    const userPrompt = externalPromptText || expandComposerCitations(userContent)
+    const handoffContext = userPrompt.slice(0, params.inlineContextLength ?? 0) || undefined
+    const userText = userPrompt.slice(params.inlineContextLength ?? 0)
     const pdfSources = registerPdfSources(userContent, citations)
     // Deep Research Pipeline (Chat space)
     if (!forceCompact && deepResearch && space === "chat") {
-      await runDeepResearchFlow({
+      const research = await runDeepResearchFlow({
         runId,
-        userContent: pdfSources + expandComposerCitations(userContent),
+        userContent: pdfSources + userPrompt,
         model,
         apiKey,
         tavilyKey,
@@ -475,33 +668,77 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         getAttachedFiles: getActiveDocs,
         citations,
         messageParts: acc.parts,
+        onRequest: (response) => recordUsage("research", response),
         appendText,
         emit,
         signal: runAbort.signal,
       })
-      return { status: "completed", assistantMessage: finalizeAndEmitComplete(true) }
+      runAbort.signal.throwIfAborted()
+      const researchPrompt = userText
+      if (builtinSession)
+        runInTransaction(getDb(), () => {
+          const projected = loadProjection(TEXT_ONLY_PROJECTION)
+          syncSystem(projected, [], buildSections(projected.systemDate ?? todayIso))
+          appendEntry({
+            entryType: "user_input",
+            messageId: userMsgId,
+            content: {
+              userText: researchPrompt,
+              handoffContext,
+              renderedText: pdfSources + userPrompt,
+              retrievedEvidence: pdfSources.trim() || undefined,
+            },
+          })
+          appendEntry({
+            entryType: "research_result",
+            messageId: assistantMsgId,
+            content: {
+              query: researchPrompt,
+              reportText: research.reportText,
+              planTitle: research.planTitle,
+              clarifications: research.clarifications,
+              model: modelId,
+              provider,
+            },
+          })
+        })
+      const researchContext = loadProjection(TEXT_ONLY_PROJECTION)
+      const contextUsage = {
+        usedTokens: estimateContextTokens(researchContext.canonicalMessages, {
+          minUsageIndex: researchContext.minUsageIndex,
+        }).tokens,
+        maxTokens: model.contextWindow,
+      }
+      if (builtinSession) updateAgentSession(builtinSession.id, { contextUsage })
+      return {
+        status: "completed",
+        assistantMessage: finalizeAndEmitComplete(true),
+        usage: research.usage,
+        contextUsage,
+      }
     }
 
     // Explicit /compact Epoch Compaction
     if (forceCompact && !ephemeral && builtinSession) {
-      const compacted = await runEpochCompaction({
+      const outcome = await runEpochCompactionDetailed({
         threadId,
         provider,
         modelId,
+        instructions: compactInstructions,
         signal: runAbort.signal,
-        existingMessages: loadBuiltinTranscriptMessages(
-          builtinSession.builtinTranscriptJson,
-          priorMessages,
-          null,
-          threadId
-        ),
+        runId: ledgerRunId,
+        runOrdinal,
       })
       runAbort.signal.throwIfAborted()
-      appendText(
-        compacted
-          ? `Compacted conversation history through turn ${compacted.compactedThroughOrdinal} (~${compacted.estimatedTokens} tokens). Future turns start from a fresh cached prefix.`
-          : "Conversation is already concise — no compaction needed."
-      )
+      const message =
+        outcome.status === "compacted"
+          ? `Compacted conversation history through turn ${outcome.compactedThroughOrdinal} (~${outcome.estimatedTokens} tokens). Future turns start from a fresh cached prefix.`
+          : outcome.status === "unnecessary"
+            ? "Conversation is already concise — no compaction needed."
+            : outcome.status === "stale"
+              ? "Compaction was skipped because the conversation changed while summarizing. Please try /compact again."
+              : `Compaction failed: ${outcome.reason}`
+      appendText(message)
       return { status: "completed", assistantMessage: finalizeAndEmitComplete(false) }
     }
 
@@ -518,6 +755,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         docs: initialActiveDocs,
         query: userContent,
         previousQuery: previous,
+        completePickerFn: completeRetrievalPicker,
         model,
         apiKey,
         citations,
@@ -596,65 +834,29 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       },
     })
 
-    // Append-only wire transcript + pre-turn epoch compaction
-    let canonicalInitialMessages = loadBuiltinTranscriptMessages(
-      builtinSession?.builtinTranscriptJson ?? null,
-      priorMessages,
-      !ephemeral ? getLatestCompaction(threadId, BUILTIN_AGENT_ID) : null,
-      // Ephemeral history is client-supplied and may only reference unowned drafts.
-      ephemeral ? null : threadId
-    )
-    let activeSystemDate = builtinSession?.builtinSystemDate || frozenSystemDate
-    if (
-      !ephemeral &&
-      builtinSession &&
-      shouldCompactTranscript(canonicalInitialMessages, model.contextWindow, EPOCH_COMPACTION_THRESHOLD)
-    ) {
-      const compacted = await runEpochCompaction({
+    const compact = (keepRecentTokens?: number) =>
+      runEpochCompaction({
         threadId,
         provider,
         modelId,
         instructions: compactInstructions,
-        existingMessages: canonicalInitialMessages,
-        sourceMessages: priorMessages,
         signal: runAbort.signal,
+        runId: ledgerRunId,
+        runOrdinal,
+        keepRecentTokens,
+        preserveEntryId: keepRecentTokens !== undefined ? initialUserEntry?.id : undefined,
       })
-      if (compacted) {
-        const refreshedSession = getAgentSession(threadId, BUILTIN_AGENT_ID)
-        activeSystemDate = refreshedSession?.builtinSystemDate || frozenSystemDate
-        canonicalInitialMessages = loadBuiltinTranscriptMessages(
-          refreshedSession?.builtinTranscriptJson ?? null,
-          priorMessages,
-          getLatestCompaction(threadId, BUILTIN_AGENT_ID) ?? {
-            summaryText: compacted.summaryText,
-            compactedThroughOrdinal: compacted.compactedThroughOrdinal,
-          },
-          threadId
-        )
-      }
-    }
-
-    // Steers accepted during retrieval or compaction also take priority over older images.
     const pending = pendingImageBudget()
-    const hydrated = hydrateBuiltinTranscriptImages({
-      canonicalMessages: canonicalInitialMessages,
+    const imageBudget = {
       modelSupportsImages: Boolean(model.input?.includes("image")),
       currentTurnImageCount: currentTurnImageBlocks.length + pending.count,
       currentTurnImageBytes: currentTurnImageBytes + pending.bytes,
-    })
-    activeRequestImageCount += hydrated.hydratedImageCount
-    activeRequestImageBytes += hydrated.hydratedImageBytes
-    const sentImageRefsByMessage = new WeakMap<object, PersistedImageRefBlock[]>()
-
-    const systemPrompt = buildBuiltinSystemPrompt({
-      space,
-      workspacePath: space === "code" ? workspacePath : null,
-      systemDate: activeSystemDate,
-      enabledToolGroups,
-      model: modelId,
-      reasoningEffort: effectiveThinkingLevel,
-      modelSupportsImages: Boolean(model.input?.includes("image")),
-    })
+    }
+    let projected = loadProjection(imageBudget)
+    const activeSystemDate = projected.systemDate ?? todayIso
+    const sections = buildSections(activeSystemDate)
+    const systemPrompt = Object.values(sections).join("\n\n")
+    if (syncSystem(projected, tools, sections)) projected = loadProjection(imageBudget)
 
     // Volatile per-turn context at tail of current user message (never in systemPrompt!)
     const dynamicTurnMeta: string[] = []
@@ -689,7 +891,6 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         "Read-only mode is active: do not modify files, run mutating shell commands, or call update_plan."
       )
     }
-    const userPrompt = externalPromptText || expandComposerCitations(userContent)
     const turnBlocks = [
       ...(dynamicTurnMeta.length ? [`[Turn Context]\n${dynamicTurnMeta.join("\n")}`] : []),
       ...(ragContextBlock ? [ragContextBlock.trim()] : []),
@@ -698,18 +899,65 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       ? `${turnBlocks.join("\n\n")}\n---\nUser request:\n${userPrompt}`
       : userPrompt
 
+    const initialUserPiMessage: PiMessage = {
+      role: "user",
+      content: currentTurnImageBlocks.length
+        ? [{ type: "text", text: promptMessage }, ...currentTurnImageBlocks]
+        : promptMessage,
+      timestamp: Date.now(),
+    }
+
+    if (!ephemeral && builtinSession) {
+      const preview = projected.providerMessages.slice()
+      const changes = getToolStateChanges(getCurrentTools(preview), tools.map(toToolDeclaration))
+      if (!preview.some((m) => m.role === "system"))
+        preview.unshift({
+          role: "system",
+          content: systemPrompt,
+          toolsAdded: tools.map(toToolDeclaration),
+          timestamp: 0,
+        })
+      else if (changes.toolsAdded.length || changes.toolsRemoved.length)
+        preview.push({ role: "system", content: "", timestamp: Date.now(), ...changes })
+      preview.push(initialUserPiMessage)
+      if (
+        shouldCompactTranscript(
+          preview,
+          model.contextWindow,
+          EPOCH_COMPACTION_THRESHOLD,
+          projected.minUsageIndex
+        ) &&
+        (await compact())
+      )
+        projected = loadProjection(imageBudget)
+    }
+    activeRequestImageCount += projected.hydratedImageCount
+    activeRequestImageBytes += projected.hydratedImageBytes
+    // The current request is now in the transcript and participates in hydration.
+    const reloadMessages = () => {
+      const pending = pendingImageBudget()
+      const reloaded = loadProjection({
+        ...imageBudget,
+        currentTurnImageCount: pending.count,
+        currentTurnImageBytes: pending.bytes,
+      })
+      activeRequestImageCount = reloaded.hydratedImageCount
+      activeRequestImageBytes = reloaded.hydratedImageBytes
+      return reloaded.providerMessages
+    }
     const thinkSplitter = new ThinkTagSplitter()
     let turnCount = 0,
       continuationRetries = 0,
       wrapUpRequested = false
     let pendingContinuationPrompt: string | null = null
 
+    const tracked = createTrackedStream()
     const agent = new Agent({
-      sessionId: threadId,
+      sessionId: providerSessionId,
       cacheRetention,
-      streamFn: piStreamFn,
+      streamFn: tracked.streamFn,
       getApiKey: () => apiKey,
-      toolExecution: "sequential",
+      toolExecution: "parallel",
       steeringMode: "all",
       transformContext: async (messages) => compactTranscriptForContextWindow(messages, model.contextWindow),
       initialState: {
@@ -717,7 +965,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         model,
         thinkingLevel: effectiveThinkingLevel,
         tools,
-        messages: hydrated.providerMessages,
+        messages: projected.providerMessages,
       },
       afterToolCall: createAfterToolCallCap(),
       beforeToolCall: createBeforeToolCallGate({
@@ -755,15 +1003,15 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
           return { action: "continue" }
         }
         if (turnCount >= MAX_AGENT_TURNS) return { action: "end" }
-        if (
-          !hasToolCalls &&
-          turn.message.stopReason === "length" &&
-          continuationRetries < MAX_CONTINUATION_RETRIES
-        ) {
-          continuationRetries += 1
-          pendingContinuationPrompt =
-            "Your previous response was cut off by the output length limit before finishing. Continue directly from where you stopped and complete the task."
-          return { action: "continue" }
+        if (!hasToolCalls && turn.message.stopReason === "length") {
+          // Near-full-window zero-output length stops need compaction recovery, not continuation.
+          if (isContextOverflow(turn.message, model.contextWindow)) return { action: "end" }
+          if (continuationRetries < MAX_CONTINUATION_RETRIES) {
+            continuationRetries += 1
+            pendingContinuationPrompt =
+              "Your previous response was cut off by the output length limit before finishing. Continue directly from where you stopped and complete the task."
+            return { action: "continue" }
+          }
         }
         if (!hasToolCalls && !turnVisibleText && continuationRetries < MAX_CONTINUATION_RETRIES) {
           continuationRetries += 1
@@ -774,21 +1022,34 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         if (hasToolCalls || turnVisibleText) continuationRetries = 0
         return undefined
       },
-      prepareNextTurnWithContext: () => {
+      prepareNextTurnWithContext: async (turn) => {
+        const context =
+          (turn.toolResults.length || pendingContinuationPrompt) &&
+          !ephemeral &&
+          builtinSession &&
+          shouldCompactTranscript(turn.context.messages, model.contextWindow) &&
+          (await compact())
+            ? { ...turn.context, messages: reloadMessages() }
+            : undefined
         if (agent.hasQueuedMessages() || queuedSteers.length > 0) {
           pendingContinuationPrompt = null
           wrapUpRequested = false
-          return undefined
+          return { context }
         }
-        if (!pendingContinuationPrompt) return undefined
+        if (!pendingContinuationPrompt) return { context }
         const promptText = pendingContinuationPrompt
         pendingContinuationPrompt = null
+        const entry = appendEntry({
+          entryType: "synthetic_continuation",
+          messageId: acc.messageId,
+          content: { text: promptText },
+        })
+        if (entry) nonVisibleEntries.push(entry)
         // Keep `tools` intact on wrap-up turn for prompt-cache hit; tools are blocked in beforeToolCall.
-        return { messages: [{ role: "user", content: promptText, timestamp: Date.now() }] }
+        return { context, messages: [{ role: "user", content: promptText, timestamp: Date.now() }] }
       },
     })
 
-    const initialMessageCount = agent.state.messages.length
     activeAgent = agent
     for (const buffered of queuedSteers) agent.steer(buffered.piMessage)
     runAbort.signal.addEventListener("abort", () => agent.abort(), { once: true })
@@ -808,147 +1069,208 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         const qIdx = queuedSteers.findIndex((item) => item.id === steerRecord.id)
         if (qIdx >= 0) queuedSteers.splice(qIdx, 1)
 
-        emitSplit(thinkSplitter.flush())
-        acc.finalizeOpenWork("done")
-        thinkSplitter.reset()
-
-        const { previousAssistantMessage, discardEmptyAssistantId } = acc.closeSegmentForSteer(
-          citations.hasAny() ? citations.getAll() : undefined
-        )
-        streamedThinkingInTurn = false
-
-        // Promote steered files ONLY on delivery so cancelled steers never expose files.
-        let promotedSteerFiles = steerRecord.files
-        if (!ephemeral && steerRecord.files.length > 0) {
-          const promoted = promoteChatAttachments({
-            threadId,
-            draftId: steerRecord.draftId,
-            fileIds: steerRecord.files.map((f) => f.id),
-          })
-          if (promoted.length > 0) {
-            promotedSteerFiles = promoted.map(chatDocumentMetaToAttachment)
-          }
-        }
-        const promotedSteerDocs = promotedSteerFiles.filter((file) => !isImageAttachment(file))
-        const promotedSteerImages = promotedSteerFiles.filter(isImageAttachment)
-        let built: ReturnType<typeof buildBuiltinImageBlocks> = {
-          imageBlocks: [],
-          imageRefs: [],
-          totalBytes: 0,
-        }
-        let omittedSteerImageNotes: string[] = []
-        if (promotedSteerImages.length > 0) {
-          try {
-            built = buildBuiltinImageBlocks(promotedSteerImages, {
-              existingCount: activeRequestImageCount,
-              existingBytes: activeRequestImageBytes,
-            })
-            activeRequestImageCount += built.imageBlocks.length
-            activeRequestImageBytes += built.totalBytes
-          } catch {
-            omittedSteerImageNotes = promotedSteerImages.map((img) =>
-              formatImageOmittedPlaceholder(img, {
-                canViewImage: Boolean(model.input?.includes("image")),
-              })
-            )
-          }
-        }
-        const addedDocs: UploadedFileContext[] = []
-        for (const file of promotedSteerDocs) {
-          if (!file.id) continue
-          if (!documentFiles.some((existing) => existing.id === file.id)) {
-            documentFiles.push(file)
-            addedDocs.push(file)
-          }
-        }
-
-        const deliveredAt = new Date().toISOString()
-        const userBase = {
-          id: steerRecord.id,
-          role: "user" as const,
-          content: steerRecord.displayContent,
-          parts: [
-            { type: "text" as const, text: steerRecord.displayContent },
-            ...buildAttachmentMessageParts(promotedSteerFiles),
-          ],
-          runId,
-          agentId: BUILTIN_AGENT_ID,
-          createdAt: deliveredAt,
-        }
-        const persistedUserMsg: AgentMessage = !ephemeral
-          ? addMessage(threadId, userBase)
-          : { ...userBase, threadId }
-        turnCount = continuationRetries = 0
-        wrapUpRequested = false
-        pendingContinuationPrompt = null
-        emit({
-          type: "steer_delivered",
-          steerId: steerRecord.id,
-          message: persistedUserMsg,
-          previousAssistantMessage,
-          discardEmptyAssistantId,
-        })
-
-        const selected = registerPdfSources(steerRecord.displayContent, citations)
         return (async () => {
-          const [chunks, directRes] = await Promise.all([
-            retrieve(steerRecord.displayContent, userContent),
-            attachmentMode === "direct" && getActiveDocs().length > 0
-              ? retrieveDirectAttachmentContext({
-                  docs: getActiveDocs(),
-                  query: steerRecord.displayContent,
-                  previousQuery: userContent,
-                  model,
-                  apiKey,
-                  citations,
-                  signal: runAbort.signal,
-                })
-              : Promise.resolve({ text: "", selectedPages: [] }),
-          ])
           runAbort.signal.throwIfAborted()
+          const prevSources = citations.hasAny() ? citations.getAll() : undefined
+          const steerDocs = steerRecord.files.filter((file) => !isImageAttachment(file))
+          const docsForRetrieval = [
+            ...getActiveDocs(),
+            ...steerDocs.filter((doc) => !getActiveDocs().some((existing) => existing.id === doc.id)),
+          ]
+          let chunks: Awaited<ReturnType<typeof retrieve>> = []
+          let directRes: { text: string; selectedPages: unknown[] } = { text: "", selectedPages: [] }
+          try {
+            ;[chunks, directRes] = await Promise.all([
+              retrieve(steerRecord.displayContent, userContent),
+              attachmentMode === "direct" && docsForRetrieval.length > 0
+                ? retrieveDirectAttachmentContext({
+                    docs: docsForRetrieval,
+                    query: steerRecord.displayContent,
+                    previousQuery: userContent,
+                    completePickerFn: completeRetrievalPicker,
+                    model,
+                    apiKey,
+                    citations,
+                    signal: runAbort.signal,
+                  })
+                : Promise.resolve({ text: "", selectedPages: [] }),
+            ])
+          } catch (err) {
+            if (runAbort.signal.aborted) throw err
+          }
+          runAbort.signal.throwIfAborted()
+
+          emitSplit(thinkSplitter.flush())
+          acc.finalizeOpenWork("done")
+          thinkSplitter.reset()
+          anySegmentProducedOutput ||= Boolean(acc.content.trim())
+          streamedThinkingInTurn = false
+
+          const selected = registerPdfSources(steerRecord.displayContent, citations)
           const rag = formatRagContext(chunks, citations)
           const directBlock = directRes.text ? `### Attached Document Excerpts\n${directRes.text}\n` : ""
-          const toolDelta =
-            attachmentMode === "tools" && addedDocs.length > 0
-              ? `${addedDocs.map(formatAttachedDocumentTag).join("\n")}\n${TOOLS_ATTACHMENT_GUIDANCE}\n`
-              : ""
-          if (citations.hasAny()) emit({ type: "sources", sources: citations.getAll() })
-          const imageLine = built.imageBlocks.length
-            ? formatAttachedImagesXml(promotedSteerImages)
-            : omittedSteerImageNotes.join("\n")
-          const prefix = [imageLine, toolDelta, selected, rag, directBlock].filter(Boolean).join("\n")
-          const finalSteerText = prefix
-            ? `${prefix}\n---\nUser steering message:\n${event.message.content}`
-            : String(event.message.content)
-          if (built.imageBlocks.length) {
-            event.message.content = [{ type: "text", text: finalSteerText }, ...built.imageBlocks]
-            sentImageRefsByMessage.set(event.message, built.imageRefs)
-          } else {
-            event.message.content = finalSteerText
+
+          let promotedSteerFiles = steerRecord.files
+          let built: ReturnType<typeof buildBuiltinImageBlocks> = {
+            imageBlocks: [],
+            imageRefs: [],
+            totalBytes: 0,
           }
+          let omittedSteerImageNotes: string[] = []
+          const addedDocs: UploadedFileContext[] = []
+          const deliveredAt = new Date().toISOString()
+
+          let previousAssistantMessage: AgentMessage | undefined
+          let discardEmptyAssistantId: string | undefined
+          let persistedUserMsg!: AgentMessage
+          let steerEntry: TranscriptEntryRecord | undefined
+
+          const commitSteer = () => {
+            if (!ephemeral && steerRecord.files.length > 0) {
+              const promoted = promoteChatAttachments({
+                threadId,
+                draftId: steerRecord.draftId,
+                fileIds: steerRecord.files.map((f) => f.id),
+              })
+              if (promoted.length > 0) {
+                promotedSteerFiles = promoted.map(chatDocumentMetaToAttachment)
+              }
+            }
+            const promotedSteerDocs = promotedSteerFiles.filter((file) => !isImageAttachment(file))
+            const promotedSteerImages = promotedSteerFiles.filter(isImageAttachment)
+            if (promotedSteerImages.length > 0) {
+              try {
+                built = buildBuiltinImageBlocks(promotedSteerImages, {
+                  existingCount: activeRequestImageCount,
+                  existingBytes: activeRequestImageBytes,
+                })
+                activeRequestImageCount += built.imageBlocks.length
+                activeRequestImageBytes += built.totalBytes
+              } catch {
+                omittedSteerImageNotes = promotedSteerImages.map((img) =>
+                  formatImageOmittedPlaceholder(img, {
+                    canViewImage: Boolean(model.input?.includes("image")),
+                  })
+                )
+              }
+            }
+            for (const file of promotedSteerDocs) {
+              if (!file.id) continue
+              if (!documentFiles.some((existing) => existing.id === file.id)) {
+                documentFiles.push(file)
+                addedDocs.push(file)
+              }
+            }
+
+            const closed = acc.closeSegmentForSteer(prevSources)
+            previousAssistantMessage = closed.previousAssistantMessage
+            discardEmptyAssistantId = closed.discardEmptyAssistantId
+
+            const userBase = {
+              id: steerRecord.id,
+              role: "user" as const,
+              content: steerRecord.displayContent,
+              parts: [
+                { type: "text" as const, text: steerRecord.displayContent },
+                ...buildAttachmentMessageParts(promotedSteerFiles),
+              ],
+              runId,
+              agentId: BUILTIN_AGENT_ID,
+              createdAt: deliveredAt,
+            }
+            persistedUserMsg = !ephemeral ? addMessage(threadId, userBase) : { ...userBase, threadId }
+
+            const toolDelta =
+              attachmentMode === "tools" && addedDocs.length > 0
+                ? `${addedDocs.map(formatAttachedDocumentTag).join("\n")}\n${TOOLS_ATTACHMENT_GUIDANCE}\n`
+                : ""
+            const imageLine = built.imageBlocks.length
+              ? formatAttachedImagesXml(promotedSteerImages)
+              : omittedSteerImageNotes.join("\n")
+            const prefix = [imageLine, toolDelta, selected, rag, directBlock].filter(Boolean).join("\n")
+            const finalSteerText = prefix
+              ? `${prefix}\n---\nUser steering message:\n${event.message.content}`
+              : String(event.message.content)
+            if (built.imageBlocks.length) {
+              event.message.content = [{ type: "text", text: finalSteerText }, ...built.imageBlocks]
+            } else {
+              event.message.content = finalSteerText
+            }
+            steerEntry = appendEntry({
+              entryType: "user_input",
+              messageId: steerRecord.id,
+              content: {
+                userText: expandComposerCitations(steerRecord.displayContent),
+                isSteer: true,
+                retrievedEvidence:
+                  [selected, rag, directBlock].filter(Boolean).join("\n").trim() || undefined,
+                renderedText: finalSteerText,
+                imageRefs: built.imageRefs,
+              },
+            })
+          }
+
+          if (!ephemeral) runInTransaction(getDb(), commitSteer)
+          else commitSteer()
+
+          if (steerEntry) nonVisibleEntries.push(steerEntry)
+          turnCount = continuationRetries = 0
+          wrapUpRequested = false
+          pendingContinuationPrompt = null
+          if (citations.hasAny()) emit({ type: "sources", sources: citations.getAll() })
+          emit({
+            type: "steer_delivered",
+            steerId: steerRecord.id,
+            message: persistedUserMsg,
+            previousAssistantMessage,
+            discardEmptyAssistantId,
+          })
         })()
       } else if (event.type === "message_start" && event.message.role === "assistant") {
         acc.ensureAssistantMessage()
       } else if (event.type === "message_end" && event.message.role === "assistant") {
         emitSplit(thinkSplitter.flush())
         if (acc.isThinkingOpen) finalizeThinking()
-        const u = (
-          event.message as PiMessage & {
-            usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }
-          }
-        ).usage
-        if (u) {
-          const inp = Number(u.input || 0),
-            out = Number(u.output || 0),
-            cr = Number(u.cacheRead || 0),
-            cw = Number(u.cacheWrite || 0)
-          totalInputTokens += inp
-          totalOutputTokens += out
-          totalCacheReadTokens += cr
-          totalCacheWriteTokens += cw
-          const stepCtx = inp + cr + cw + out
-          if (stepCtx > 0) lastTurnContextTokens = stepCtx
+        const msg = event.message
+        recordUsage("main", {
+          ...msg,
+          prefixHash: tracked.getPrefixHash(),
+          model: msg.responseModel ?? msg.model,
+        })
+        const visibleText = currentStepVisibleText || extractVisibleAssistantText(msg)
+        if (!currentStepVisibleText && visibleText) appendText(visibleText)
+        if (msg.stopReason === "stop" || msg.stopReason === "length" || msg.stopReason === "toolUse") {
+          const entry = appendEntry({
+            entryType: "assistant_message",
+            messageId: acc.messageId,
+            content: { message: msg },
+          })
+          if (entry && !visibleText.trim()) nonVisibleEntries.push(entry)
+        } else if (msg.stopReason === "error" || msg.stopReason === "aborted") {
+          failedWithOutput ||= Boolean(visibleText.trim())
+          if (visibleText.trim()) persistPartialAssistant(visibleText, msg)
         }
+        currentStepVisibleText = ""
+      } else if (event.type === "message_end" && event.message.role === "toolResult") {
+        // Persist canonical tool results in original tool-call request order (matches live loop order).
+        const sanitized: ToolResultMessage = {
+          ...event.message,
+          content: (event.message.content ?? []).map((block) =>
+            block.type === "image" ? omittedToolImage : block
+          ),
+        }
+        appendEntry({ entryType: "tool_result", messageId: acc.messageId, content: { message: sanitized } })
+      } else if (event.type === "message_end" && event.message.role === "system") {
+        const { content, sections, toolsAdded, toolsRemoved } = event.message
+        appendEntry({
+          entryType: "system_patch",
+          content: {
+            content: typeof content === "string" ? content : content.map((block) => block.text).join("\n"),
+            sections,
+            toolsAdded,
+            toolsRemoved,
+          },
+        })
       } else if (event.type === "message_update") {
         const ae = event.assistantMessageEvent
         if (ae.type === "thinking_start")
@@ -991,6 +1313,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         })
         emit({ type: "tool_update", callId: event.toolCallId, output: partialText })
       } else if (event.type === "tool_execution_end") {
+        completedToolStep = true
         const existing = acc.getToolPart(event.toolCallId)
         if (existing?.status === "denied") return
         const output = extractToolText(event.result)
@@ -1027,20 +1350,111 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     runAbort.signal.throwIfAborted()
     await onPromptAccepted?.()
     runAbort.signal.throwIfAborted()
-    const initialUserPiMessage: PiMessage = {
-      role: "user",
-      content: currentTurnImageBlocks.length
-        ? [{ type: "text", text: promptMessage }, ...currentTurnImageBlocks]
-        : promptMessage,
-      timestamp: Date.now(),
-    }
-    if (currentTurnImageBlocks.length) sentImageRefsByMessage.set(initialUserPiMessage, currentTurnImageRefs)
-    await agent.prompt(initialUserPiMessage)
-    await agent.waitForIdle()
-    while (agent.hasQueuedMessages() && !runAbort.signal.aborted && !agent.state.errorMessage) {
-      await agent.continue()
-      await agent.waitForIdle()
-    }
+    initialUserEntry = appendEntry({
+      entryType: "user_input",
+      messageId: userMsgId,
+      content: {
+        userText,
+        handoffContext,
+        turnMeta: dynamicTurnMeta,
+        retrievedEvidence: ragContextBlock.trim() || undefined,
+        imageRefs: currentTurnImageRefs,
+        renderedText: promptMessage,
+      },
+    })
+    trackMainOutput = true
+    let transientRetries = 0
+    let overflowRetried = false
+    let firstAttempt = true
+    do {
+      try {
+        if (firstAttempt) await agent.prompt(initialUserPiMessage)
+        else await agent.continue()
+        await agent.waitForIdle()
+        const terminal = agent.state.messages.at(-1)
+        if (
+          terminal?.role === "assistant" &&
+          (terminal.stopReason === "error" || terminal.stopReason === "aborted")
+        ) {
+          throw Object.assign(
+            new Error(
+              terminal.errorMessage ||
+                agent.state.errorMessage ||
+                (terminal.stopReason === "aborted" ? "Request aborted" : "Model request failed")
+            ),
+            { stopReason: terminal.stopReason, usage: terminal.usage }
+          )
+        }
+        if (agent.state.errorMessage) throw new Error(agent.state.errorMessage)
+        if (terminal?.role === "assistant" && isContextOverflow(terminal, model.contextWindow)) {
+          const terminalText = extractVisibleAssistantText(terminal)
+          if (
+            terminal.stopReason === "length" &&
+            !terminalText.trim() &&
+            !overflowRetried &&
+            !ephemeral &&
+            builtinSession &&
+            !failedWithOutput
+          ) {
+            overflowRetried = true
+            const committed = await compact(Math.max(2000, Math.floor(model.contextWindow * 0.15)))
+            if (committed) {
+              runAbort.signal.throwIfAborted()
+              const nextMessages = reloadMessages()
+              if (nextMessages.at(-1)?.role !== "assistant") {
+                agent.replaceMessages(nextMessages)
+                firstAttempt = false
+                continue
+              }
+            }
+          } else if (!ephemeral && builtinSession && !overflowRetried) {
+            // Silent overflow on a completed response: compact for subsequent turns without replaying it.
+            overflowRetried = true
+            await compact().catch(() => null)
+          }
+        }
+      } catch (error) {
+        runAbort.signal.throwIfAborted()
+        const last = agent.state.messages.at(-1)
+        if (last?.role === "assistant" && last.stopReason === "aborted") throw error
+        const retryCandidate = last?.role === "assistant" && last.stopReason === "error" ? last : error
+        if (isContextOverflow(error, model.contextWindow) || isContextOverflow(last, model.contextWindow)) {
+          if (
+            overflowRetried ||
+            ephemeral ||
+            !builtinSession ||
+            failedWithOutput ||
+            currentStepVisibleText.trim()
+          )
+            throw error
+          overflowRetried = true
+          const committed = await compact(Math.max(2000, Math.floor(model.contextWindow * 0.15)))
+          if (!committed) throw error
+        } else {
+          if (
+            transientRetries >= 2 ||
+            completedToolStep ||
+            failedWithOutput ||
+            currentStepVisibleText.trim() ||
+            (!isRetryableAssistantError(error) && !isRetryableAssistantError(retryCandidate))
+          )
+            throw error
+          await delay(retryDelayMs(transientRetries++, error), undefined, { signal: runAbort.signal })
+        }
+        runAbort.signal.throwIfAborted()
+        const nextMessages = builtinSession
+          ? reloadMessages()
+          : agent.state.messages.at(-1)?.role === "assistant"
+            ? agent.state.messages.slice(0, -1)
+            : agent.state.messages
+        if (nextMessages.at(-1)?.role === "assistant") throw error
+        agent.replaceMessages(nextMessages)
+        firstAttempt = false
+        continue
+      }
+      firstAttempt = false
+      if (!agent.hasQueuedMessages()) break
+    } while (!runAbort.signal.aborted)
     acceptingSteers = false
     emitSplit(thinkSplitter.flush())
 
@@ -1051,9 +1465,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
     const totalPromptDenom = totalInputTokens + totalCacheReadTokens + totalCacheWriteTokens
     const cacheHitRatio = totalPromptDenom > 0 ? totalCacheReadTokens / totalPromptDenom : undefined
     const estimatedUsedTokens =
-      lastTurnContextTokens > 0
-        ? lastTurnContextTokens
-        : Math.ceil(agent.state.messages.reduce((s, m) => s + estimateMessageChars(m), 0) / 3.5)
+      lastTurnContextTokens > 0 ? lastTurnContextTokens : estimateContextTokens(agent.state.messages).tokens
     const contextUsage = { usedTokens: estimatedUsedTokens, maxTokens: model.contextWindow, cacheHitRatio }
 
     if (!ephemeral) {
@@ -1064,16 +1476,7 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         if (branchName) updateThread(threadId, { lastEditedBranch: branchName })
       }
       if (builtinSession) {
-        const newMessages = agent.state.messages.slice(initialMessageCount) as PiMessage[]
-        const canonicalTranscript = mergeAndSanitizeBuiltinTranscript({
-          canonicalInitialMessages,
-          newMessages,
-          sentImageRefsByMessage,
-        })
-        updateAgentSession(builtinSession.id, {
-          builtinTranscriptJson: JSON.stringify(canonicalTranscript),
-          contextUsage,
-        })
+        updateAgentSession(builtinSession.id, { contextUsage })
       }
     }
 
@@ -1084,6 +1487,18 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
       contextUsage,
     }
   } catch (err) {
+    const unfinishedText = currentStepVisibleText
+    if (unfinishedText.trim()) persistPartialAssistant(unfinishedText)
+    const hasAssistantOutput = anySegmentProducedOutput || completedToolStep || Boolean(acc.content.trim())
+    if (!hasAssistantOutput && initialUserEntry) {
+      for (const entry of [initialUserEntry, ...nonVisibleEntries]) {
+        appendEntry({
+          entryType: "context_edit",
+          messageId: entry.messageId,
+          content: { action: "omit", targetEntryId: entry.id },
+        })
+      }
+    }
     acc.finalizeOpenWork("error")
     const errorMsg = formatCleanError(err instanceof Error ? err.message : String(err))
     if (runAbort.signal.aborted) {
@@ -1100,18 +1515,32 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
         ? (acc.persist({ sources: citations.hasAny() ? citations.getAll() : undefined }) ?? undefined)
         : undefined
       if (partialMsg) emit({ type: "run_complete", message: partialMsg })
-      return { status: "cancelled", assistantMessage: partialMsg, usage: buildUsage() }
+      return {
+        status: "cancelled",
+        assistantMessage: partialMsg,
+        promptDropped: !hasAssistantOutput,
+        usage: buildUsage(),
+      }
     }
     console.error("[In-Flo Agent Error]", err)
     acc.ensureAssistantMessage()
     acc.persist({
       content: acc.content || `Error: ${errorMsg}`,
-      parts: acc.parts.length > 0 ? acc.parts : [{ type: "text", text: `Error: ${errorMsg}` }],
+      parts:
+        hasAssistantOutput && acc.parts.length > 0
+          ? acc.parts
+          : [{ type: "text", text: `Error: ${errorMsg}` }],
     })
     emit({ type: "run_error", error: errorMsg })
-    return { status: "failed", errorMessage: errorMsg, usage: buildUsage() }
+    return {
+      status: "failed",
+      errorMessage: errorMsg,
+      ...(!hasAssistantOutput ? { promptDropped: true } : {}),
+      usage: buildUsage(),
+    }
   } finally {
     signal.removeEventListener("abort", onParentAbort)
     unregisterRun(runId)
+    if (ephemeral) resetProviderSessionResources(providerSessionId)
   }
 }

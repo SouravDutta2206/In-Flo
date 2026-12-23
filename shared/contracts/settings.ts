@@ -22,6 +22,5 @@ export interface AppSettingsClient {
   approvalPolicy: ApprovalPolicy
   enabledToolGroups: ToolGroup[]
   cacheRetention?: CacheRetention
-  idleCompactionEnabled?: boolean
   attachmentReadMode: AttachmentReadMode
 }

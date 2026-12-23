@@ -6,8 +6,8 @@ import {
   type Model,
   type SimpleStreamOptions,
   type TranscriptContext,
-} from "@earendil-works/pi-ai"
-import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
+} from "@/server/llm/types"
+import { AssistantMessageEventStream } from "@/server/llm/event-stream"
 import { Type } from "typebox"
 import { Agent, type AgentEvent, type AgentTool, type StreamFn } from "@/server/agent/engine"
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai"
-import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
+import { type Api, type AssistantMessage, type Model } from "@/server/llm/types"
+import { AssistantMessageEventStream } from "@/server/llm/event-stream"
 import { Type } from "typebox"
 import { Agent, type AgentTool, type StreamFn } from "@/server/agent/engine"
 import {
@@ -38,9 +38,9 @@ test("canonicalizeJson produces byte-identical JSON regardless of key insertion 
   assert.equal(JSON.stringify(canonicalizeJson(a)), JSON.stringify(canonicalizeJson(b)))
 })
 
-test("hardenProviderPayload enforces cache directives across all 4 pi-ai protocols", () => {
-  // 1. Anthropic Messages (long 1h TTL + canonicalized tools + cache_control on last tool/system)
+test("hardenProviderPayload respects wire cache directives across protocols", () => {
   const anthropicModel = makeModel("anthropic-messages", "anthropic", "claude-sonnet-4-5")
+  anthropicModel.compat = { supportsCacheControlOnTools: false }
   const anthOut = hardenProviderPayload(
     {
       system: [{ type: "text", text: "System" }],
@@ -56,8 +56,8 @@ test("hardenProviderPayload enforces cache directives across all 4 pi-ai protoco
     { sessionId: "sess-1", cacheRetention: "long" }
   ) as { tools: { cache_control: unknown; input_schema: object }[]; system: { cache_control: unknown }[] }
 
-  assert.deepEqual(anthOut.tools[0].cache_control, { type: "ephemeral", ttl: "1h" })
-  assert.deepEqual(anthOut.system[0].cache_control, { type: "ephemeral", ttl: "1h" })
+  assert.deepEqual(anthOut.tools[0].cache_control, undefined)
+  assert.deepEqual(anthOut.system[0].cache_control, undefined)
   assert.deepEqual(Object.keys(anthOut.tools[0].input_schema), ["properties", "required", "type"])
 
   // 2. OpenAI Responses (prompt_cache_key populated + clamped)
@@ -288,4 +288,22 @@ test("byte-prefix regression: multi-turn tool loop + wrap-up turn keeps serializ
   for (let i = 0; i < capturedPayloads[0].messages.length; i++) {
     assert.equal(capturedPayloads[0].messages[i], capturedPayloads[1].messages[i])
   }
+})
+
+test("Anthropic single text blocks match strings and offsets count UTF-8 bytes", () => {
+  const tracker = new PrefixStabilityTracker({ onDrift: () => {} })
+  const model = makeModel("anthropic-messages", "anthropic", "claude")
+  const check = (content: unknown, next: string) =>
+    tracker.check("a", model, {
+      messages: [
+        { role: "user", content },
+        { role: "assistant", content: next },
+      ],
+    })
+  assert.equal(check("hi 🌏", "ok"), null)
+  assert.equal(check([{ type: "text", text: "hi 🌏", cache_control: { type: "ephemeral" } }], "ok"), null)
+  assert.equal(
+    check("hi 🌏", "changed")?.firstDiffByte,
+    Buffer.byteLength(JSON.stringify([[], "", { content: "hi 🌏", role: "user" }]))
+  )
 })

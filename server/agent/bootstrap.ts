@@ -6,11 +6,7 @@ import { BUILTIN_AGENT_ID, registerBackendResolver } from "@/server/agent/backen
 import { createCheckpointHooks } from "@/server/agent/recovery/checkpoints"
 import { createContextHandoffHooks } from "@/server/agent/recovery/handoff"
 import { getRunManager } from "@/server/agent/runs/run-manager"
-import {
-  clearAllIdleCompactionTimers,
-  runEpochCompaction,
-  scheduleIdleCompaction,
-} from "@/server/agent/builtin/compaction/compaction"
+import { runEpochCompactionDetailed } from "@/server/agent/builtin/compaction/compaction"
 import { getBuiltinPiBackend } from "@/server/agent/builtin/builtin-backend"
 
 const globalForBootstrap = globalThis as unknown as {
@@ -40,8 +36,7 @@ export function ensureAgentRuntimeInitialized(): void {
   // 2. Wire cross-agent handoff engine & Git checkpoints into RunManager
   runManager.registerHandoffHooks(createContextHandoffHooks())
   runManager.registerCheckpointHooks(createCheckpointHooks())
-  runManager.registerIdleCompactionCallback((threadId) => scheduleIdleCompaction(threadId))
-  runManager.registerCompactCommandHook((opts) => runEpochCompaction(opts))
+  runManager.registerCompactCommandHook((opts) => runEpochCompactionDetailed(opts))
 
   // 3. Wire AgentAuthService <-> RunManager + AcpSessionPool atomic credential teardown
   authService.registerStopSessionsHook(async (agentIds) => {
@@ -57,7 +52,6 @@ export function ensureAgentRuntimeInitialized(): void {
   })
 
   // 4. Register clean app-quit teardown hooks
-  runManager.registerShutdownHook(() => clearAllIdleCompactionTimers())
   runManager.registerShutdownHook(() => sessionPool.closeAll())
   runManager.registerShutdownHook(() => authService.shutdownAll())
 }

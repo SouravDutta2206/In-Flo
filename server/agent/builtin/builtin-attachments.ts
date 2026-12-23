@@ -1,4 +1,4 @@
-import type { ImageContent, Message as PiMessage, TextContent } from "@earendil-works/pi-ai"
+import type { ImageContent, Message as PiMessage, TextContent } from "@/server/llm/types"
 import { readImageAttachmentBytes } from "@/server/attachments/attachment-sidecar"
 import { getChatAttachmentMeta } from "@/server/db"
 import {
@@ -13,6 +13,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_IMAGES_PER_REQUEST,
   SUPPORTED_IMAGE_MIME_TYPES,
+  type PersistedImageRefBlock,
   type SupportedImageMimeType,
 } from "@/shared/contracts/attachments"
 import type { MessagePart } from "@/shared/contracts/chat/messages"
@@ -31,15 +32,7 @@ export function isBuiltinAttachmentValidationError(err: unknown): err is Builtin
 
 export const MAX_REHYDRATED_IMAGE_TURNS = 5
 
-export interface PersistedImageRefBlock {
-  type: "image_ref"
-  fileId: string
-  name: string
-  mimeType: SupportedImageMimeType
-  storageExt: ".png" | ".jpg" | ".webp"
-  width?: number
-  height?: number
-}
+export type { PersistedImageRefBlock } from "@/shared/contracts/attachments"
 
 function isImageStorageExt(ext: unknown): ext is PersistedImageRefBlock["storageExt"] {
   return ext === ".png" || ext === ".jpg" || ext === ".webp"
@@ -190,7 +183,10 @@ export function buildBuiltinImageBlocks(
 }
 
 const omittedImage = { type: "text", text: "[Attached image — omitted]" } as const
-const omittedToolImage = { type: "text", text: "[1 tool image omitted from persisted history]" } as const
+export const omittedToolImage = {
+  type: "text",
+  text: "[1 tool image omitted from persisted history]",
+} as const
 
 export function hydrateBuiltinTranscriptImages(opts: {
   canonicalMessages: PiMessage[]

@@ -20,12 +20,12 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { BrandMark } from "@/components/branding/brand-mark"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Progress } from "@/components/ui/progress"
-import { Switch } from "@/components/ui/switch"
 import { useChat } from "@/features/chat/use-chat"
 import { ProvidersTab } from "@/features/settings/providers/providers-tab"
+import { STANDALONE_API_PROVIDERS } from "@/features/settings/providers/provider-catalog"
 import { useSettingsModalStore, type SettingsTabId } from "@/features/settings/settings-modal-store"
+import { getHybridFamilyForAgent, HYBRID_PROVIDER_FAMILIES } from "@/shared/providers/provider-families"
 import type { ApprovalPolicy, CacheRetention } from "@/shared/contracts/agents/configuration"
 import type { AttachmentReadMode } from "@/shared/contracts/settings"
 import { cn } from "@/lib/utils"
@@ -69,12 +69,16 @@ interface SettingsChoice<Value extends string> {
 }
 
 const APPROVAL_CHOICES: SettingsChoice<ApprovalPolicy>[] = [
-  { id: "ask", title: "Ask first", description: "Allow reads. Ask before writes, edits and commands." },
-  { id: "auto-edits", title: "Allow edits", description: "Allow file edits. Ask before shell commands." },
+  { id: "ask", title: "Supervised", description: "Ask before commands and file changes." },
+  {
+    id: "auto-edits",
+    title: "Auto-accept edits",
+    description: "Auto-approve edits, ask before other actions.",
+  },
   {
     id: "auto-all",
-    title: "Full auto",
-    description: "Run workspace tools without confirmation inside the existing sandbox.",
+    title: "Full access",
+    description: "Allow commands and edits without prompts.",
   },
 ]
 
@@ -248,9 +252,30 @@ function SettingsSurface({
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [handleClose])
 
-  const configuredProvidersCount = settings.providers.filter((p) => p.hasKey).length
+  const configuredProviderIds = new Set(
+    settings.providers.filter((p) => p.hasKey).map((p) => p.provider.toLowerCase())
+  )
+  const configuredProvidersCount = configuredProviderIds.size
   const enabledAgentsCount = externalAgents.filter((a) => a.enabled).length
-  const totalActiveProvidersCount = configuredProvidersCount + enabledAgentsCount
+  const isSignedInAgent = (agent: (typeof externalAgents)[number]) =>
+    Boolean(
+      agent.authStatus?.status === "authenticated" && (agent.binaryDetected || agent.authConfig?.serverUrl)
+    )
+  const connectedFamiliesCount = HYBRID_PROVIDER_FAMILIES.filter((family) => {
+    const hasKey = configuredProviderIds.has(family.apiProvider)
+    const agent = externalAgents.find(
+      (a) => getHybridFamilyForAgent(a.id, a.authDriver)?.familyId === family.familyId
+    )
+    return hasKey || Boolean(agent && isSignedInAgent(agent))
+  }).length
+  const connectedStandaloneApisCount = STANDALONE_API_PROVIDERS.filter((card) =>
+    configuredProviderIds.has(card.id)
+  ).length
+  const connectedStandaloneAgentsCount = externalAgents.filter(
+    (agent) => !getHybridFamilyForAgent(agent.id, agent.authDriver) && isSignedInAgent(agent)
+  ).length
+  const totalActiveProvidersCount =
+    connectedFamiliesCount + connectedStandaloneApisCount + connectedStandaloneAgentsCount
 
   const handleSaveOllamaUrl = async () => {
     setSavingId("ollama")
@@ -352,7 +377,7 @@ function SettingsSurface({
   }
 
   const currentNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0]
-  const providersCountLabel = `${configuredProvidersCount} saved API keys + ${enabledAgentsCount} enabled agents`
+  const providersCountLabel = `${totalActiveProvidersCount} connected (${configuredProvidersCount} saved API keys, ${enabledAgentsCount} enabled agents)`
 
   const renderCategories = (mobile: boolean) =>
     NAV_ITEMS.map((item) => {
@@ -662,33 +687,6 @@ function SettingsSurface({
                       }
                     }}
                   />
-                  <div
-                    data-idle-compaction-row=""
-                    className="mt-5 flex items-center justify-between gap-4 border-t pt-[18px] border-[#2b2b2b]"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <Label htmlFor="idle-compaction" className="cursor-pointer text-[13px] font-medium">
-                        Compact idle threads
-                      </Label>
-                      <p className="text-xs text-muted-foreground">
-                        Automatically compacts idle built-in Code threads above 70% context just before cache
-                        expiry.
-                      </p>
-                    </div>
-                    <Switch
-                      id="idle-compaction"
-                      checked={Boolean(settings.idleCompactionEnabled)}
-                      onCheckedChange={async (checked) => {
-                        if (await updatePreferences({ idleCompactionEnabled: checked })) {
-                          toast.success(
-                            checked
-                              ? "Idle pre-expiry compaction enabled"
-                              : "Idle pre-expiry compaction disabled"
-                          )
-                        }
-                      }}
-                    />
-                  </div>
                 </section>
               </div>
             )}

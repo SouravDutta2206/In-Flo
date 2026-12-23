@@ -6,20 +6,46 @@ import { assistantMessageAnchor } from "@/shared/chat/composer-citation"
 import { MessageContent } from "@/features/chat/messages/rendering/message-content"
 import { SourcesFooter } from "@/features/chat/messages/citations/sources-footer"
 import { WorkingSection } from "@/features/chat/messages/activity/working-section"
-import { groupAssistantParts, type WorkSectionPart } from "@/features/chat/messages/activity/work-summary"
+import {
+  groupAssistantParts,
+  type HandoffDividerPart,
+  type WorkSectionPart,
+} from "@/features/chat/messages/activity/work-summary"
 import { PlanCard } from "@/features/chat/messages/activity/plan-card"
 import { AskUserCard } from "@/features/chat/interactions/ask-user-card"
 import { ResearchProgressCard } from "@/features/chat/messages/activity/research-progress-card"
 import { HtmlRenderFrame } from "@/features/chat/messages/rendering/html-render-frame"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { formatDayAwareTimestamp, formatFullTimestampTooltip } from "@/features/chat/messages/rows/timestamps"
+import { cn } from "@/lib/utils"
 
 const EMPTY_PARTS: WorkSectionPart[] = []
+
+export function HandoffDivider({ part, className }: { part: HandoffDividerPart; className?: string }) {
+  return (
+    <div
+      data-timeline-row-kind="handoff-divider"
+      className={cn("my-1.5 flex w-full items-center gap-2 text-[11px] text-muted-foreground", className)}
+    >
+      <div className="h-px flex-1 bg-border/70" />
+      <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 py-0.5">
+        <ArrowRightLeft className="h-3 w-3 shrink-0 text-info" />
+        <span>
+          Switched from <strong>{part.fromAgentName}</strong> to <strong>{part.toAgentName}</strong> ·{" "}
+          {part.coveredTurns} turn{part.coveredTurns === 1 ? "" : "s"} handed off
+          {part.omittedItems > 0 ? ` (${part.omittedItems} older omitted)` : ""}
+        </span>
+      </span>
+      <div className="h-px flex-1 bg-border/70" />
+    </div>
+  )
+}
 
 export interface AssistantMessageRowProps {
   message: AgentMessage
   isStreaming: boolean
   isCopied: boolean
+  hideHandoffDivider?: boolean
   canRevert?: boolean
   onRevert?: (runId: string) => void
   onCopy: (id: string, text: string) => void
@@ -32,6 +58,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
   message,
   isStreaming,
   isCopied,
+  hideHandoffDivider = false,
   canRevert,
   onRevert,
   onCopy,
@@ -39,10 +66,18 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
   onApprove,
   onSubmitAnswers,
 }: AssistantMessageRowProps) {
-  const hasParts = Boolean(message.parts && message.parts.length > 0)
+  const visibleParts = useMemo(
+    () =>
+      hideHandoffDivider
+        ? (message.parts ?? []).filter((part) => part.type !== "handoff_divider")
+        : (message.parts ?? []),
+    [hideHandoffDivider, message.parts]
+  )
+  const hasParts = visibleParts.length > 0
   const segments = useMemo(
-    () => (hasParts ? groupAssistantParts(message.parts, { isStreaming }) : []),
-    [hasParts, message.parts, isStreaming]
+    () =>
+      hasParts ? groupAssistantParts(visibleParts, { isStreaming, fallbackContent: message.content }) : [],
+    [hasParts, visibleParts, message.content, isStreaming]
   )
   const workSegmentCount = useMemo(() => segments.filter((s) => s.kind === "work").length, [segments])
 
@@ -84,24 +119,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
             const { part } = segment
             switch (part.type) {
               case "handoff_divider":
-                return (
-                  <div
-                    key={segment.key}
-                    className="my-1.5 flex items-center gap-2 text-[11px] text-muted-foreground"
-                  >
-                    <div className="h-px flex-1 bg-border/70" />
-                    <span className="inline-flex min-w-0 items-center gap-1.5 border px-2.5 py-0.5 rounded-md border-border bg-transparent">
-                      <ArrowRightLeft className="h-3 w-3 shrink-0 text-info" />
-                      <span>
-                        Switched from <strong>{part.fromAgentName}</strong> to{" "}
-                        <strong>{part.toAgentName}</strong> · {part.coveredTurns} turn
-                        {part.coveredTurns === 1 ? "" : "s"} handed off
-                        {part.omittedItems > 0 ? ` (${part.omittedItems} older omitted)` : ""}
-                      </span>
-                    </span>
-                    <div className="h-px flex-1 bg-border/70" />
-                  </div>
-                )
+                return <HandoffDivider key={segment.key} part={part} />
               case "plan":
                 return <PlanCard key={segment.key} steps={part.steps} />
               case "ask_user":

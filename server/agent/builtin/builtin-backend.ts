@@ -1,11 +1,10 @@
-import { getAgentSession, updateAgentSession } from "@/server/db"
 import {
   BUILTIN_AGENT_ID,
   type AgentBackend,
   type TurnExecutionResult,
   type TurnStartInput,
 } from "@/server/agent/backend"
-import { resetSessionPrefixTracker } from "@/server/llm/caching/cache-hardening"
+import { resetProviderSessionResources } from "@/server/llm/adapters/pi-adapter"
 import type { AgentCapabilities } from "@/shared/contracts/agents/configuration"
 import { runAgentTurn } from "@/server/agent/builtin/run-turn"
 
@@ -39,6 +38,7 @@ export class BuiltinPiBackend implements AgentBackend {
       assistantMessageId: input.assistantMessageId,
       handoffDivider: input.handoffDivider,
       promptText: input.promptText,
+      inlineContextLength: input.inlineContextLength,
       forceCompact: opts?.forceCompact,
       compactInstructions: opts?.compactInstructions,
       planMode: opts?.planMode,
@@ -67,9 +67,7 @@ export class BuiltinPiBackend implements AgentBackend {
   async cancelTurn(_runId: string): Promise<void> {}
 
   async rollbackSession(threadId: string, _targetRunOrdinal: number): Promise<boolean> {
-    const session = getAgentSession(threadId, BUILTIN_AGENT_ID)
-    if (session) updateAgentSession(session.id, { builtinTranscriptJson: null, builtinSystemDate: null })
-    resetSessionPrefixTracker(threadId)
+    resetProviderSessionResources(threadId)
     return true
   }
 }

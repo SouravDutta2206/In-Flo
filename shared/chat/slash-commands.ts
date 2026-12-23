@@ -82,6 +82,11 @@ export const BUILTIN_AGENT_SLASH_COMMANDS: readonly BuiltinSlashCommandSpec[] = 
     spaces: ["chat", "code"],
   },
   {
+    name: "usage",
+    description: "Show recorded tokens, cache usage and request costs",
+    spaces: ["chat", "code"],
+  },
+  {
     name: "plan",
     description: "Write a read-only implementation plan before making edits",
     inputHint: "Task to plan",

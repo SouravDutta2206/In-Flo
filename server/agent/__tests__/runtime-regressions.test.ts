@@ -16,6 +16,8 @@ process.env.INFLO_EMBED_OFFLINE = "1"
 process.env.INFLO_SECRET_KEY = crypto.randomBytes(32).toString("base64")
 
 const db = await import("@/server/db")
+const { projectTranscriptEntries, TEXT_ONLY_PROJECTION, convertHistoryToPiMessages } =
+  await import("@/server/agent/builtin/transcript/projection")
 const { getRunManager } = await import("@/server/agent/runs/run-manager")
 const { registerBackendResolver } = await import("@/server/agent/backend")
 const { BuiltinPiBackend } = await import("@/server/agent/builtin/builtin-backend")
@@ -31,6 +33,44 @@ test.after(() => {
   db.getDb().close()
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+function seedTranscript(threadId: string, afterOrdinal = 0) {
+  const session = db.getOrCreateAgentSession({
+    threadId,
+    agentId: "builtin",
+    driverKind: "builtin",
+    workspacePath: null,
+  })
+  for (const row of db.getThreadWithMessages(threadId)?.messages ?? []) {
+    if (row.runFailedBeforeOutput || (row.runOrdinal ?? 0) < afterOrdinal) continue
+    const [message] = convertHistoryToPiMessages([row])
+    const metadata = {
+      threadId,
+      sessionId: session.id,
+      runId: row.runId,
+      runOrdinal: row.runOrdinal,
+      messageId: row.id,
+    }
+    if (message?.role === "user") {
+      db.appendTranscriptEntry({
+        ...metadata,
+        entryType: "user_input",
+        content: { userText: row.content, renderedText: row.content },
+      })
+    } else if (message?.role === "assistant") {
+      db.appendTranscriptEntry({ ...metadata, entryType: "assistant_message", content: { message } })
+    }
+  }
+  return session
+}
+
+function project(threadId: string) {
+  const session = db.getAgentSession(threadId, "builtin")!
+  return projectTranscriptEntries(db.listTranscriptEntries(threadId, session.id), {
+    ...TEXT_ONLY_PROJECTION,
+    contextClearedAfterOrdinal: db.getThreadById(threadId)?.contextClearedAfterOrdinal,
+  })
+}
 
 function turn(threadId: string, userContent = "First request"): DispatchTurnParams {
   return {
@@ -229,7 +269,10 @@ test("cancelling a streaming turn leaves sync and queued follow-ups untouched", 
   assert.equal(run.status, "cancelled")
   assert.equal(db.listRunsForThread(id)[0].status, "cancelled")
   assert.equal(db.getAgentSession(id, "builtin")?.lastSyncedRunOrdinal, 0)
-  assert.equal(db.getAgentSession(id, "builtin")?.builtinTranscriptJson, null)
+  assert.equal(
+    project(id).activeEntries.some((entry) => entry.entryType === "user_input"),
+    false
+  )
   assert.equal(db.isThreadQueueHeld(id), true)
   assert.equal(db.countQueuedMessages(id), 1)
 })
@@ -350,7 +393,7 @@ test("stale edit and delete targets cannot report success or change a different 
   assert.equal(db.deleteMessagePair(thread.id, user.id), null)
 })
 
-test("editing or deleting messages invalidates builtin transcript cache and compactions", () => {
+test("editing or deleting messages preserves unrelated transcript entries and invalidates stale compactions", () => {
   const thread = db.createThread()
   const u1 = db.addMessage(thread.id, { role: "user", content: "first", parts: [] })
   db.addMessage(thread.id, { role: "assistant", content: "reply 1", parts: [] })
@@ -363,11 +406,8 @@ test("editing or deleting messages invalidates builtin transcript cache and comp
     driverKind: "builtin",
     workspacePath: null,
   })
-  db.updateAgentSession(session.id, {
-    builtinTranscriptJson: JSON.stringify([{ role: "user", content: "stale" }]),
-    builtinSystemDate: "2026-01-01",
-    lastSyncedRunOrdinal: 2,
-  })
+  seedTranscript(thread.id)
+  db.updateAgentSession(session.id, { lastSyncedRunOrdinal: 2 })
   db.saveThreadCompaction({
     threadId: thread.id,
     compactedThroughMessageId: u2.id,
@@ -378,15 +418,13 @@ test("editing or deleting messages invalidates builtin transcript cache and comp
 
   assert.ok(db.deleteMessagePair(thread.id, u2.id))
   const afterDelete = db.getAgentSession(thread.id, "builtin")
-  assert.equal(afterDelete?.builtinTranscriptJson, null)
+  assert.match(JSON.stringify(project(thread.id).canonicalMessages), /first|reply 1/)
+  assert.doesNotMatch(JSON.stringify(project(thread.id).canonicalMessages), /second|reply 2/)
   assert.equal(afterDelete?.lastSyncedRunOrdinal, 0)
   assert.equal(db.getLatestCompaction(thread.id), null)
 
-  db.updateAgentSession(session.id, {
-    builtinTranscriptJson: JSON.stringify([{ role: "user", content: "stale-again" }]),
-  })
   assert.ok(db.truncateThreadFromMessage(thread.id, u1.id))
-  assert.equal(db.getAgentSession(thread.id, "builtin")?.builtinTranscriptJson, null)
+  assert.deepEqual(project(thread.id).activeEntries, [])
 })
 
 test("getEarliestActiveCheckpoint finds the next active checkpoint after rolling back to ordinal 0", () => {
@@ -457,13 +495,19 @@ test("deleting a message during async compaction prevents stale transcript commi
     db.addMessage(thread.id, { role: "assistant", content: `reply ${i}`, parts: [], runId: r.id })
   }
 
+  seedTranscript(thread.id)
   const gate = Promise.withResolvers<void>()
   mockChat(t, async () => {
     await gate.promise
     return { content: "Compacted summary" }
   })
 
-  const pending = runEpochCompaction({ threadId: thread.id, provider: "ollama", modelId: "mock-runtime" })
+  const pending = runEpochCompaction({
+    threadId: thread.id,
+    provider: "ollama",
+    keepRecentTokens: 32,
+    modelId: "mock-runtime",
+  })
   await new Promise((resolve) => setTimeout(resolve, 25))
   assert.ok(db.deleteMessagePair(thread.id, lastUserId))
   gate.resolve()
@@ -471,7 +515,7 @@ test("deleting a message during async compaction prevents stale transcript commi
   const compacted = await pending
   assert.equal(compacted, null)
   assert.equal(db.getAgentSession(thread.id, "builtin")?.id, session.id)
-  assert.equal(db.getAgentSession(thread.id, "builtin")?.builtinTranscriptJson, null)
+  assert.equal(project(thread.id).activeEntries.length, 10)
   assert.equal(db.getLatestCompaction(thread.id), null)
 })
 
@@ -656,7 +700,6 @@ test("workspace file write returns conflict on external modification when expect
 })
 
 test("rollback after compaction retains all turns after compaction boundary and restores clear ordinal", async () => {
-  const { loadBuiltinTranscriptMessages } = await import("@/server/agent/builtin/compaction/compaction")
   const thread = db.createThread()
   let turn2AsstId = ""
   for (let i = 1; i <= 10; i++) {
@@ -672,8 +715,26 @@ test("rollback after compaction retains all turns after compaction boundary and 
     const asst = db.addMessage(thread.id, { role: "assistant", content: `ans-${i}`, parts: [], runId: r.id })
     if (i === 2) turn2AsstId = asst.id
   }
+  const session = seedTranscript(thread.id)
+  const entries = db.listTranscriptEntries(thread.id, session.id)
+  const boundary = entries.find((entry) => entry.messageId === turn2AsstId)!
+  const compaction = db.appendTranscriptEntry({
+    threadId: thread.id,
+    sessionId: session.id,
+    runOrdinal: 8,
+    entryType: "compaction",
+    content: {
+      compactedThroughMessageId: turn2AsstId,
+      compactedThroughEntryId: boundary.id,
+      keepFromSequence: boundary.sequence + 1,
+      compactedThroughOrdinal: 2,
+      summaryText: "summary through turn 2",
+      estimatedTokens: 20,
+    },
+  })
   db.saveThreadCompaction({
     threadId: thread.id,
+    transcriptEntryId: compaction.id,
     compactedThroughMessageId: turn2AsstId,
     compactedThroughOrdinal: 2,
     summaryText: "summary through turn 2",
@@ -684,7 +745,7 @@ test("rollback after compaction retains all turns after compaction boundary and 
   db.commitRollbackTransaction(thread.id, 9)
   const after = db.getThreadWithMessages(thread.id)!
   assert.equal(after.contextClearedAfterOrdinal, 0)
-  const rebuilt = loadBuiltinTranscriptMessages(null, after.messages || [], db.getLatestCompaction(thread.id))
+  const rebuilt = project(thread.id).canonicalMessages
   const serialized = JSON.stringify(rebuilt)
   assert.match(serialized, /summary through turn 2/)
   for (const n of [3, 4, 5, 6, 7, 8, 9]) assert.match(serialized, new RegExp(`turn-${n}`))
@@ -848,9 +909,8 @@ test("concurrent workspace file writes with the same expectedMtimeMs serialize a
   }
 })
 
-test("automatic compaction producer excludes precreated current-turn messages and legacy compaction records fall back to ordinal", async (t) => {
-  const { convertHistoryToPiMessages, loadBuiltinTranscriptMessages, runEpochCompaction } =
-    await import("@/server/agent/builtin/compaction/compaction")
+test("automatic compaction excludes precreated messages and preserves the transcript through rollback", async (t) => {
+  const { runEpochCompaction } = await import("@/server/agent/builtin/compaction/compaction")
   const thread = db.createThread()
   db.getOrCreateAgentSession({
     threadId: thread.id,
@@ -858,7 +918,6 @@ test("automatic compaction producer excludes precreated current-turn messages an
     driverKind: "builtin",
     workspacePath: null,
   })
-  let turn6AsstId = ""
   for (let i = 1; i <= 6; i++) {
     const r = db.createRun({
       threadId: thread.id,
@@ -869,17 +928,15 @@ test("automatic compaction producer excludes precreated current-turn messages an
       status: "completed",
     })
     db.addMessage(thread.id, { role: "user", content: `turn-${i}-prompt`, parts: [], runId: r.id })
-    const asst = db.addMessage(thread.id, {
+    db.addMessage(thread.id, {
       role: "assistant",
       content: `turn-${i}-reply`,
       parts: [],
       runId: r.id,
     })
-    if (i === 6) turn6AsstId = asst.id
   }
 
-  const priorMessages = db.getThreadWithMessages(thread.id)!.messages!
-  const existingPi = convertHistoryToPiMessages(priorMessages)
+  seedTranscript(thread.id)
 
   // Precreate Turn 7 messages just like RunManager does before calling run-turn.ts
   const r7 = db.createRun({
@@ -897,33 +954,17 @@ test("automatic compaction producer excludes precreated current-turn messages an
   const compacted = await runEpochCompaction({
     threadId: thread.id,
     provider: "ollama",
+    keepRecentTokens: 32,
     modelId: "mock-runtime",
-    existingMessages: existingPi,
-    sourceMessages: priorMessages,
   })
   assert.ok(compacted)
   assert.equal(compacted.compactedThroughOrdinal, 2)
 
   // Roll back to turn 6 and verify turns 3..6 are all retained (turn 3 is NOT dropped)
   db.commitRollbackTransaction(thread.id, 6)
-  const afterRollback = db.getThreadWithMessages(thread.id)!
-  const rebuilt = loadBuiltinTranscriptMessages(
-    null,
-    afterRollback.messages || [],
-    db.getLatestCompaction(thread.id)
-  )
-  const serialized = JSON.stringify(rebuilt)
+  const serialized = JSON.stringify(project(thread.id).canonicalMessages)
   for (const n of [3, 4, 5, 6]) assert.match(serialized, new RegExp(`turn-${n}-prompt`))
-  assert.doesNotMatch(serialized, /turn-1-prompt|turn-2-prompt/)
-
-  // Legacy-shaped record: compactedThroughOrdinal=2 but compactedThroughMessageId mistakenly points to turn 6
-  const legacyRebuilt = loadBuiltinTranscriptMessages(null, afterRollback.messages || [], {
-    summaryText: "Legacy summary of turns 1-2",
-    compactedThroughOrdinal: 2,
-    compactedThroughMessageId: turn6AsstId,
-  })
-  const legacySerialized = JSON.stringify(legacyRebuilt)
-  for (const n of [3, 4, 5, 6]) assert.match(legacySerialized, new RegExp(`turn-${n}-prompt`))
+  assert.doesNotMatch(serialized, /turn-1-prompt|turn-2-prompt|turn-7-prompt/)
 })
 
 test("migrating legacy context_cleared_after_ordinal backfills history so subsequent clear and rollback restores prior boundary", () => {
@@ -983,10 +1024,12 @@ test("long conversation compaction summarizes all older turns across multiple pa
     db.addMessage(thread.id, { role: "assistant", content: `TURN_${i}_ASST ${pad}`, parts: [], runId: r.id })
   }
 
+  seedTranscript(thread.id)
   const requests = mockChat(t, async (n) => ({ content: `Merged summary pass ${n}` }))
   const compacted = await runEpochCompaction({
     threadId: thread.id,
     provider: "ollama",
+    keepRecentTokens: 5900,
     modelId: "mock-runtime",
   })
   assert.ok(compacted)
@@ -997,7 +1040,7 @@ test("long conversation compaction summarizes all older turns across multiple pa
     assert.match(allSummarizerPrompts, new RegExp(`TURN_${i}_USER`))
     assert.match(allSummarizerPrompts, new RegExp(`TURN_${i}_ASST`))
   }
-  const savedTranscript = db.getAgentSession(thread.id, "builtin")?.builtinTranscriptJson || ""
+  const savedTranscript = JSON.stringify(project(thread.id).canonicalMessages)
   for (let i = 13; i <= 16; i++) {
     assert.match(savedTranscript, new RegExp(`TURN_${i}_USER`))
   }
@@ -1040,7 +1083,7 @@ test("concurrent workspace saves through a direct path and a junction/symlink sh
 test("repeated compaction skips redundant runs and preserves long existing summaries past 3000 chars", async (t) => {
   const { runEpochCompaction } = await import("@/server/agent/builtin/compaction/compaction")
   const thread = db.createThread()
-  const session = db.getOrCreateAgentSession({
+  db.getOrCreateAgentSession({
     threadId: thread.id,
     agentId: "builtin",
     driverKind: "builtin",
@@ -1059,11 +1102,17 @@ test("repeated compaction skips redundant runs and preserves long existing summa
     db.addMessage(thread.id, { role: "assistant", content: `turn-${ord}-a`, parts: [], runId: r.id })
   }
   for (let i = 1; i <= 6; i++) addTurn(i)
+  seedTranscript(thread.id)
 
   const longSummary = `${"summary-body ".repeat(260)}TAIL_MARKER_3400`
   const requests = mockChat(t, async (n) => ({ content: n === 1 ? longSummary : "Merged summary v2" }))
 
-  const first = await runEpochCompaction({ threadId: thread.id, provider: "ollama", modelId: "mock-runtime" })
+  const first = await runEpochCompaction({
+    threadId: thread.id,
+    provider: "ollama",
+    keepRecentTokens: 24,
+    modelId: "mock-runtime",
+  })
   assert.ok(first)
   assert.equal(first.compactedThroughOrdinal, 2)
   assert.equal(requests.length, 1)
@@ -1072,39 +1121,19 @@ test("repeated compaction skips redundant runs and preserves long existing summa
   const redundant = await runEpochCompaction({
     threadId: thread.id,
     provider: "ollama",
+    keepRecentTokens: 24,
     modelId: "mock-runtime",
   })
   assert.equal(redundant, null)
   assert.equal(requests.length, 1)
 
-  // Add a 7th turn, append it to cached transcript, and compact again: marker past 3,200 chars must be preserved
   addTurn(7)
-  const cached = JSON.parse(db.getAgentSession(thread.id, "builtin")!.builtinTranscriptJson!)
-  cached.push(
-    { role: "user", content: "turn-7-u", timestamp: Date.now() },
-    {
-      role: "assistant",
-      content: [{ type: "text", text: "turn-7-a" }],
-      api: "openai-completions",
-      provider: "ollama",
-      model: "mock-runtime",
-      usage: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      },
-      stopReason: "stop",
-      timestamp: Date.now(),
-    }
-  )
-  db.updateAgentSession(session.id, { builtinTranscriptJson: JSON.stringify(cached) })
+  seedTranscript(thread.id, 7)
 
   const second = await runEpochCompaction({
     threadId: thread.id,
     provider: "ollama",
+    keepRecentTokens: 24,
     modelId: "mock-runtime",
   })
   assert.ok(second)
@@ -1114,14 +1143,266 @@ test("repeated compaction skips redundant runs and preserves long existing summa
   assert.match(JSON.stringify(requests[1]), /turn-3-u/)
 })
 
-test("context and usage list active saved documents without starting a model turn", async () => {
+test("context lists saved documents and usage reads the ledger without starting a model turn", async () => {
   const threadId = db.createThread().id
   const file = await ingestChatAttachment("active.md", Buffer.from("attached"), threadId)
   db.promoteChatAttachments({ threadId, fileIds: [file.id] })
   for (const command of ["/context", "/usage"]) {
     const result = await manager.dispatchTurn({ ...turn(threadId, command), modelId: "" })
     assert.equal(result.status, "command_handled")
-    assert.match(result.message, /active\.md/)
+    if (command === "/context") assert.match(result.message, /active\.md/)
+    else {
+      assert.match(result.message, /Recorded usage: 0 requests/)
+      assert.doesNotMatch(result.message, /active\.md/)
+    }
   }
   assert.deepEqual(db.getThreadWithMessages(threadId)?.messages, [])
+})
+test("request cost migration preserves earlier ledger rows across repeated initialization", () => {
+  const old = new DatabaseSync(":memory:")
+  try {
+    db.initializeDatabase(old)
+    old.exec("ALTER TABLE agent_request_usage DROP COLUMN cache_miss_rate_usd")
+    old.exec(
+      "PRAGMA foreign_keys=OFF; INSERT INTO agent_request_usage(id,thread_id,run_ordinal,request_sequence,purpose,provider,requested_model,cost_usd,created_at) VALUES ('old','thread',1,1,'main','p','m',1,'2026-01-01')"
+    )
+    db.initializeDatabase(old)
+    db.initializeDatabase(old)
+    const row = old.prepare("SELECT cost_usd, cache_miss_rate_usd FROM agent_request_usage").get()
+    assert.equal(row?.cost_usd, 1)
+    assert.equal(row?.cache_miss_rate_usd, null)
+  } finally {
+    old.close()
+  }
+})
+
+test("legacy runs migrate repeatedly without reclassifying historical failures", () => {
+  const old = new DatabaseSync(":memory:")
+  try {
+    db.initializeDatabase(old)
+    old.exec("ALTER TABLE runs DROP COLUMN failed_before_output")
+    old.exec(
+      "PRAGMA foreign_keys=OFF; INSERT INTO runs(id,thread_id,ordinal,agent_id,provider,model,status,created_at) VALUES ('old','thread',1,'builtin','p','m','failed','2026-01-01')"
+    )
+    db.initializeDatabase(old)
+    db.initializeDatabase(old)
+    assert.equal(
+      old.prepare("SELECT failed_before_output FROM runs WHERE id='old'").get()?.failed_before_output,
+      0
+    )
+  } finally {
+    old.close()
+  }
+})
+
+function historyTurn(
+  threadId: string,
+  content: string,
+  status: "completed" | "failed" | "cancelled",
+  failedBeforeOutput = false
+) {
+  const agentId = status === "completed" ? "builtin" : "external"
+  const run = db.createRun({ threadId, agentId, provider: "test", model: "test", status, failedBeforeOutput })
+  const user = db.addMessage(threadId, { role: "user", content, parts: [], runId: run.id, agentId })
+  db.addMessage(threadId, {
+    role: "assistant",
+    content: "reply " + content,
+    parts: [],
+    runId: run.id,
+    agentId,
+  })
+  return user
+}
+
+test("only failed starts disappear from handoffs and rebuilt transcripts", async () => {
+  const { createContextHandoffHooks, extractHistoricalItems } =
+    await import("@/server/agent/recovery/handoff")
+  const threadId = db.createThread().id
+  historyTurn(threadId, "baseline", "completed")
+  const session = db.getOrCreateAgentSession({
+    threadId,
+    agentId: "builtin",
+    driverKind: "builtin",
+    workspacePath: null,
+  })
+  seedTranscript(threadId)
+  db.updateAgentSession(session.id, { lastSyncedRunOrdinal: 1 })
+  const failed = historyTurn(threadId, "dropped", "failed")
+  db.updateRun(failed.runId!, { failedBeforeOutput: true })
+  assert.equal(db.getRun(failed.runId!)?.failedBeforeOutput, true)
+  const handoff = await createContextHandoffHooks().prepareForTurn({
+    threadId,
+    runId: "next",
+    runOrdinal: 3,
+    targetAgentId: "builtin",
+    targetBackend: backend,
+    targetModelId: "test",
+    userContent: "resume",
+    attachedFiles: [],
+    workspacePath: null,
+  })
+  assert.equal(handoff.handoffId, null)
+  assert.equal(handoff.promptText, "resume")
+  historyTurn(threadId, "partial", "failed")
+  historyTurn(threadId, "stopped", "cancelled")
+  const messages = db.getThreadWithMessages(threadId)!.messages!
+  assert.deepEqual(
+    messages.filter((m) => m.runFailedBeforeOutput).map((m) => m.content),
+    ["dropped", "reply dropped"]
+  )
+  for (const items of [
+    extractHistoricalItems(messages, { excludeRunId: "next", minOrdinalExclusive: 0 }),
+    convertHistoryToPiMessages(messages.filter((message) => !message.runFailedBeforeOutput)),
+  ]) {
+    const json = JSON.stringify(items)
+    assert.doesNotMatch(json, /dropped/)
+    for (const word of ["baseline", "partial", "stopped"]) assert.ok(json.includes(word))
+  }
+})
+
+test("deleting only failed starts preserves session state and compactions", () => {
+  for (const remove of [db.deleteMessagePairWithMeta, db.truncateThreadFromMessageWithMeta]) {
+    for (const status of ["failed", "cancelled"] as const) {
+      const threadId = db.createThread().id
+      const first = historyTurn(threadId, "baseline", "completed")
+      const session = db.getOrCreateAgentSession({
+        threadId,
+        agentId: "builtin",
+        driverKind: "builtin",
+        workspacePath: null,
+      })
+      seedTranscript(threadId)
+      db.updateAgentSession(session.id, {
+        lastSyncedRunOrdinal: 1,
+        nativeSessionId: "native",
+        deliveredAttachments: { nativeSessionId: "native", attachments: [{ id: "file", name: "file" }] },
+      })
+      db.saveThreadCompaction({
+        threadId,
+        compactedThroughMessageId: first.id,
+        compactedThroughOrdinal: 1,
+        summaryText: "summary",
+        estimatedTokens: 5,
+      })
+      const before = db.getAgentSession(threadId, "builtin")
+      const summary = db.getLatestCompaction(threadId)
+      const dropped = historyTurn(threadId, "dropped", "failed", true)
+      assert.equal(remove(threadId, dropped.id)?.sessionsInvalidated, false)
+      assert.deepEqual(db.getAgentSession(threadId, "builtin"), before)
+      assert.deepEqual(db.getLatestCompaction(threadId), summary)
+      const valid = historyTurn(threadId, "valid", status)
+      assert.equal(remove(threadId, valid.id)?.sessionsInvalidated, true)
+      const after = db.getAgentSession(threadId, "builtin")!
+      assert.equal(project(threadId).activeEntries.length, 2)
+      assert.equal(after.nativeSessionId, null)
+      assert.equal(after.lastSyncedRunOrdinal, 0)
+      assert.equal(db.getLatestCompaction(threadId), null)
+    }
+  }
+})
+
+test("a dropped built-in prompt leaves the session idle and a mixed truncation invalidates it", async (t) => {
+  const threadId = db.createThread().id
+  t.mock.method(backend, "startTurn", async () => ({
+    status: "failed",
+    promptDropped: true,
+    errorMessage: "provider unavailable",
+  }))
+  const run = await start(turn(threadId))
+  await run.done
+  assert.equal(db.getRun(run.runId)?.failedBeforeOutput, true)
+  assert.equal(db.getAgentSession(threadId, "builtin")?.status, "idle")
+  const user = db.getThreadWithMessages(threadId)!.messages![0]
+  assert.equal(user.runFailedBeforeOutput, true)
+  db.addMessage(threadId, { role: "user", content: "unlinked", parts: [] })
+  assert.equal(db.truncateThreadFromMessageWithMeta(threadId, user.id)?.sessionsInvalidated, true)
+})
+
+test("overflow compacts once and resumes the persisted user input without duplication", async (t) => {
+  const { id } = db.createThread()
+  const session = seedTranscript(id)
+  for (const text of ["obsolete", "x".repeat(18000)])
+    db.appendTranscriptEntry({
+      threadId: id,
+      sessionId: session.id,
+      entryType: "user_input",
+      content: { userText: text, renderedText: text },
+    })
+  const requests: string[] = []
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/api/show")) return Response.json({ capabilities: ["completion", "tools"] })
+    requests.push(String(init.body))
+    if (requests.length === 1)
+      return Response.json({ error: "maximum context length exceeded" }, { status: 400 })
+    return Response.json({
+      message: { role: "assistant", content: requests.length === 2 ? "short summary" : "success" },
+      done: true,
+    })
+  })
+  const run = await start(turn(id, "retry this once"))
+  await run.done
+  assert.equal(run.status, "completed")
+  assert.equal(requests.length, 3)
+  assert.match(requests[1], /obsolete/)
+  assert.match(requests[2], /short summary/)
+  assert.equal(requests[2].split("retry this once").length, 2)
+  assert.equal(
+    db
+      .listTranscriptEntries(id, session.id)
+      .filter((e) => e.entryType === "user_input" && e.content.userText === "retry this once").length,
+    1
+  )
+})
+
+test("handoff_applied is emitted immediately after run_started so streaming turns display the divider", async (t) => {
+  const { id } = db.createThread()
+  const rawManager = manager as unknown as {
+    handoffHooks: Parameters<typeof manager.registerHandoffHooks>[0] | null
+  }
+  const previousHooks = rawManager.handoffHooks
+  manager.registerHandoffHooks({
+    prepareForTurn: async ({ userContent }) => ({
+      promptText: `[handoff]\n${userContent}`,
+      inlineContextLength: 10,
+      handoffId: "h-order-1",
+      injectedNatively: false,
+      divider: {
+        fromAgentName: "OpenCode",
+        toAgentName: "Built-in Agent",
+        strategy: "delta_since_target_last_seen",
+        coveredTurns: 1,
+        omittedItems: 0,
+      },
+    }),
+    buildResumeFallback: async () => null,
+    markAccepted: () => {},
+    markDropped: () => {},
+  })
+  t.mock.method(backend, "startTurn", async (input: TurnStartInput) => {
+    const assistantMessageId = input.assistantMessageId || "assistant-1"
+    input.emit({
+      type: "run_started",
+      runId: input.runId,
+      messageId: assistantMessageId,
+      model: input.modelId || "mock-runtime",
+      provider: input.provider || "ollama",
+      agentId: input.agentId,
+      runOrdinal: input.runOrdinal,
+    })
+    input.emit({ type: "text_delta", delta: "hi" })
+    return { status: "completed" as const, assistantMessage: { id: assistantMessageId, content: "hi" } }
+  })
+  try {
+    const run = await start(turn(id, "check handoff ordering"))
+    await run.done
+    const types = run.events.map((entry) => entry.event.type)
+    const runStartedIdx = types.indexOf("run_started")
+    const handoffIdx = types.indexOf("handoff_applied")
+    const deltaIdx = types.indexOf("text_delta")
+    assert.equal(runStartedIdx, 0)
+    assert.equal(handoffIdx, 1)
+    assert.ok(deltaIdx > handoffIdx)
+  } finally {
+    rawManager.handoffHooks = previousHooks
+  }
 })

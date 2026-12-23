@@ -398,7 +398,7 @@ test("buildAcpImagePromptParts falls back to path-only when batch exceeds inline
   assert.deepEqual(result.imageBlocks, [])
 })
 
-test("first ACP to Built-in handoff injects natively without duplicating text and credits the real prior agent after failed retries", async () => {
+test("first ACP to Built-in handoff injects inline without duplicating text and credits the real prior agent after failed retries", async () => {
   const threadId = db.createThread({ space: "code", workspacePath: dir }).id
   const acpRun = db.createRun({
     threadId,
@@ -464,10 +464,102 @@ test("first ACP to Built-in handoff injects natively without duplicating text an
     workspacePath: dir,
   })
   assert.ok(handoff.handoffId)
-  assert.equal(handoff.injectedNatively, true)
-  assert.equal(handoff.inlineContextLength, 0)
-  assert.equal(handoff.promptText, "Will this work on mobile?")
+  assert.equal(handoff.injectedNatively, false)
+  assert.match(handoff.promptText.slice(0, handoff.inlineContextLength), /The layout works well for desktop/)
+  assert.equal(handoff.promptText.slice(handoff.inlineContextLength), "Will this work on mobile?")
   assert.equal(handoff.divider?.fromAgentName, "OpenCode")
   assert.equal(handoff.divider?.toAgentName, "Built-in Agent")
   assert.equal(handoff.divider?.strategy, "full_thread_summary")
+})
+
+test("Built-in rebuild after pair deletion skips a redundant handoff divider when Built-in already owns the latest turn", async () => {
+  const threadId = db.createThread({ space: "code", workspacePath: dir }).id
+  const acpRun = db.createRun({
+    threadId,
+    agentId: "acp:opencode",
+    provider: "acp",
+    model: "opencode/deepseek-v4.1-flash-free",
+    status: "completed",
+  })
+  db.addMessage(threadId, {
+    role: "user",
+    content: "Initial ACP turn",
+    agentId: "acp:opencode",
+    runId: acpRun.id,
+    parts: [{ type: "text", text: "Initial ACP turn" }],
+  })
+  db.addMessage(threadId, {
+    role: "assistant",
+    content: "ACP reply",
+    agentId: "acp:opencode",
+    runId: acpRun.id,
+    parts: [{ type: "text", text: "ACP reply" }],
+  })
+  const builtinRun = db.createRun({
+    threadId,
+    agentId: "builtin",
+    provider: "gemini",
+    model: "gemini-2.5-pro",
+    status: "completed",
+  })
+  db.addMessage(threadId, {
+    role: "user",
+    content: "Built-in follow-up",
+    agentId: "builtin",
+    runId: builtinRun.id,
+    parts: [{ type: "text", text: "Built-in follow-up" }],
+  })
+  db.addMessage(threadId, {
+    role: "assistant",
+    content: "Built-in reply",
+    agentId: "builtin",
+    runId: builtinRun.id,
+    parts: [{ type: "text", text: "Built-in reply" }],
+  })
+  // Simulate invalidated Built-in session after deleting a later failed message pair.
+  const session = db.getOrCreateAgentSession({
+    threadId,
+    agentId: "builtin",
+    driverKind: "builtin",
+    workspacePath: dir,
+  })
+  db.updateAgentSession(session.id, { lastSyncedRunOrdinal: 0 })
+
+  const nextRun = db.createRun({
+    threadId,
+    agentId: "builtin",
+    provider: "gemini",
+    model: "gemini-2.5-pro",
+  })
+  const handoff = await createContextHandoffHooks().prepareForTurn({
+    threadId,
+    runId: nextRun.id,
+    runOrdinal: nextRun.ordinal,
+    targetAgentId: "builtin",
+    targetBackend: {
+      id: "builtin",
+      kind: "builtin",
+      getCapabilities: async () => ({
+        supportsPersistentSession: false,
+        supportsNativeResume: false,
+        supportsSessionLoad: false,
+        supportsMidTurnSteer: true,
+        supportsModelSwitchInSession: true,
+        supportsModeSwitchInSession: true,
+        supportsNativeHistoryInjection: true,
+        supportsNativeRollback: false,
+        supportedPermissionModes: [],
+      }),
+      startTurn: async () => ({ status: "completed" }),
+      cancelTurn: async () => {},
+      rollbackSession: async () => true,
+    },
+    targetModelId: "gemini-2.5-pro",
+    userContent: "Retry after deletion",
+    attachedFiles: [],
+    workspacePath: dir,
+  })
+  assert.equal(handoff.handoffId, null)
+  assert.equal(handoff.divider, undefined)
+  assert.equal(handoff.promptText, "Retry after deletion")
 })

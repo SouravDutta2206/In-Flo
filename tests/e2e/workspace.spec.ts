@@ -325,6 +325,15 @@ test("populated Code thread stays stationary when toggling inline thread details
   const thread = {
     id: "code-populated",
     title: "Populated Code Thread",
+    usageTelemetry: {
+      usedTokens: 100,
+      maxTokens: 100,
+      inputTokens: 77,
+      cacheReadTokens: 23,
+      cacheWriteTokens: 0,
+      outputTokens: 5,
+      cacheHitRatio: 0.23,
+    },
     space: "code",
     selectedBankIds: [],
     createdAt,
@@ -347,6 +356,9 @@ test("populated Code thread stays stationary when toggling inline thread details
   const toggle = page.getByRole("button", { name: "Toggle thread details" })
   const lane = page.locator("[data-chat-canvas] .chat-content-lane")
   await expect(page.locator('[data-thread-details-panel="inline"]')).toBeVisible()
+  const badge = page.getByTitle("Prompt cache hit rate across this thread")
+  await expect(badge).toHaveText("23% cache")
+  expect((await badge.boundingBox())!.height).toBeLessThan(24)
   const openBox = (await lane.boundingBox())!
 
   await toggle.click()
@@ -581,7 +593,6 @@ test("G6: Settings frame stays identical across tabs, preserves drafts, opens pr
 
   await region.getByRole("button", { name: /Allow edits/ }).click()
   await region.getByRole("button", { name: /Extended/ }).click()
-  await region.getByLabel("Compact idle threads").click()
 
   // Return to Local Models and confirm unsaved model draft survived without auto-saving
   await region.getByRole("button", { name: "Local Models" }).first().click()
@@ -591,7 +602,6 @@ test("G6: Settings frame stays identical across tabs, preserves drafts, opens pr
   expect(prefUpdates.some((u) => u.ollamaNumCtx === 65536)).toBe(true)
   expect(prefUpdates.some((u) => u.approvalPolicy === "auto-edits")).toBe(true)
   expect(prefUpdates.some((u) => u.cacheRetention === "long")).toBe(true)
-  expect(prefUpdates.some((u) => u.idleCompactionEnabled === true)).toBe(true)
 
   // Verify mobile layout (390x844) stays stable across tabs with no horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 })

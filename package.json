@@ -31,7 +31,7 @@
     "@dnd-kit/modifiers": "^9.0.0",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
-    "@earendil-works/pi-ai": "^1.7.0",
+    "@earendil-works/pi-ai": "^1.11.0",
     "@huggingface/transformers": "^3.5.1",
     "@llamaindex/liteparse": "^2.26.0",
     "@noble/ciphers": "2.4.0",

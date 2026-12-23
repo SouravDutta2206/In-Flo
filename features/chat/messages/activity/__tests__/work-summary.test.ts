@@ -1,11 +1,13 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import type { MessagePart } from "@/shared/contracts/chat/messages"
+import type { AgentMessage, MessagePart } from "@/shared/contracts/chat/messages"
 import {
   classifyToolAction,
   extractCommandFromArgs,
   extractFilePathFromArgs,
+  getHandoffDividerParts,
   groupAssistantParts,
+  isPairedTurnAssistant,
   splitExpandedWorkParts,
   summarizeWorkParts,
   type ToolCallPart,
@@ -86,6 +88,23 @@ describe("summarizeWorkParts (T3 Code parity)", () => {
 })
 
 describe("groupAssistantParts (T3 Code turn-fold grouping)", () => {
+  it("shows content-only errors after work once during streaming and replay", () => {
+    const work: MessagePart[] = [{ type: "thinking", text: "Checking" }, tool("1", "read_file", {})]
+    const error = { type: "text" as const, text: "Error: 429" }
+    for (const isStreaming of [true, false]) {
+      for (const text of ["", "   ", error.text]) {
+        const segments = groupAssistantParts([...work, { type: "text", text }], {
+          isStreaming,
+          fallbackContent: error.text,
+        })
+        assert.deepEqual(
+          segments.map((s) => (s.kind === "work" ? s.parts : s.part)),
+          [work, error]
+        )
+      }
+    }
+  })
+
   it("groups tool calls separated by an intermediate text message into one collapsible section", () => {
     const parts: MessagePart[] = [
       { type: "thinking", text: "Checking files" },
@@ -242,5 +261,34 @@ describe("ACP tool classification and labels", () => {
     const label = formatToolActionLabel(part, false)
     assert.equal(label.verb, "Ran")
     assert.equal(label.target, cmd)
+  })
+
+  it("pairs same-run or optimistic turns and extracts handoff dividers", () => {
+    const base = { threadId: "t1", content: "", parts: [], createdAt: "2026-01-01T00:00:00.000Z" }
+    const divider = {
+      type: "handoff_divider" as const,
+      fromAgentName: "OpenCode",
+      toAgentName: "Built-in Agent",
+      strategy: "delta_since_target_last_seen" as const,
+      coveredTurns: 1,
+      omittedItems: 0,
+    }
+    const user: AgentMessage = { ...base, id: "u1", role: "user", runId: "r1" }
+    const optimisticUser: AgentMessage = { ...base, id: "u-temp", role: "user" }
+    const assistant: AgentMessage = {
+      ...base,
+      id: "a1",
+      role: "assistant",
+      runId: "r1",
+      parts: [divider, { type: "text", text: "Done" }],
+    }
+    const otherRunAssistant: AgentMessage = { ...base, id: "a2", role: "assistant", runId: "r2" }
+
+    assert.equal(isPairedTurnAssistant(user, assistant), true)
+    assert.equal(isPairedTurnAssistant(optimisticUser, assistant), true)
+    assert.equal(isPairedTurnAssistant(user, otherRunAssistant), false)
+    assert.equal(isPairedTurnAssistant(undefined, assistant), false)
+    assert.deepEqual(getHandoffDividerParts(assistant), [divider])
+    assert.deepEqual(getHandoffDividerParts(otherRunAssistant), [])
   })
 })

@@ -1252,10 +1252,6 @@
   .settings-form > section {
     padding-block: 12px;
   }
-  .settings-form [data-idle-compaction-row] {
-    padding-top: 12px;
-    margin-top: 12px;
-  }
   .settings-form [data-settings-field-row] {
     flex-wrap: wrap;
   }

@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { useChat } from "@/features/chat/use-chat"
+import { useActiveBuiltinModel } from "@/features/chat/composer/model-selector/catalog/use-model-fetcher"
 import { getThreadPanelKey, useRightPanelStore } from "@/features/workspace/panel/right-panel-store"
 import { useLiveWorkspaceGit, useWorkspaceGitStore } from "@/features/workspace/git/workspace-git-store"
 import { OpenInPicker, openPathInEditor } from "@/features/workspace/external-editors/open-in-picker"
@@ -76,22 +77,27 @@ function ContextUsageRow({
             ? ` · ${usageStats.totalSessionTokens.toLocaleString()} total session tokens`
             : ""
         }`}
-        className="flex items-center justify-between gap-2.5 h-8 px-2.5 text-[13px]"
+        className="flex items-center justify-between gap-1.5 h-8 px-2.5 text-[13px]"
       >
-        <span className="flex items-center gap-2 text-muted-foreground min-w-0">
+        <span className="flex items-center gap-2 text-muted-foreground shrink-0">
           <Gauge className="h-4 w-4 shrink-0" />
           <span className="text-xs font-medium text-foreground/90">Context</span>
           {usageStats.cacheHitPct !== null && (
             <span
               title="Prompt cache hit rate across this thread"
-              className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400"
+              className="shrink-0 whitespace-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400"
             >
               {usageStats.cacheHitPct}% cache
             </span>
           )}
         </span>
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="w-16 h-1.5 rounded-full bg-muted overflow-hidden">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div
+            className={cn(
+              "h-1.5 rounded-full bg-muted overflow-hidden",
+              usageStats.cacheHitPct === null ? "w-16" : "w-10"
+            )}
+          >
             <div
               className={cn(
                 "h-full rounded-full transition-all",
@@ -141,6 +147,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
 
   const { git } = useLiveWorkspaceGit(workspaceRoot)
 
+  const activeBuiltinModel = useActiveBuiltinModel(settings.activeProvider, settings.activeModel)
   const { usageStats, latestPlanSteps } = useThreadSummary({
     currentThread,
     workspaceRoot,
@@ -151,6 +158,7 @@ export function ThreadDetailsCardContent({ onClosePopover }: ThreadDetailsCardCo
     setGitSummary,
     isEphemeral,
     settings,
+    activeModelContextWindow: activeBuiltinModel?.contextWindow,
   })
 
   const handleCopyPath = async () => {

@@ -1,6 +1,12 @@
 import { reconcileActiveAttachments, updateAssistantMessage } from "./thread-store"
 import type { ChatState } from "@/features/chat/use-chat-state"
-import { beginAssistantTurn, reduceAssistantEvent, settleOpenAssistantParts } from "./event-reducer"
+import {
+  beginAssistantTurn,
+  prependHandoffDivider,
+  reduceAssistantEvent,
+  settleOpenAssistantParts,
+  type HandoffDividerPart,
+} from "./event-reducer"
 import { useCallback } from "react"
 import { toast } from "sonner"
 import { streamSSE } from "@/shared/streaming/sse-parser"
@@ -82,6 +88,8 @@ export function useRunStream({
       const { res, threadId, isEphemeral, controller } = opts
       let activeAssistantId = opts.initialAssistantId
       let activeRunAgentId: string | null = null
+      let runStartedSeen = false
+      let pendingHandoffDivider: HandoffDividerPart | null = null
       let startupCleared = false
       let thinkingStart: number | null = null
       const toolNamesByCallId = new Map<string, string>()
@@ -99,7 +107,13 @@ export function useRunStream({
           switch (event.type) {
             case "assistant_turn_started":
             case "run_started": {
+              let initialParts: HandoffDividerPart[] = []
               if (event.type === "run_started") {
+                runStartedSeen = true
+                if (pendingHandoffDivider) {
+                  initialParts = [pendingHandoffDivider]
+                  pendingHandoffDivider = null
+                }
                 if (attachedStreamRef.current?.controller === controller)
                   attachedStreamRef.current.runId = event.runId
                 if (event.agentId) activeRunAgentId = event.agentId
@@ -122,7 +136,8 @@ export function useRunStream({
                         threadId,
                         event,
                         placeholderId,
-                        createdAt
+                        createdAt,
+                        initialParts
                       ),
                     }
                   : prev
@@ -130,25 +145,19 @@ export function useRunStream({
               break
             }
 
-            case "handoff_applied":
-              updateAssistant((m) => {
-                if (m.parts.some((p) => p.type === "handoff_divider")) return m
-                return {
-                  ...m,
-                  parts: [
-                    {
-                      type: "handoff_divider",
-                      fromAgentName: event.fromAgentName,
-                      toAgentName: event.toAgentName,
-                      strategy: event.strategy,
-                      coveredTurns: event.coveredTurns,
-                      omittedItems: event.omittedItems,
-                    },
-                    ...m.parts,
-                  ],
-                }
-              })
+            case "handoff_applied": {
+              const divider: HandoffDividerPart = {
+                type: "handoff_divider",
+                fromAgentName: event.fromAgentName,
+                toAgentName: event.toAgentName,
+                strategy: event.strategy,
+                coveredTurns: event.coveredTurns,
+                omittedItems: event.omittedItems,
+              }
+              if (!runStartedSeen) pendingHandoffDivider = divider
+              updateAssistant((m) => prependHandoffDivider(m, divider))
               break
+            }
 
             case "session_phase":
               startupCleared = !event.phase

@@ -12,6 +12,7 @@
     "chat-header",
     "chat-provider",
     "composer/chat-composer",
+    "composer/model-selector/catalog/use-model-fetcher",
     "messages/activity/work-summary",
     "messages/citations/assistant-quote-navigation",
     "messages/message-list",

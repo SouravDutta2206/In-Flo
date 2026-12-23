@@ -244,6 +244,7 @@ export function ChatComposer({
   )
   const [isDragOver, setIsDragOver] = useState(false)
   const dragDepthRef = useRef(0)
+  const composerHostRef = useRef<HTMLDivElement>(null)
 
   // Popover & modal controls (also openable via slash commands)
   const [permissionsOpen, setPermissionsOpen] = useState(false)
@@ -469,6 +470,17 @@ export function ChatComposer({
       currentThinkingLabel,
       activeMenuItemId,
     })
+
+  useEffect(() => {
+    if (!commandMenuVisible || !triggerDismissKey) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (target && composerHostRef.current?.contains(target)) return
+      setMenuDismissedKey(triggerDismissKey)
+    }
+    document.addEventListener("pointerdown", onPointerDown, true)
+    return () => document.removeEventListener("pointerdown", onPointerDown, true)
+  }, [commandMenuVisible, triggerDismissKey])
 
   const helpDialogCommands = useMemo(
     () =>
@@ -1040,7 +1052,7 @@ export function ChatComposer({
 
         {/* T3 Code ComposerSurface.Host */}
         <ComposerSurface.Host>
-          <div className="relative">
+          <div ref={composerHostRef} className="relative">
             {/* Floating Stash Drawer */}
             {stashMenuOpen && !commandMenuVisible && (
               <ComposerStashMenu

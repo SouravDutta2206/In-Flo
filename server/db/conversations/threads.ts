@@ -160,7 +160,7 @@ export function getThreadWithMessages(threadId: string): Thread | null {
 
   const msgRows = stmt(
     db,
-    `SELECT m.*, r.ordinal AS run_ordinal FROM messages m
+    `SELECT m.*, r.ordinal AS run_ordinal, r.failed_before_output AS run_failed_before_output FROM messages m
      LEFT JOIN runs r ON r.id = m.run_id
      WHERE m.thread_id = ? AND COALESCE(m.rolled_back, 0) = 0
      ORDER BY m.created_at ASC, m.rowid ASC`
@@ -175,6 +175,7 @@ export function getThreadWithMessages(threadId: string): Thread | null {
     provider: string | null
     run_id: string | null
     agent_id: string | null
+    run_failed_before_output: number | null
     run_ordinal: number | null
     duration_ms: number | null
     created_at: string
@@ -195,6 +196,7 @@ export function getThreadWithMessages(threadId: string): Thread | null {
       provider: m.provider || undefined,
       runId: m.run_id || undefined,
       agentId: m.agent_id || undefined,
+      runFailedBeforeOutput: m.run_failed_before_output ? true : undefined,
       runOrdinal: m.run_ordinal ?? undefined,
       durationMs: m.duration_ms ?? undefined,
       createdAt: m.created_at,

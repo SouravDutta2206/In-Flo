@@ -1,3 +1,4 @@
+import { resetProviderSessionResources } from "@/server/llm/adapters/pi-adapter"
 import fs from "node:fs"
 import { v4 as uuidv4 } from "uuid"
 import {
@@ -73,12 +74,20 @@ import {
 
 export type { LiveRun }
 
+type CompactCommandResult =
+  | { status: "compacted"; summaryText: string; compactedThroughOrdinal: number; estimatedTokens: number }
+  | { status: "unnecessary" }
+  | { status: "stale" }
+  | { status: "failed"; reason: string }
+  | { summaryText: string; compactedThroughOrdinal: number; estimatedTokens: number }
+  | null
+
 type CompactCommandHook = (opts: {
   threadId: string
   provider: string
   modelId: string
   instructions?: string
-}) => Promise<{ summaryText: string; compactedThroughOrdinal: number; estimatedTokens: number } | null>
+}) => Promise<CompactCommandResult>
 
 class RunManager {
   private readonly eventBus = new RunEventBus()
@@ -90,7 +99,6 @@ class RunManager {
   private authHooks: RunManagerAuthHooks | null = null
   private compactCommandHook: CompactCommandHook | null = null
   private shutdownHooks: Array<() => Promise<void> | void> = []
-  private idleCompactionCallback: ((threadId: string) => void) | null = null
 
   registerHandoffHooks(hooks: RunManagerHandoffHooks): void {
     this.handoffHooks = hooks
@@ -103,9 +111,6 @@ class RunManager {
   }
   registerCompactCommandHook(fn: CompactCommandHook): void {
     this.compactCommandHook = fn
-  }
-  registerIdleCompactionCallback(fn: (threadId: string) => void): void {
-    this.idleCompactionCallback = fn
   }
   registerShutdownHook(fn: () => Promise<void> | void): void {
     if (!this.shutdownHooks.includes(fn)) this.shutdownHooks.push(fn)
@@ -357,19 +362,28 @@ class RunManager {
       slashName === "compact" &&
       this.compactCommandHook
     ) {
-      const compacted = await this.compactCommandHook({
+      const outcome = await this.compactCommandHook({
         threadId,
         provider: params.provider || "",
         modelId: params.modelId || "",
         instructions: parsedSlash?.args || undefined,
       })
       if (queuedId) markQueuedMessageDispatched(queuedId)
+      const message = !outcome
+        ? "Not enough conversation history to compact yet."
+        : "status" in outcome
+          ? outcome.status === "compacted"
+            ? `Compacted conversation through turn ${outcome.compactedThroughOrdinal} (~${outcome.estimatedTokens.toLocaleString("en-US")} tokens).`
+            : outcome.status === "unnecessary"
+              ? "Not enough conversation history to compact yet."
+              : outcome.status === "stale"
+                ? "Compaction was skipped because the conversation changed while summarizing. Please try /compact again."
+                : `Compaction failed: ${outcome.reason}`
+          : `Compacted conversation through turn ${outcome.compactedThroughOrdinal} (~${outcome.estimatedTokens.toLocaleString("en-US")} tokens).`
       return {
         status: "command_handled",
         command: "/compact",
-        message: compacted
-          ? `Compacted conversation through turn ${compacted.compactedThroughOrdinal} (~${compacted.estimatedTokens.toLocaleString("en-US")} tokens).`
-          : "Not enough conversation history to compact yet.",
+        message,
       }
     }
 
@@ -526,12 +540,13 @@ class RunManager {
       }
     }
     runInTransaction(getDb(), () => {
-      resetAgentSessionsForThread(threadId)
+      resetAgentSessionsForThread(threadId, { preserveTranscript: true })
       supersedePendingHandoffs(threadId)
       releaseAllThreadAttachments(threadId)
       updateThread(threadId, { contextClearedAfterOrdinal: maxOrd })
       if (queuedId) markQueuedMessageDispatched(queuedId)
     })
+    resetProviderSessionResources(threadId)
     this.clearThreadGoal(threadId)
   }
 
@@ -629,9 +644,8 @@ class RunManager {
         })
         promptText = preparedHandoff.promptText
         inlineContextLength = preparedHandoff.inlineContextLength
-        if (preparedHandoff.divider)
-          this.eventBus.pushEvent(liveRun, { type: "handoff_applied", ...preparedHandoff.divider })
       }
+      let pendingHandoffDivider = preparedHandoff?.divider ?? null
 
       const startInput: TurnStartInput = {
         threadId,
@@ -685,6 +699,11 @@ class RunManager {
             applyGoalSupport(advertisesGoal(ev.commands))
           }
           this.eventBus.pushEvent(liveRun, ev)
+          if (ev.type === "run_started" && pendingHandoffDivider) {
+            const divider = pendingHandoffDivider
+            pendingHandoffDivider = null
+            this.eventBus.pushEvent(liveRun, { type: "handoff_applied", ...divider })
+          }
         },
         onPromptAccepted: async (nativeSessionId, extraHandoffId) => {
           beforeCheckpoint = await checkpointPromise
@@ -721,9 +740,13 @@ class RunManager {
 
       if (!ephemeral) {
         const finalResult = result
+        const failedBeforeOutput =
+          (finalStatus === "failed" && Boolean(finalResult.refusedBeforePrompt)) ||
+          Boolean(finalResult.promptDropped)
         runInTransaction(getDb(), () => {
           updateRun(liveRun.runId, {
             status: finalStatus,
+            failedBeforeOutput,
             assistantMessageId: finalResult.assistantMessage?.id ?? assistantMessageId,
             inputTokens: finalResult.usage?.inputTokens ?? 0,
             outputTokens: finalResult.usage?.outputTokens ?? 0,
@@ -734,13 +757,22 @@ class RunManager {
           })
           const session = getAgentSession(threadId, agentId)
           if (session) {
-            const advanceSync = finalStatus === "completed" && !preparedHandoff?.deferred
+            // Built-in persists partial replies and completed tool steps even on failure.
+            const retainedPartial =
+              agentId === BUILTIN_AGENT_ID &&
+              finalStatus === "failed" &&
+              !failedBeforeOutput &&
+              !preparedHandoff?.handoffId
+            const advanceSync = (finalStatus === "completed" || retainedPartial) && !preparedHandoff?.deferred
             updateAgentSession(session.id, {
               nativeSessionId:
                 finalResult.nativeSessionId !== undefined
                   ? finalResult.nativeSessionId
                   : session.nativeSessionId,
-              status: finalStatus === "failed" && finalResult.promptDropped ? "broken" : "idle",
+              status:
+                finalStatus === "failed" && agentId !== BUILTIN_AGENT_ID && finalResult.promptDropped
+                  ? "broken"
+                  : "idle",
               lastSyncedMessageId: advanceSync
                 ? (finalResult.assistantMessage?.id ?? assistantMessageId)
                 : session.lastSyncedMessageId,
@@ -789,6 +821,7 @@ class RunManager {
       if (!ephemeral) {
         updateRun(liveRun.runId, {
           status: liveRun.status,
+          failedBeforeOutput: liveRun.status === "failed",
           errorMessage: errorMsg,
           completedAt: new Date().toISOString(),
         })
@@ -811,11 +844,7 @@ class RunManager {
 
       if (!ephemeral && liveRun.status === "completed") {
         if (!isThreadQueueHeld(threadId) && countQueuedMessages(threadId) > 0) {
-          void this.drainNextQueued(threadId).then((drained) => {
-            if (!drained && agentId === BUILTIN_AGENT_ID) this.idleCompactionCallback?.(threadId)
-          })
-        } else if (agentId === BUILTIN_AGENT_ID) {
-          this.idleCompactionCallback?.(threadId)
+          void this.drainNextQueued(threadId)
         }
       }
     }

@@ -52,7 +52,9 @@ export {
   updateMessage,
   deleteMessageById,
   truncateThreadFromMessage,
+  truncateThreadFromMessageWithMeta,
   deleteMessagePair,
+  deleteMessagePairWithMeta,
 } from "@/server/db/conversations/messages"
 export {
   listDocumentBanks,
@@ -135,3 +137,21 @@ export {
 } from "@/server/db/runs/compaction"
 export { commitRollbackTransaction } from "@/server/db/recovery/rollback-transaction"
 export { initializeDatabase } from "@/server/db/schema/initialize"
+
+export {
+  appendTranscriptEntry,
+  deleteTranscriptEntriesAfterOrdinal,
+  deleteTranscriptEntriesByRunIds,
+  deleteTranscriptEntriesForThread,
+  getLatestTranscriptSequence,
+  hasTranscriptEntries,
+  listTranscriptEntries,
+  type TranscriptEntryPayloads,
+  type TranscriptEntryRecord,
+} from "@/server/db/agents/transcript-entries"
+export {
+  listRequestUsageForRun,
+  listRequestUsageForThread,
+  recordRequestUsage,
+  type RequestUsageRecord,
+} from "@/server/db/runs/request-usage"

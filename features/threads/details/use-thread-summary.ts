@@ -15,6 +15,7 @@ interface ThreadSummaryOptions {
   setGitSummary: (root: string, summary: LiveGitSummary) => void
   isEphemeral: boolean
   settings: ExtendedSettings
+  activeModelContextWindow?: number | null
 }
 
 export function useThreadSummary({
@@ -27,6 +28,7 @@ export function useThreadSummary({
   setGitSummary,
   isEphemeral,
   settings,
+  activeModelContextWindow,
 }: ThreadSummaryOptions) {
   // Fetch branch list whenever branch picker opens
   useEffect(() => {
@@ -84,16 +86,27 @@ export function useThreadSummary({
       estTokens = Math.round(totalChars / 4)
     }
     const maxTokens =
-      telemetry?.maxTokens ?? (settings.activeProvider === "ollama" ? settings.ollamaNumCtx || 32768 : 128000)
+      telemetry?.maxTokens ??
+      (activeModelContextWindow && activeModelContextWindow > 0 ? activeModelContextWindow : null) ??
+      (settings.activeProvider === "ollama" ? settings.ollamaNumCtx || 32768 : 128000)
     const pct = Math.min(100, Math.round((estTokens / Math.max(1, maxTokens)) * 100))
     const cacheHitPct =
       telemetry?.cacheHitRatio !== null && telemetry?.cacheHitRatio !== undefined
         ? Math.round(telemetry.cacheHitRatio * 100)
         : null
     const totalSessionTokens = telemetry
-      ? telemetry.inputTokens + telemetry.outputTokens + telemetry.cacheReadTokens
+      ? telemetry.inputTokens +
+        telemetry.outputTokens +
+        telemetry.cacheReadTokens +
+        telemetry.cacheWriteTokens
       : 0
     return { estTokens, maxTokens, pct, cacheHitPct, totalSessionTokens }
-  }, [currentThread?.messages, currentThread?.usageTelemetry, settings.activeProvider, settings.ollamaNumCtx])
+  }, [
+    currentThread?.messages,
+    currentThread?.usageTelemetry,
+    activeModelContextWindow,
+    settings.activeProvider,
+    settings.ollamaNumCtx,
+  ])
   return { usageStats, latestPlanSteps }
 }

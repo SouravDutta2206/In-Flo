@@ -6,10 +6,11 @@ import { compactTranscriptForContextWindow } from "@/server/agent/builtin/compac
 import { extractToolText } from "@/server/agent/turns/turn-formatting"
 import {
   buildPiModel,
-  piCompleteText,
-  piStreamFn,
+  completeTextWithMetadata,
+  createTrackedStream,
   resolveThinkingLevelForModel,
 } from "@/server/llm/adapters/pi-adapter"
+import type { StopReason, Usage } from "@/server/llm/types"
 import { createDocumentTools } from "@/server/tools/documents/document-tools"
 import { createWebTools } from "@/server/tools/web/web-tools"
 import { normalizeClarificationQuestions } from "@/shared/chat/clarification"
@@ -100,7 +101,14 @@ export async function runDeepResearchFlow(opts: {
   appendText: (delta: string) => void
   emit: (event: RunEvent) => void
   signal: AbortSignal
-}): Promise<void> {
+  onRequest: (response: {
+    usage: Usage
+    model: string
+    provider: string
+    prefixHash?: string
+    stopReason: StopReason
+  }) => void
+}) {
   const {
     runId,
     userContent,
@@ -117,11 +125,60 @@ export async function runDeepResearchFlow(opts: {
     signal,
   } = opts
 
-  const completePhase = (
+  const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  const trackRequest: typeof opts.onRequest = (response) => {
+    usage.inputTokens += response.usage?.input ?? 0
+    usage.outputTokens += response.usage?.output ?? 0
+    usage.cacheReadTokens += response.usage?.cacheRead ?? 0
+    usage.cacheWriteTokens += response.usage?.cacheWrite ?? 0
+    opts.onRequest(response)
+  }
+  const completePhase = async (
     systemPrompt: string,
     userPrompt: string,
-    extra?: { thinkingLevel?: ThinkingLevel; onTextDelta?: (d: string) => void }
-  ) => piCompleteText({ model, apiKey, signal, systemPrompt, userPrompt, ...extra })
+    extra?: { thinkingLevel?: ThinkingLevel; onTextDelta?: (d: string) => void; requireComplete?: boolean }
+  ) => {
+    const { requireComplete, ...rest } = extra ?? {}
+    const result = await completeTextWithMetadata({
+      model,
+      apiKey,
+      signal,
+      systemPrompt,
+      userPrompt,
+      ...rest,
+    })
+    trackRequest(result)
+    signal.throwIfAborted()
+    if (result.stopReason === "error" || result.stopReason === "aborted")
+      throw new Error(result.errorMessage || "Research model completion failed")
+    if (requireComplete) {
+      if (!result.text.trim()) throw new Error("Research report generation returned empty output.")
+      if (result.stopReason === "length") {
+        const continuation = await completeTextWithMetadata({
+          model,
+          apiKey,
+          signal,
+          systemPrompt,
+          userPrompt: `${userPrompt}\n\n[Partial report written so far — continue directly from where it was cut off without repeating earlier sections]\n${result.text.slice(-6000)}`,
+          ...rest,
+        })
+        trackRequest(continuation)
+        signal.throwIfAborted()
+        if (
+          continuation.stopReason === "error" ||
+          continuation.stopReason === "aborted" ||
+          continuation.stopReason === "length" ||
+          !continuation.text.trim()
+        ) {
+          throw new Error(
+            continuation.errorMessage || "Research report was truncated by the output token limit."
+          )
+        }
+        return `${result.text}${continuation.text}`
+      }
+    }
+    return result.text
+  }
 
   const updateResearchPart = (
     patch: Partial<Omit<ResearchPart, "type">> & { phase: ResearchPart["phase"] }
@@ -147,7 +204,7 @@ export async function runDeepResearchFlow(opts: {
   emit({ type: "ask_user", requestId, questions })
 
   const answers = await waitForUserAnswers(requestId, runId, signal)
-  if (signal.aborted) return
+  signal.throwIfAborted()
 
   const askIdx = messageParts.findIndex((p) => p.type === "ask_user" && p.requestId === requestId)
   if (askIdx >= 0)
@@ -184,8 +241,9 @@ export async function runDeepResearchFlow(opts: {
     ? parsedPlan.sub_questions.slice(0, 5)
     : [{ question: userContent, source: hasDocs ? "both" : "web" }]
 
+  const planTitle = parsedPlan?.title || userContent.slice(0, 80)
   const planMd =
-    `# Research Plan: ${parsedPlan?.title || userContent.slice(0, 80)}\n\n` +
+    `# Research Plan: ${planTitle}\n\n` +
     subQuestions
       .map(
         (sq, i) =>
@@ -211,7 +269,7 @@ export async function runDeepResearchFlow(opts: {
 
   const noteBlocks: string[] = []
   for (let i = 0; i < subQuestions.length; i++) {
-    if (signal.aborted) return
+    signal.throwIfAborted()
     const sq = subQuestions[i]
     updateResearchPart({
       phase: "researching",
@@ -229,9 +287,10 @@ export async function runDeepResearchFlow(opts: {
       finding = ""
     const collectedEvidence: string[] = []
 
+    const tracked = createTrackedStream()
     const researcher = new Agent({
       sessionId: `${runId}:research:${i}`,
-      streamFn: piStreamFn,
+      streamFn: tracked.streamFn,
       getApiKey: () => apiKey,
       toolExecution: "sequential",
       transformContext: async (messages) => compactTranscriptForContextWindow(messages, model.contextWindow),
@@ -251,7 +310,13 @@ export async function runDeepResearchFlow(opts: {
       if (ev.type === "turn_start") finding = ""
       else if (ev.type === "message_update" && ev.assistantMessageEvent.type === "text_delta")
         finding += ev.assistantMessageEvent.delta
-      else if (ev.type === "tool_execution_end" && !ev.isError) {
+      else if (ev.type === "message_end" && ev.message.role === "assistant") {
+        trackRequest({
+          ...ev.message,
+          prefixHash: tracked.getPrefixHash(),
+          model: ev.message.responseModel ?? ev.message.model,
+        })
+      } else if (ev.type === "tool_execution_end" && !ev.isError) {
         const text = extractToolText(ev.result)
         if (text.trim()) collectedEvidence.push(`--- Tool: ${ev.toolName} ---\n${text.slice(0, 6000)}`)
       }
@@ -312,10 +377,19 @@ export async function runDeepResearchFlow(opts: {
   // Phase D: Report Synthesis
   const notesMd = noteBlocks.join("\n\n---\n\n")
   updateResearchPart({ phase: "writing", planMd, notesMd, statusMessage: "Synthesizing final report..." })
-  await completePhase(
+  let streamedReport = false
+  const reportText = await completePhase(
     "You are an expert technical report writer. Synthesize the research plan and investigation notes into a well-structured Markdown report with:\n- **Executive Summary**\n- **Detailed Findings** (organized by sub-topic)\n- **Caveats & Open Questions**\n\nCRITICAL: Preserve all inline bracketed citations like [1], [2] from the investigation notes accurately so the user's UI renders interactive source cards.",
     `Original query: ${userContent}\n\n## Research Plan\n${planMd}\n\n## Investigation Notes\n${notesMd}`,
-    { onTextDelta: appendText }
+    {
+      requireComplete: true,
+      onTextDelta: (delta) => {
+        streamedReport = true
+        appendText(delta)
+      },
+    }
   )
+  if (!streamedReport && reportText) appendText(reportText)
   updateResearchPart({ phase: "complete", planMd, notesMd, statusMessage: "Research complete" })
+  return { reportText, planTitle, clarifications: answers, usage }
 }

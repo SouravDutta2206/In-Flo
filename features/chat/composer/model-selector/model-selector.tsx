@@ -513,9 +513,12 @@ export const ModelSelector = React.memo(function ModelSelector({
                 <span>
                   {currentScopeTitle}
                   {visibleModels.length > 0 && (
-                    <span className="ml-1.5 font-normal tabular-nums text-muted-foreground/70">
-                      ({visibleModels.length})
-                    </span>
+                    <>
+                      {" "}
+                      <span className="ml-1 font-normal tabular-nums text-muted-foreground/70">
+                        ({visibleModels.length})
+                      </span>
+                    </>
                   )}
                 </span>
                 {isSearching && (

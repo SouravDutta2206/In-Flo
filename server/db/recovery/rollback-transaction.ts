@@ -1,4 +1,5 @@
 import { nowIso, runInTransaction, safeJsonParse, stmt } from "@/server/db/core/primitives"
+import { deleteTranscriptEntriesAfterOrdinal } from "@/server/db/agents/transcript-entries"
 import { getDb } from "@/server/db/core/connection"
 
 export function commitRollbackTransaction(threadId: string, targetRunOrdinal: number): void {
@@ -41,10 +42,28 @@ export function commitRollbackTransaction(threadId: string, targetRunOrdinal: nu
       threadId,
       targetRunOrdinal
     )
+    deleteTranscriptEntriesAfterOrdinal(threadId, targetRunOrdinal)
+    stmt(db, "DELETE FROM agent_request_usage WHERE thread_id = ? AND run_ordinal > ?").run(
+      threadId,
+      targetRunOrdinal
+    )
     stmt(
       db,
-      "UPDATE agent_sessions SET builtin_transcript_json = NULL, builtin_system_date = NULL, updated_at = ? WHERE thread_id = ? AND agent_id = 'builtin'"
-    ).run(now, threadId)
+      `WITH last_retained AS (
+        SELECT ordinal, assistant_message_id FROM runs AS run
+        WHERE run.thread_id = ? AND run.agent_id = 'builtin' AND run.status = 'completed'
+          AND EXISTS (
+            SELECT 1 FROM agent_transcript_entries WHERE run_id = run.id AND entry_type = 'user_input'
+          )
+        ORDER BY ordinal DESC LIMIT 1
+      )
+      UPDATE agent_sessions SET context_usage_json = NULL,
+        last_synced_message_id = CASE WHEN last_synced_run_ordinal > ?
+          THEN (SELECT assistant_message_id FROM last_retained) ELSE last_synced_message_id END,
+        last_synced_run_ordinal = CASE WHEN last_synced_run_ordinal > ?
+          THEN COALESCE((SELECT ordinal FROM last_retained), 0) ELSE last_synced_run_ordinal END, updated_at = ?
+      WHERE thread_id = ? AND agent_id = 'builtin'`
+    ).run(threadId, targetRunOrdinal, targetRunOrdinal, now, threadId)
 
     stmt(
       db,

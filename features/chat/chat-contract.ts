@@ -104,7 +104,6 @@ export interface ChatContextType {
     approvalPolicy?: ApprovalPolicy
     enabledToolGroups?: ToolGroup[]
     cacheRetention?: CacheRetention
-    idleCompactionEnabled?: boolean
     attachmentReadMode?: AttachmentReadMode
     ollamaBaseUrl?: string
     ollamaNumCtx?: number

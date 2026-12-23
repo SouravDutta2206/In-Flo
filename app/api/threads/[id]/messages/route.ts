@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
-import { deleteMessagePair, listAgentSessionsForThread, truncateThreadFromMessage } from "@/server/db"
+import {
+  deleteMessagePairWithMeta,
+  listAgentSessionsForThread,
+  truncateThreadFromMessageWithMeta,
+} from "@/server/db"
 import { BUILTIN_AGENT_ID, resolveBackendForAgent } from "@/server/agent/backend"
 import { ensureAgentRuntimeInitialized } from "@/server/agent/bootstrap"
+import { resetProviderSessionResources } from "@/server/llm/adapters/pi-adapter"
 import { getRunManager } from "@/server/agent/runs/run-manager"
 
 export const runtime = "nodejs"
@@ -29,21 +34,25 @@ export async function DELETE(req: NextRequest, context: { params: Promise<{ id: 
       )
     }
 
-    const updated =
-      action === "truncate" ? truncateThreadFromMessage(id, messageId) : deleteMessagePair(id, messageId)
+    const result =
+      action === "truncate"
+        ? truncateThreadFromMessageWithMeta(id, messageId)
+        : deleteMessagePairWithMeta(id, messageId)
 
-    if (!updated) {
+    if (!result) {
       return NextResponse.json({ error: "Thread or message not found" }, { status: 404 })
     }
 
-    for (const s of listAgentSessionsForThread(id)) {
-      if (s.agentId !== BUILTIN_AGENT_ID) {
-        await resolveBackendForAgent(s.agentId)
-          ?.closeSession?.(id)
-          .catch(() => {})
+    if (result.sessionsInvalidated) {
+      resetProviderSessionResources(id)
+      for (const s of listAgentSessionsForThread(id)) {
+        if (s.agentId !== BUILTIN_AGENT_ID) {
+          await resolveBackendForAgent(s.agentId)
+            ?.closeSession?.(id)
+            .catch(() => {})
+        }
       }
     }
-
-    return NextResponse.json(updated)
+    return NextResponse.json(result.thread)
   })
 }

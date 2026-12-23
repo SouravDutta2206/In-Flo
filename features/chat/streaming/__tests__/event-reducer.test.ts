@@ -1,7 +1,13 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import type { AgentMessage } from "@/shared/contracts/chat/messages"
-import { beginAssistantTurn, reduceAssistantEvent, settleOpenAssistantParts } from "../event-reducer"
+import {
+  beginAssistantTurn,
+  prependHandoffDivider,
+  reduceAssistantEvent,
+  settleOpenAssistantParts,
+  type HandoffDividerPart,
+} from "../event-reducer"
 
 const initial: AgentMessage = {
   id: "a",
@@ -72,4 +78,29 @@ test("run start reconciles optimistic and persisted assistant IDs", () => {
     assert.equal(turns[0].id, "a")
     assert.equal(turns[0].runId, "run")
   }
+})
+
+test("handoff divider prepends once and survives run_started initialization", () => {
+  const divider: HandoffDividerPart = {
+    type: "handoff_divider",
+    fromAgentName: "OpenCode",
+    toAgentName: "Built-in Agent",
+    strategy: "delta_since_target_last_seen",
+    coveredTurns: 1,
+    omittedItems: 0,
+  }
+  const event = { type: "run_started", runId: "run", messageId: "a", model: "m", provider: "p" } as const
+  const [started] = beginAssistantTurn([initial], "t", event, "", "now", [divider])
+  assert.deepEqual(started.parts, [divider])
+  assert.strictEqual(prependHandoffDivider(started, divider), started)
+
+  const withTool = reduceAssistantEvent(initial, {
+    type: "tool_start",
+    callId: "c1",
+    name: "run_command",
+    args: { command: "node calc.test.js" },
+  })
+  const withDivider = prependHandoffDivider(withTool, divider)
+  assert.equal(withDivider.parts[0]?.type, "handoff_divider")
+  assert.equal(withDivider.parts[1]?.type, "tool_call")
 })

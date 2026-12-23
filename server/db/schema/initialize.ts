@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { v4 as uuidv4 } from "uuid"
-import { getDefaultWorkspaceFallback, nowIso, stmt } from "@/server/db/core/primitives"
+import { getDefaultWorkspaceFallback, nowIso, runInTransaction, stmt } from "@/server/db/core/primitives"
 import { seedPresetExternalAgents } from "@/server/db/schema/seeds/external-agents"
 import { migrateLegacyData } from "@/server/db/schema/migrations/legacy-data"
 import { recoverOrphanedRunsOnBoot } from "@/server/db/schema/recover-orphaned-runs"
@@ -17,6 +17,172 @@ function ensureColumns(
   )
   for (const [name, definition] of columns) {
     if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition};`)
+  }
+}
+
+function extractLegacyMessageText(content: unknown): string {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .flatMap((block) =>
+      block && typeof block === "object" && (block as { type?: unknown }).type === "text"
+        ? [String((block as { text?: unknown }).text ?? "")]
+        : []
+    )
+    .join("\n")
+}
+
+function migrateLegacyBuiltinTranscripts(db: DatabaseSync): void {
+  const cols = new Set(
+    (db.prepare("PRAGMA table_info(agent_sessions)").all() as Array<{ name: string }>).map((c) => c.name)
+  )
+  if (!cols.has("builtin_transcript_json")) return
+
+  const dateCol = cols.has("builtin_system_date") ? "builtin_system_date" : "NULL AS builtin_system_date"
+  const legacySessions = db
+    .prepare(
+      `SELECT id, thread_id, last_synced_run_ordinal, builtin_transcript_json, ${dateCol}
+       FROM agent_sessions
+       WHERE builtin_transcript_json IS NOT NULL
+         AND TRIM(builtin_transcript_json) != ''
+         AND NOT EXISTS (
+           SELECT 1 FROM agent_transcript_entries e
+           WHERE e.thread_id = agent_sessions.thread_id AND e.session_id = agent_sessions.id
+         )`
+    )
+    .all() as Array<{
+    id: string
+    thread_id: string
+    last_synced_run_ordinal: number
+    builtin_transcript_json: string
+    builtin_system_date: string | null
+  }>
+  if (legacySessions.length === 0) return
+
+  const insertEntry = db.prepare(
+    `INSERT INTO agent_transcript_entries
+       (id, thread_id, session_id, run_id, run_ordinal, message_id, sequence, entry_type, role, content_json, created_at)
+     VALUES (?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?)`
+  )
+
+  runInTransaction(db, () => {
+    const now = nowIso()
+    for (const session of legacySessions) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(session.builtin_transcript_json)
+      } catch {
+        continue
+      }
+      if (!Array.isArray(parsed) || parsed.length === 0) continue
+
+      const dialogueOrdinal = Math.max(1, Number(session.last_synced_run_ordinal || 0))
+      let sequence = 0
+      let sawSystemBaseline = false
+
+      for (const raw of parsed) {
+        if (!raw || typeof raw !== "object") continue
+        const msg = raw as Record<string, unknown>
+        const role = msg.role
+        if (role === "system") {
+          sequence += 1
+          const content = extractLegacyMessageText(msg.content)
+          const sections = msg.sections && typeof msg.sections === "object" ? msg.sections : undefined
+          const toolsAdded = Array.isArray(msg.toolsAdded) ? msg.toolsAdded : undefined
+          const toolsRemoved = Array.isArray(msg.toolsRemoved) ? msg.toolsRemoved : undefined
+          if (!sawSystemBaseline) {
+            sawSystemBaseline = true
+            const systemDate =
+              typeof msg.systemDate === "string" && msg.systemDate
+                ? msg.systemDate
+                : session.builtin_system_date || now.slice(0, 10)
+            insertEntry.run(
+              uuidv4(),
+              session.thread_id,
+              session.id,
+              0,
+              sequence,
+              "system_baseline",
+              "system",
+              JSON.stringify({
+                content,
+                ...(sections ? { sections } : {}),
+                ...(toolsAdded ? { toolsAdded } : {}),
+                ...(toolsRemoved ? { toolsRemoved } : {}),
+                systemDate,
+              }),
+              now
+            )
+          } else {
+            insertEntry.run(
+              uuidv4(),
+              session.thread_id,
+              session.id,
+              dialogueOrdinal,
+              sequence,
+              "system_patch",
+              "system",
+              JSON.stringify({
+                ...(content ? { content } : {}),
+                ...(sections ? { sections } : {}),
+                ...(toolsAdded ? { toolsAdded } : {}),
+                ...(toolsRemoved ? { toolsRemoved } : {}),
+              }),
+              now
+            )
+          }
+        } else if (role === "user") {
+          sequence += 1
+          const text = extractLegacyMessageText(msg.content)
+          insertEntry.run(
+            uuidv4(),
+            session.thread_id,
+            session.id,
+            dialogueOrdinal,
+            sequence,
+            "user_input",
+            "user",
+            JSON.stringify({ userText: text, renderedText: text }),
+            now
+          )
+        } else if (role === "assistant") {
+          sequence += 1
+          insertEntry.run(
+            uuidv4(),
+            session.thread_id,
+            session.id,
+            dialogueOrdinal,
+            sequence,
+            "assistant_message",
+            "assistant",
+            JSON.stringify({ message: msg }),
+            now
+          )
+        } else if (role === "toolResult") {
+          sequence += 1
+          insertEntry.run(
+            uuidv4(),
+            session.thread_id,
+            session.id,
+            dialogueOrdinal,
+            sequence,
+            "tool_result",
+            "toolResult",
+            JSON.stringify({ message: msg }),
+            now
+          )
+        }
+      }
+    }
+  })
+}
+
+function dropColumnsIfPresent(db: DatabaseSync, table: string, columns: ReadonlyArray<string>): void {
+  const existing = new Set(
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+  )
+  for (const name of columns) {
+    if (existing.has(name)) db.exec(`ALTER TABLE ${table} DROP COLUMN ${name};`)
   }
 }
 
@@ -106,8 +272,7 @@ export function initializeDatabase(db: DatabaseSync): void {
       agent_id TEXT NOT NULL, driver_kind TEXT NOT NULL, native_session_id TEXT, delivered_attachments_json TEXT, workspace_path TEXT,
       status TEXT NOT NULL DEFAULT 'idle', last_synced_message_id TEXT,
       last_synced_run_ordinal INTEGER NOT NULL DEFAULT 0, negotiated_capabilities_json TEXT,
-      config_options_json TEXT, context_usage_json TEXT, builtin_transcript_json TEXT,
-      builtin_system_date TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      config_options_json TEXT, context_usage_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
       UNIQUE(thread_id, agent_id)
     );
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_thread ON agent_sessions(thread_id);
@@ -119,11 +284,39 @@ export function initializeDatabase(db: DatabaseSync): void {
       agent_session_id TEXT REFERENCES agent_sessions(id) ON DELETE SET NULL,
       input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
       cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0,
-      error_message TEXT, started_at TEXT, completed_at TEXT, created_at TEXT NOT NULL,
+      failed_before_output INTEGER NOT NULL DEFAULT 0, error_message TEXT, started_at TEXT, completed_at TEXT, created_at TEXT NOT NULL,
       UNIQUE(thread_id, ordinal)
     );
     CREATE INDEX IF NOT EXISTS idx_runs_thread_ordinal ON runs(thread_id, ordinal);
     CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+
+    CREATE TABLE IF NOT EXISTS agent_transcript_entries (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+      run_id TEXT, run_ordinal INTEGER NOT NULL DEFAULT 0, message_id TEXT,
+      sequence INTEGER NOT NULL, entry_type TEXT NOT NULL, role TEXT NOT NULL,
+      content_json TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_transcript_session_sequence
+      ON agent_transcript_entries(thread_id, session_id, sequence);
+    CREATE INDEX IF NOT EXISTS idx_transcript_thread_ordinal ON agent_transcript_entries(thread_id, run_ordinal);
+    CREATE INDEX IF NOT EXISTS idx_transcript_run ON agent_transcript_entries(run_id);
+
+    CREATE TABLE IF NOT EXISTS agent_request_usage (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      session_id TEXT REFERENCES agent_sessions(id) ON DELETE SET NULL,
+      run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+      run_ordinal INTEGER NOT NULL DEFAULT 0, request_sequence INTEGER NOT NULL DEFAULT 0,
+      purpose TEXT NOT NULL, provider TEXT NOT NULL, requested_model TEXT NOT NULL, served_model TEXT,
+      input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+      cost_usd REAL NOT NULL DEFAULT 0, cache_miss_rate_usd REAL, stop_reason TEXT, prefix_hash TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_request_usage_thread_created ON agent_request_usage(thread_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_request_usage_run_sequence ON agent_request_usage(run_id, request_sequence);
 
     CREATE TABLE IF NOT EXISTS context_handoffs (
       id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -158,6 +351,7 @@ export function initializeDatabase(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS thread_compactions (
       id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
       agent_id TEXT NOT NULL DEFAULT 'builtin', compacted_through_message_id TEXT NOT NULL,
+      transcript_entry_id TEXT REFERENCES agent_transcript_entries(id) ON DELETE CASCADE,
       compacted_through_ordinal INTEGER NOT NULL, summary_text TEXT NOT NULL,
       estimated_tokens INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
     );
@@ -165,7 +359,16 @@ export function initializeDatabase(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_thread_compactions_thread_agent ON thread_compactions(thread_id, agent_id, created_at DESC);
   `)
 
+  ensureColumns(db, "agent_request_usage", [["cache_miss_rate_usd", "REAL"]])
+  ensureColumns(db, "runs", [["failed_before_output", "INTEGER NOT NULL DEFAULT 0"]])
   ensureColumns(db, "agent_sessions", [["delivered_attachments_json", "TEXT"]])
+  migrateLegacyBuiltinTranscripts(db)
+  dropColumnsIfPresent(db, "agent_sessions", ["builtin_transcript_json", "builtin_system_date"])
+  db.exec("DROP TABLE IF EXISTS chat_images;")
+  stmt(db, "DELETE FROM app_settings WHERE key = 'idle_compaction_enabled'").run()
+  ensureColumns(db, "thread_compactions", [
+    ["transcript_entry_id", "TEXT REFERENCES agent_transcript_entries(id) ON DELETE CASCADE"],
+  ])
 
   ensureColumns(db, "threads", [
     ["space", "TEXT NOT NULL DEFAULT 'chat'"],

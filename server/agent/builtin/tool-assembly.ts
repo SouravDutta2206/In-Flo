@@ -44,6 +44,7 @@ const DOCUMENT_TOOLS = new Set([
   "save_to_document_bank",
 ])
 const APPROVAL_TOOLS = new Set(["write_file", "edit_file", "run_command", "save_to_document_bank"])
+const SEQUENTIAL_TOOLS = new Set([...APPROVAL_TOOLS, "ask_user", "update_plan", "thread_organize"])
 const EDIT_TOOLS = new Set(["write_file", "edit_file", "save_to_document_bank"])
 
 export function summarizeToolArgs(name: string, args: Record<string, unknown>): string {
@@ -161,6 +162,7 @@ export function assembleBuiltinTools(opts: AssembleBuiltinToolsOptions): AgentTo
       console.warn("[In-Flo] Coding tools skipped due to invalid workspace:", err)
     }
   }
+  for (const tool of tools) if (SEQUENTIAL_TOOLS.has(tool.name)) tool.executionMode = "sequential"
   return tools.sort((a, b) => a.name.localeCompare(b.name))
 }
 

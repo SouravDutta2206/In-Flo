@@ -53,6 +53,7 @@ export interface RunSummary {
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
+  failedBeforeOutput?: boolean
   errorMessage?: string | null
   startedAt?: string | null
   completedAt?: string | null

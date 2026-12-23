@@ -74,13 +74,17 @@ export function useModelFetcher(settings: ExtendedSettings) {
     }
   }, [])
 
+  const settingsReady =
+    settings.providers.length > 0 || Boolean(settings.defaultWorkspace || settings.activeProvider)
+
   useEffect(() => {
+    if (!settingsReady) return
     void loadAllModels()
     return () => {
       pending.current?.abort()
       pending.current = null
     }
-  }, [loadAllModels, providersSig, settings.ollamaBaseUrl])
+  }, [loadAllModels, providersSig, settings.ollamaBaseUrl, settingsReady])
 
   const fetchIfStale = useCallback(async () => {
     const isEmpty = Object.keys(groupedModels).length === 0

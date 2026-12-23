@@ -1,18 +1,20 @@
+import { mapConcurrent } from "@/server/infrastructure/async-lock"
 import {
-  PI_ATTRIBUTION,
   getCurrentTools,
   getToolStateChanges,
   mergeClientIdentity,
   normalizeContext,
   toToolDeclaration,
-  validateToolArguments,
+} from "@/server/llm/transcript-utils"
+import { validateToolArguments } from "@/server/llm/tool-validation"
+import {
   type AssistantMessage,
   type ClientIdentity,
   type Message,
   type SystemMessage,
   type ToolResultMessage,
   type ToolStateChanges,
-} from "@earendil-works/pi-ai"
+} from "@/server/llm/types"
 import type {
   AgentContext,
   AgentEvent,
@@ -27,7 +29,7 @@ import type {
 } from "@/server/agent/engine/types"
 
 export const DEFAULT_AGENT_IDENTITY: ClientIdentity = {
-  attribution: PI_ATTRIBUTION,
+  attribution: { name: "In-Flo", url: "http://localhost:3000" },
 }
 
 export type AgentEventEmit = (event: AgentEvent) => void | Promise<void>
@@ -489,8 +491,8 @@ async function executeToolCallsParallel(
     })
   }
 
-  const orderedFinalizedCalls = await Promise.all(
-    entries.map((entry) => (typeof entry === "function" ? entry() : Promise.resolve(entry)))
+  const orderedFinalizedCalls = await mapConcurrent(entries, 4, async (entry) =>
+    typeof entry === "function" ? entry() : entry
   )
 
   const messages: ToolResultMessage[] = []

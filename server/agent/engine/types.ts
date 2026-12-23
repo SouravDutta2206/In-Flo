@@ -2,7 +2,6 @@ import type {
   Api,
   AssistantMessage,
   AssistantMessageEvent,
-  AssistantMessageEventStream,
   CacheRetention,
   ClientIdentity,
   ImageContent,
@@ -17,7 +16,8 @@ import type {
   TranscriptContext,
   Transport,
   Usage,
-} from "@earendil-works/pi-ai"
+} from "@/server/llm/types"
+import type { AssistantMessageEventStream } from "@/server/llm/event-stream"
 import type { Static, TSchema } from "typebox"
 
 /**
@@ -30,7 +30,7 @@ export type StreamFn = (
   model: Model<Api>,
   context: TranscriptContext,
   options?: SimpleStreamOptions
-) => AssistantMessageEventStream | Promise<AssistantMessageEventStream>
+) => ResponseStream | Promise<ResponseStream>
 
 export type ToolExecutionMode = "sequential" | "parallel"
 export type QueueMode = "all" | "one-at-a-time"
@@ -237,3 +237,5 @@ export interface AgentOptions {
   toolExecution?: ToolExecutionMode
   identity?: ClientIdentity
 }
+
+type ResponseStream = Pick<AssistantMessageEventStream, typeof Symbol.asyncIterator | "result">

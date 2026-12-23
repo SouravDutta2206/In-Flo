@@ -110,6 +110,7 @@ export interface AgentMessage {
   provider?: string
   runId?: string
   agentId?: string
+  runFailedBeforeOutput?: boolean
   runOrdinal?: number
   durationMs?: number
   createdAt: string

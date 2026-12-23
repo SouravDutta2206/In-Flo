@@ -1,6 +1,15 @@
 import { v4 as uuidv4 } from "uuid"
 import type { AcpConfigOption, AgentCapabilities, AgentKind } from "@/shared/contracts/agents/configuration"
-import { dynamicUpdate, nowIso, safeJsonParse, stmt, toJson, toOptJson } from "@/server/db/core/primitives"
+import {
+  dynamicUpdate,
+  nowIso,
+  runInTransaction,
+  safeJsonParse,
+  stmt,
+  toJson,
+  toOptJson,
+} from "@/server/db/core/primitives"
+import { deleteTranscriptEntriesForThread } from "@/server/db/agents/transcript-entries"
 import { getDb } from "@/server/db/core/connection"
 
 // ── Agent Sessions ───────────────────────────────────────────────────────────
@@ -24,8 +33,6 @@ export interface AgentSessionRecord {
   negotiatedCapabilities: AgentCapabilities | null
   configOptions: AcpConfigOption[]
   contextUsage: { usedTokens?: number; maxTokens?: number; cacheHitRatio?: number } | null
-  builtinTranscriptJson: string | null
-  builtinSystemDate: string | null
   createdAt: string
   updatedAt: string
 }
@@ -44,8 +51,6 @@ type AgentSessionRow = {
   negotiated_capabilities_json: string | null
   config_options_json: string | null
   context_usage_json: string | null
-  builtin_transcript_json: string | null
-  builtin_system_date: string | null
   created_at: string
   updated_at: string
 }
@@ -76,8 +81,6 @@ const mapSession = (r: AgentSessionRow): AgentSessionRecord => ({
   negotiatedCapabilities: safeJsonParse<AgentCapabilities | null>(r.negotiated_capabilities_json, null),
   configOptions: safeJsonParse<AcpConfigOption[]>(r.config_options_json, []),
   contextUsage: safeJsonParse<AgentSessionRecord["contextUsage"]>(r.context_usage_json, null),
-  builtinTranscriptJson: r.builtin_transcript_json ?? null,
-  builtinSystemDate: r.builtin_system_date ?? null,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 })
@@ -129,8 +132,6 @@ export function getOrCreateAgentSession(opts: {
     negotiatedCapabilities: null,
     configOptions: [],
     contextUsage: null,
-    builtinTranscriptJson: null,
-    builtinSystemDate: null,
     createdAt: now,
     updatedAt: now,
   }
@@ -150,8 +151,6 @@ export function updateAgentSession(
       | "negotiatedCapabilities"
       | "configOptions"
       | "contextUsage"
-      | "builtinTranscriptJson"
-      | "builtinSystemDate"
     >
   >
 ): AgentSessionRecord | null {
@@ -171,21 +170,27 @@ export function updateAgentSession(
       negotiatedCapabilities: ["negotiated_capabilities_json", toOptJson],
       configOptions: ["config_options_json", toJson],
       contextUsage: ["context_usage_json", toOptJson],
-      builtinTranscriptJson: "builtin_transcript_json",
-      builtinSystemDate: "builtin_system_date",
     },
     { touchUpdatedAt: true, returning: "*" }
   )
   return row ? mapSession(row) : null
 }
 
-export function resetAgentSessionsForThread(threadId: string): void {
+export function resetAgentSessionsForThread(
+  threadId: string,
+  { preserveTranscript = false }: { preserveTranscript?: boolean } = {}
+): void {
   const db = getDb()
-  stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
-  stmt(
-    db,
-    `UPDATE agent_sessions SET native_session_id = NULL, delivered_attachments_json = NULL, status = 'idle', last_synced_message_id = NULL,
-       last_synced_run_ordinal = 0, builtin_transcript_json = NULL, builtin_system_date = NULL, context_usage_json = NULL, updated_at = ?
-     WHERE thread_id = ?`
-  ).run(nowIso(), threadId)
+  runInTransaction(db, () => {
+    if (!preserveTranscript) {
+      deleteTranscriptEntriesForThread(threadId)
+      stmt(db, "DELETE FROM thread_compactions WHERE thread_id = ?").run(threadId)
+    }
+    stmt(
+      db,
+      `UPDATE agent_sessions SET native_session_id = NULL, delivered_attachments_json = NULL,
+         status = 'idle', last_synced_message_id = NULL, last_synced_run_ordinal = 0,
+         context_usage_json = NULL, updated_at = ? WHERE thread_id = ?`
+    ).run(nowIso(), threadId)
+  })
 }

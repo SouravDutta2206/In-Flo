@@ -1,4 +1,7 @@
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import test from "node:test"
 import {
   buildAcpAgentInstructions,
@@ -21,10 +24,12 @@ const T3_ONLY_TERMS = [
   "t3_code_instructions",
 ]
 
-test("buildBuiltinSystemPrompt exposes all Code space capabilities and stays within budget", () => {
+test("buildBuiltinSystemPrompt exposes all Code space capabilities and stays within budget", (t) => {
+  const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "inflo-base-prompt-"))
+  t.after(() => fs.rmSync(workspacePath, { recursive: true, force: true }))
   const prompt = buildBuiltinSystemPrompt({
     space: "code",
-    workspacePath: "D:/Projects/In-Flo",
+    workspacePath,
     systemDate: "2026-12-08",
     enabledToolGroups: ["coding", "documents", "web"],
     model: "claude-sonnet-4-5",
@@ -51,7 +56,7 @@ test("buildBuiltinSystemPrompt exposes all Code space capabilities and stays wit
   assert.match(prompt, /In-Flo Built-in/)
   assert.match(prompt, /claude-sonnet-4-5/)
   assert.match(prompt, /medium reasoning effort/)
-  assert.match(prompt, /D:\/Projects\/In-Flo/)
+  assert.ok(prompt.includes(workspacePath))
 
   for (const forbidden of T3_ONLY_TERMS) {
     assert.equal(prompt.includes(forbidden), false, `Must not include T3-only term: ${forbidden}`)
