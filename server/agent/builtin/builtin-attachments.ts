@@ -85,13 +85,14 @@ function imageLabel({ name, width, height }: ImageLabel): string {
   return width && height ? `${name} (${width}x${height})` : name
 }
 
-export function formatImageOmittedPlaceholder(ref: ImageLabel): string {
+export function formatImageOmittedPlaceholder(ref: ImageLabel, opts?: { canViewImage?: boolean }): string {
   const fileId = ref.fileId ?? ref.id
   const metaParts: string[] = []
   if (ref.width && ref.height) metaParts.push(`${ref.width}x${ref.height}`)
   if (fileId) metaParts.push(`id: ${fileId}`)
   const suffix = metaParts.length > 0 ? ` (${metaParts.join(", ")})` : ""
-  return `[Attached image: ${ref.name}${suffix} — omitted]`
+  const hint = opts?.canViewImage && fileId ? "; call view_image with this id to inspect" : ""
+  return `[Attached image: ${ref.name}${suffix} — omitted${hint}]`
 }
 
 export function formatImageCompactionPlaceholder(ref: ImageLabel): string {
@@ -211,6 +212,7 @@ export function hydrateBuiltinTranscriptImages(opts: {
     const content = msg.content.map((block: TextContent | ImageContent | PersistedImageRefBlock) => {
       if (block.type === "text") return block
       if (!isPersistedImageRefBlock(block)) return omittedImage
+      let unreadableOnDisk = false
       if (
         opts.modelSupportsImages &&
         userTurnsSeen <= MAX_REHYDRATED_IMAGE_TURNS &&
@@ -218,18 +220,23 @@ export function hydrateBuiltinTranscriptImages(opts: {
         remainingBytes > 0
       ) {
         const bytes = readImageAttachmentBytes(block.fileId, block.storageExt)
-        if (bytes && bytes.byteLength <= MAX_IMAGE_BYTES && bytes.byteLength <= remainingBytes) {
-          const mimeType = imageMimeTypeFromBytes(bytes)
-          if (mimeType) {
-            remainingCount--
-            remainingBytes -= bytes.byteLength
-            hydratedImageCount++
-            hydratedImageBytes += bytes.byteLength
-            return { type: "image" as const, mimeType, data: bytes.toString("base64") }
-          }
+        const mimeType = bytes ? imageMimeTypeFromBytes(bytes) : null
+        if (!bytes || !mimeType) {
+          unreadableOnDisk = true
+        } else if (bytes.byteLength <= MAX_IMAGE_BYTES && bytes.byteLength <= remainingBytes) {
+          remainingCount--
+          remainingBytes -= bytes.byteLength
+          hydratedImageCount++
+          hydratedImageBytes += bytes.byteLength
+          return { type: "image" as const, mimeType, data: bytes.toString("base64") }
         }
       }
-      return { type: "text" as const, text: formatImageOmittedPlaceholder(block) }
+      return {
+        type: "text" as const,
+        text: formatImageOmittedPlaceholder(block, {
+          canViewImage: opts.modelSupportsImages && !unreadableOnDisk,
+        }),
+      }
     })
     providerMessages[i] = { ...msg, content }
   }

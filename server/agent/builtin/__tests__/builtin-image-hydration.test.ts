@@ -183,7 +183,10 @@ test("hydration favors the newest five user turns and reserves current and steer
         content: [
           i >= files.length - expected
             ? built.imageBlocks[i]
-            : { type: "text", text: `[Attached image: ${file.name} (20x12, id: ${file.id}) — omitted]` },
+            : {
+                type: "text",
+                text: `[Attached image: ${file.name} (20x12, id: ${file.id}) — omitted; call view_image with this id to inspect]`,
+              },
         ],
       }))
     )

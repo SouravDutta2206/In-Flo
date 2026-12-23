@@ -846,7 +846,11 @@ export async function runAgentTurn(params: RunAgentParams): Promise<TurnExecutio
             activeRequestImageCount += built.imageBlocks.length
             activeRequestImageBytes += built.totalBytes
           } catch {
-            omittedSteerImageNotes = promotedSteerImages.map((img) => formatImageOmittedPlaceholder(img))
+            omittedSteerImageNotes = promotedSteerImages.map((img) =>
+              formatImageOmittedPlaceholder(img, {
+                canViewImage: Boolean(model.input?.includes("image")),
+              })
+            )
           }
         }
         const addedDocs: UploadedFileContext[] = []
